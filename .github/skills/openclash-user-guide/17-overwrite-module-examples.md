@@ -211,6 +211,7 @@ fi
 | Smart / LGBM | `AUTO_SMART_SWITCH`、`SMART_ENABLE_LGBM`、`SMART_PREFER_ASN`、`SMART_COLLECT`、`LGBM_AUTO_UPDATE`（int_bool）；`LGBM_CUSTOM_URL` | 见左 |
 | 无对应 UCI | `SYSTEM_HOST`（系统 hosts 条目，逗号分隔如 `1.2.3.4 a.com,5.6.7.8 b.com`，有值即启用，与界面列表合并）、`AGE_SECRET_KEY`、`AGE_PUBLIC_KEY`、`CONFIG_FILE`（仅 `/etc/openclash/` 下普通文件）、`SUB_INFO_URL`、`DOWNLOAD_FILE`（§16.2.4）、`RESTART`（bool，`true` = 覆写后重启，仅 `type=http` cron 更新时） | — |
 
-类型：`int_bool` = 0/1；`int` = 纯整数；`string` = 任意字符串；`bool` = true/false；`list` = 多值列表（逗号或空格分隔，写入 UCI 时归一化为空格分隔，重复写同一键时最后一行为准）。
+类型：`int_bool` = 0/1；`int` = 纯整数；`string` = 任意字符串；`bool` = true/false；`list` = 多值列表（逗号或空格分隔，写入 UCI 时归一化为空格分隔，重复写同一键（含多个模块）时合并取并集并自动去重；哨兵 `0`（`COMMON_PORTS` 另含 `1`）按覆盖处理，空值清空该键的模块值）。
 
 > `WAN_AC_BLACK_PORTS` 在 output 链也生效，常用于 STUN/TURN（`3478,5349`）；`LAN_AC_*` 只作用于转发流量。按类别概览见 `16-overwrite-module-format.md` §16.2.1。
+> `SUB_INFO_URL` 可重复多行、每行一个（可带 `#name=`/`#ua=` 后缀），按配置名并入该配置已有列表并自动去重；同一模块多行与多个模块写同一配置均累加，不清空界面已保存的链接，`CONFIG_FILE` 切换后按新配置名分别写入。

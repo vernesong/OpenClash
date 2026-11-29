@@ -77,12 +77,12 @@ INI 风格分段，支持三段：
 | Smart | `AUTO_SMART_SWITCH`、`SMART_ENABLE_LGBM`、`SMART_POLICY_PRIORITY` | int_bool/string |
 | 特殊 | `CONFIG_FILE` | 切换 `config_path`（仅 `/etc/openclash/` 下普通文件） |
 | 特殊 | `AGE_SECRET_KEY`、`AGE_PUBLIC_KEY` | Age 密钥 |
-| 特殊 | `SUB_INFO_URL` | 订阅信息 URL |
+| 特殊 | `SUB_INFO_URL` | 订阅信息 URL，可重复多行（每行一个，支持 `#name=`/`#ua=`）；按配置名并入该配置已有列表并自动去重，模块内多行与多个模块写同一配置均累加，不清空界面已保存的链接 |
 | 特殊 | `SYSTEM_HOST` | 写入系统 `/etc/hosts`，逗号分隔（`1.2.3.4 a.com,5.6.7.8 b.com`），有值即生效，与界面列表合并 |
 | 特殊 | `DOWNLOAD_FILE` | 下载外部文件（§16.2.4） |
 | 特殊 | `DASHBOARD_PASSWORD`、`GLOBAL_UA`、`RESTART` | 密码 / UA / 覆写后是否重启 |
 
-类型：`int` 整数、`int_bool` 0/1、`bool` true/false、`string` 任意字符串、`list` 多值列表（逗号或空格分隔，写入 UCI 时归一化为空格分隔；重复写同一键时最后一行为准）。完整 Key 与对应 UCI 见 `17-overwrite-module-examples.md` §17.5.2。
+类型：`int` 整数、`int_bool` 0/1、`bool` true/false、`string` 任意字符串、`list` 多值列表（逗号或空格分隔，写入 UCI 时归一化为空格分隔；重复写同一键（含多个模块）时合并取并集并自动去重；哨兵 `0`（`COMMON_PORTS` 另含 `1`）按覆盖处理不参与合并，空值清空该键的模块值）。完整 Key 与对应 UCI 见 `17-overwrite-module-examples.md` §17.5.2。
 
 - **`[General]` 是唯一能改「插件设置」（UCI 层）的途径**：重启时写入 UCI（`openclash.@overwrite[0]`）供 `yml_change.sh`/`yml_rules_change.sh` 读取；`[YAML]`/`[Overwrite]` 只能改运行 YAML。凡修复涉及插件设置（模式/端口/DNS/Fake-IP/Meta/流量/IPv6/GEO/Smart 等）都要用 `[General]` 段，示例见 `17-overwrite-module-examples.md` §17.3（`EN_MODE = fake-ip-tun`）
 - **访问控制类取并集**: `LAN_AC_*`/`WAN_AC_*` 写进模块是**追加**而非替换（`ac_combined_values()` 对 `openclash.config.<key>` 与 `openclash.@overwrite[0].<key>` 取并集）。`list` 类型参数（`COMMON_PORTS`、`CHINA_IP_ROUTE_PASS`、`CHINA_IP6_ROUTE_PASS`、`INTRANET_ALLOWED_WAN_NAME`、`LAN_AC_*`、`WAN_AC_*`）均可用逗号或空格分隔，其余语义由读取端决定（`COMMON_PORTS` 整体覆盖界面值、`CHINA_*_ROUTE_PASS` 与 custom 列表文件合并、`INTRANET_ALLOWED_WAN_NAME` 界面 list 优先）。`LAN_AC_*` 只作用于转发流量，路由器自身出站需 `WAN_AC_BLACK_PORTS`（output 链也生成）或 `ROUTER_SELF_PROXY`

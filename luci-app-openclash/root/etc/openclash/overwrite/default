@@ -14,8 +14,9 @@
 # ==========================================================
 
 # 多值参数（COMMON_PORTS、CHINA_IP_ROUTE_PASS、CHINA_IP6_ROUTE_PASS、INTRANET_ALLOWED_WAN_NAME、
-# LAN_AC_*、WAN_AC_*）可用逗号或空格分隔，重复写多行时以最后一行为准；
-# SYSTEM_HOST 用逗号分隔条目（条目内为 "IP 域名"），SUB_INFO_URL 每行一个链接
+# LAN_AC_*、WAN_AC_*）可用逗号或空格分隔，重复写多行或多个模块时合并（取并集，自动去重）；
+# 哨兵值 0（COMMON_PORTS 另含 1）按覆盖处理不参与合并，写空值（KEY =）会清空该键已合并的模块值；
+# SYSTEM_HOST 用逗号分隔条目（条目内为 "IP 域名"），SUB_INFO_URL 每行一个链接（按配置名并入已有列表并自动去重，多行与多模块均累加）
 
 # CONFIG_FILE (原始配置文件路径)
 # CORE_TYPE (核心类型 Smart or Meta)
@@ -136,7 +137,7 @@
 # DISABLE_TUN_GSO (禁用 TUN GSO, 0: 插件不覆写, 1: 启用)
 # DELAY_START (延时启动, 0: 禁用 or 秒数)
 # SKIP_PROXY_ADDRESS (跳过代理地址, 0: 禁用, 1: 启用)
-# SUB_INFO_URL (订阅信息 URL)
+# SUB_INFO_URL (订阅信息 URL, 可重复多行，每行一个，支持 #name=/#ua= 后缀，按配置名合并去重)
 # DOWNLOAD_FILE (下载外部文件到指定路径, need URL and path)
 # AGE_PUBLIC_KEY (指定配置文件的 AGE 公钥)
 # AGE_SECRET_KEY (指定配置文件的 AGE 私钥)

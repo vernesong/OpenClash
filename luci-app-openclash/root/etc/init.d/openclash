@@ -539,12 +539,10 @@ sub_info_set()
    fi
 
    if [ "$name" = "$2" ] && [ -n "$3" ]; then
-      if [ "$sub_info_setted" != "1" ]; then
-         uci -q delete openclash.$section.url
-      fi
+      sub_info_setted=1
+      uci -q get openclash.$section.url | tr ' ' '\n' | grep -Fxq -- "$3" && return
       uci -q add_list openclash.$section.url="$3"
       uci -q commit openclash
-      sub_info_setted=1
    fi
 }
 
@@ -3961,6 +3959,7 @@ overwrite_file()
                url_key=$(expand_env_vars "$OVERWRITE_STRIPPED")
                [ -z "$url_key" ] && continue
                config_load "openclash"
+               sub_info_setted=""
                config_foreach sub_info_set "subscribe_info" "${cfg_name%.*}" "$url_key"
                if [ "$sub_info_setted" != "1" ]; then
                   uci -q add openclash subscribe_info
@@ -3997,6 +3996,14 @@ overwrite_file()
                            val_key=$(printf '%s' "$val_key" | tr ',' ' ' | tr -s ' ')
                            val_key="${val_key# }"
                            val_key="${val_key% }"
+                           # list keys union across lines and modules; 0 (and common_ports 1) are sentinels and replace
+                           list_value=$(uci -q get openclash.@overwrite[0]."$OVERWRITE_UCI_NAME")
+                           if [ "$val_key" = "0" ] || { [ "$val_key" = "1" ] && [ "$OVERWRITE_UCI_NAME" = "common_ports" ]; }; then
+                              list_value=""
+                           elif [ -n "$list_value" ] && [ -n "$val_key" ]; then
+                              val_key=$(printf '%s %s\n' "$list_value" "$val_key" | tr ' ' '\n' | awk '!seen[$0]++' | tr '\n' ' ')
+                              val_key="${val_key% }"
+                           fi
                         fi
                         uci -q set openclash.@overwrite[0]."$OVERWRITE_UCI_NAME"="$val_key"
                      fi
