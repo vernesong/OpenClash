@@ -1470,21 +1470,33 @@ function action_one_key_update_check()
 	})
 end
 
+local function is_dashboard_installed(path)
+	if not fs.isdirectory(path) then
+		return false
+	end
+	local index_path = path .. "/index.html"
+	if not fs.isfile(index_path) then
+		return false
+	end
+	local size = fs.stat(index_path, "size")
+	return type(size) == "number" and size > 0
+end
+
 function action_dashboard_type()
 	local dashboard_type = fs.uci_get_config("config", "dashboard_type") or "Official"
 	local yacd_type = fs.uci_get_config("config", "yacd_type") or "Official"
 	local default_dashboard = fs.uci_get_config("config", "default_dashboard") or ""
-	if not fs.isdirectory("/usr/share/openclash/ui/" .. default_dashboard) then
+	if default_dashboard == "" or not is_dashboard_installed("/usr/share/openclash/ui/" .. default_dashboard) then
 		default_dashboard = ""
 	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
 		dashboard_type = dashboard_type,
 		yacd_type = yacd_type,
-		yacd = fs.isdirectory("/usr/share/openclash/ui/yacd"),
-		dashboard = fs.isdirectory("/usr/share/openclash/ui/dashboard"),
-		metacubexd = fs.isdirectory("/usr/share/openclash/ui/metacubexd"),
-		zashboard = fs.isdirectory("/usr/share/openclash/ui/zashboard"),
+		yacd = is_dashboard_installed("/usr/share/openclash/ui/yacd"),
+		dashboard = is_dashboard_installed("/usr/share/openclash/ui/dashboard"),
+		metacubexd = is_dashboard_installed("/usr/share/openclash/ui/metacubexd"),
+		zashboard = is_dashboard_installed("/usr/share/openclash/ui/zashboard"),
 		default_dashboard = default_dashboard;
 	})
 end
@@ -1495,7 +1507,7 @@ function action_default_dashboard()
 		HTTP.status(500, "Set Failed")
 		return
 	end
-	if not fs.isdirectory("/usr/share/openclash/ui/" .. string.lower(default_dashboard)) then
+	if not is_dashboard_installed("/usr/share/openclash/ui/" .. string.lower(default_dashboard)) then
 		HTTP.status(500, "Set Failed")
 		return
 	end
@@ -1563,12 +1575,12 @@ function action_delete_dashboard()
 
 	local existing_panels = 0
 	for _, path in ipairs(panels) do
-		if fs.isdirectory(path) then
+		if is_dashboard_installed(path) then
 			existing_panels = existing_panels + 1
 		end
 	end
 
-	if existing_panels <= 1 then
+	if is_dashboard_installed(delete_path) and existing_panels <= 1 then
 		HTTP.prepare_content("application/json")
 		HTTP.write_json({
 			delete_state = 0,
@@ -1671,10 +1683,10 @@ function action_status()
 		dashboard_custom_url = dashboard_custom_url(),
 		dashboard_custom_clash_compatible = dashboard_custom_clash_compatible(),
 		cn_port = status_data.cn_port,
-		yacd = fs.isdirectory("/usr/share/openclash/ui/yacd"),
-		dashboard = fs.isdirectory("/usr/share/openclash/ui/dashboard"),
-		metacubexd = fs.isdirectory("/usr/share/openclash/ui/metacubexd"),
-		zashboard = fs.isdirectory("/usr/share/openclash/ui/zashboard"),
+		yacd = is_dashboard_installed("/usr/share/openclash/ui/yacd"),
+		dashboard = is_dashboard_installed("/usr/share/openclash/ui/dashboard"),
+		metacubexd = is_dashboard_installed("/usr/share/openclash/ui/metacubexd"),
+		zashboard = is_dashboard_installed("/usr/share/openclash/ui/zashboard"),
 		core_type = fs.uci_get_config("config", "core_type") or "Meta",
 		-- run_mode
 		run_mode = mode(),
