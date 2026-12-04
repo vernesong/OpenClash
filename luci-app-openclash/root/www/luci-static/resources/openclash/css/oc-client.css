@@ -3865,6 +3865,31 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: #fbbf24; }
 .oc .ac-row.ac-offline .ac-rc { opacity: .55; }
 
 .oc .ac-dev { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* reserved width keeps the name column still while the button fades in on hover */
+.oc .ac-pin {
+    position: relative; flex: 0 0 auto; width: 22px; height: 22px; margin-right: -6px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: none; border-radius: var(--radius-xs);
+    color: var(--text-secondary); cursor: pointer; opacity: 0;
+    transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
+}
+.oc .ac-pin > svg {
+    position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto;
+    width: 13px; height: 13px;
+    transition: opacity 130ms var(--ease-standard), transform 230ms var(--ease-standard);
+}
+.oc .ac-pin > .ac-pin-a { transition-delay: 60ms; }
+.oc .ac-pin > .ac-pin-b { opacity: 0; transform: rotate(22deg) scale(.72); }
+.oc .ac-pin.on > .ac-pin-a { opacity: 0; transform: rotate(-22deg) scale(.72); transition-delay: 0ms; }
+.oc .ac-pin.on > .ac-pin-b { opacity: 1; transform: none; transition-delay: 60ms; }
+.oc .ac-pin:active > svg { transform: scale(.86); }
+.oc .ac-pin-empty { visibility: hidden; }
+/* the global reduced-motion rule zeroes the duration but keeps the delay, which would blink the glyph out */
+@media (prefers-reduced-motion: reduce) { .oc .ac-pin > svg { transition-delay: 0ms !important; } }
+.oc .ac-row:hover .ac-pin:not(.on), .oc .ac-pin:focus-visible:not(.on) { opacity: .7; }
+.oc .ac-pin.on { opacity: 1; color: var(--primary-color); }
+.oc .ac-pin:hover { opacity: 1; color: var(--primary-color); background: var(--primary-a10); }
+@media (hover: none) { .oc .ac-pin { opacity: .5; } .oc .ac-pin.on { opacity: 1; } }
 .oc .ac-avatar {
     position: relative; width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto;
     display: flex; align-items: center; justify-content: center;
@@ -3995,6 +4020,11 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: #fbbf24; }
 .oc .ac-card.ac-w-sm .ac-rc { width: 62px; }
 .oc .ac-card.ac-w-sm .ac-col-ctrl,
 .oc .ac-card.ac-w-sm .ac-ctrl { width: 86px; }
+/* the narrow card cannot spare the pin's full width or the hover pencil, names would
+   collapse to a couple of characters; the name itself is the edit target anyway */
+.oc .ac-card.ac-w-sm .ac-pin { width: 20px; height: 20px; margin-right: -8px; }
+.oc .ac-card.ac-w-sm .ac-pin > svg { width: 12px; height: 12px; }
+.oc .ac-card.ac-w-sm .ac-name-edit { display: none; }
 .oc .ac-card.ac-w-sm .ac-spark,
 .oc .ac-card.ac-w-sm .ac-sum .ac-sum-extra { display: none; }
 .oc .ac-card.ac-w-xs .ac-col-conns,
@@ -4007,8 +4037,10 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: #fbbf24; }
 .oc .ac-card.ac-w-xs .ac-tools { margin-left: auto; }
 .oc .ac-card.ac-w-xs .ac-row { flex-wrap: wrap; row-gap: 2px; min-height: 0; padding: 6px 8px; }
 .oc .ac-card.ac-w-xs .ac-dev { flex: 1 1 0; min-width: 0; }
-.oc .ac-card.ac-w-xs .ac-id { padding-left: 44px; }
-.oc .ac-card.ac-w-xs .ac-avatar { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border-radius: 11px; }
+/* the avatar is absolutely positioned here, so the pin takes the corner and both shift right */
+.oc .ac-card.ac-w-xs .ac-pin { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); margin: 0; width: 20px; height: 20px; z-index: 2; }
+.oc .ac-card.ac-w-xs .ac-id { padding-left: 70px; }
+.oc .ac-card.ac-w-xs .ac-avatar { position: absolute; left: 34px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border-radius: 11px; }
 .oc .ac-card.ac-w-xs .ac-avatar > svg,
 .oc .ac-card.ac-w-xs .ac-avatar .ac-brand-logo { width: 19px; height: 19px; }
 .oc .ac-card.ac-w-xs .ac-avatar .ac-brand-logo.wordmark { max-width: 28px; max-height: 28px; }
@@ -4018,7 +4050,7 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: #fbbf24; }
 /* the avatar already carries the brand mark, the chip only squeezes the device name */
 .oc .ac-card.ac-w-xs .ac-vendor { display: none; }
 .oc .ac-card.ac-w-xs .ac-addr.ac-mac { font-size: 10px; }
-.oc .ac-card.ac-w-xs .ac-metrics { display: flex; align-items: center; flex: 1 1 100%; order: 10; gap: 10px; padding-left: 44px; flex-wrap: wrap; row-gap: 2px; }
+.oc .ac-card.ac-w-xs .ac-metrics { display: flex; align-items: center; flex: 1 1 100%; order: 10; gap: 10px; padding-left: 70px; flex-wrap: wrap; row-gap: 2px; }
 .oc .ac-card.ac-w-xs .ac-conns { width: auto; padding-left: 0; align-items: baseline; min-width: 0; }
 .oc .ac-card.ac-w-xs .ac-conns .ac-conns-label { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 3px; font-size: 10px; font-weight: 500; color: var(--text-secondary); }
 .oc .ac-card.ac-w-xs .ac-conns .ac-conns-off-label { display: inline; font-size: 10px; font-weight: 500; color: var(--text-secondary); }

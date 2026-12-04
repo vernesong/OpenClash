@@ -8076,6 +8076,7 @@ function action_clients_ac()
 			hostname = d.hostname or (mac and lease_by_mac[mac]) or (d.ip and lease_by_ip[d.ip]) or nil,
 			name = m and m.name or nil,
 			icon = m and m.icon or nil,
+			pin = m and m.pin or nil,
 			online = d.online or false,
 			dir = dir,
 			listed = in_black or in_white
@@ -8288,6 +8289,7 @@ function action_clients_meta()
 
 	local name = HTTP.formvalue("name")
 	local icon = HTTP.formvalue("icon")
+	local pin = HTTP.formvalue("pin")
 	if icon ~= nil then
 		icon = UTIL.trim(icon)
 		if icon ~= "" and not clients_icon_ok(icon) then
@@ -8304,7 +8306,10 @@ function action_clients_meta()
 	if icon ~= nil then
 		entry.icon = icon ~= "" and icon or nil
 	end
-	if entry.name or entry.icon then
+	if pin ~= nil then
+		entry.pin = (pin == "1") and true or nil
+	end
+	if entry.name or entry.icon or entry.pin then
 		meta[mac] = entry
 	else
 		meta[mac] = nil

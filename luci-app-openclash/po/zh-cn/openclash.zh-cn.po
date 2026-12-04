@@ -5941,3 +5941,9 @@ msgstr "oixCloud 没有接受这台路由器，请稍后重试"
 
 msgid "the device enrollment was refused; update the client and try again"
 msgstr "设备登记被拒绝，请更新插件和内核后重试"
+
+msgid "Pin to top"
+msgstr "置顶"
+
+msgid "Unpin"
+msgstr "取消置顶"

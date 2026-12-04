@@ -5933,3 +5933,9 @@ msgstr "oixCloud no aceptó este router; inténtalo de nuevo más tarde"
 
 msgid "the device enrollment was refused; update the client and try again"
 msgstr "Se rechazó el registro del dispositivo; actualiza el plugin y el núcleo e inténtalo de nuevo"
+
+msgid "Pin to top"
+msgstr "Fijar arriba"
+
+msgid "Unpin"
+msgstr "Quitar fijado"
