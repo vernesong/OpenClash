@@ -934,6 +934,7 @@ var SubPanel = {
             exts.push(CM6.logLanguage);
             exts.push(CM6.syntaxHighlighting(CM6.logHighlightStyle));
             exts.push(CM6.parseAheadExtension());
+            if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
             var view = new CM6.EditorView({
                 state: CM6.EditorState.create({ doc: '', extensions: exts })
             });
@@ -946,8 +947,8 @@ var SubPanel = {
             });
             // appended lines resize the thumb under the pointer, which breaks the drag; hold
             // the text while the native bar is grabbed (pointerdown lands on the scroller itself)
-            view.scrollDOM.addEventListener('pointerdown', function(e) {
-                if (e.button === 0 && e.target === view.scrollDOM) host.ocDragging = true;
+            view.dom.addEventListener('pointerdown', function(e) {
+                if (e.button === 0 && (e.target === view.scrollDOM || (e.target.classList && e.target.classList.contains('oc-sb-capture')))) host.ocDragging = true;
             });
             var releaseDrag = function() {
                 if (!host.ocDragging) return;

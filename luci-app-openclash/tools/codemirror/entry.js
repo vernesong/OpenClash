@@ -1,9 +1,6 @@
 // ============================================================
 // CodeMirror 6 Bundle — OpenClash
-// Build (three files, from tools/codemirror):
-//   npx esbuild entry.js --bundle --format=iife --global-name=CM6 --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/cm6.min.js --legal-comments=none --loader:.css=text
-//   npx esbuild entry-md-render.js --bundle --format=iife --global-name=OCMarkdown --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/md-render.min.js --legal-comments=none --loader:.css=text
-//   npx esbuild entry-lint-worker.js --bundle --format=iife --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/lint-worker.min.js --legal-comments=none
+// Build (three files, from tools/codemirror): node build.mjs
 // ============================================================
 
 // ---- Core ----
@@ -757,6 +754,8 @@ function baseExtensions(extra = [], opts = {}) {
         closeBrackets(),
         cmKeymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, ...closeBracketsKeymap, ...foldKeymap, { key: 'Tab', run: function(v) { return acceptCompletion(v) || indentMore(v) } }]),
         scrollAnchorFix(),
+        scrollbarDragFix(),
+        cursorDrawFix(),
         ...extra
     ]
     // Wrapped rows are measured lazily, and every correction shifts the rows below them,
@@ -789,6 +788,217 @@ function scrollAnchorFix() {
                 if (Math.abs(diff) > 1) scroll.scrollTop += diff
             }
             this.anchor = anchorOf(u.view)
+        }
+    })
+}
+
+// Chromium paints one frame with the rows of the previous viewport whenever CodeMirror swaps
+// its virtualized range mid-scroll. build.mjs patches the upstream viewport margin constant to
+// read this global, so a scroll gesture renders far ahead and stops re-rendering while it runs.
+var ocHoldMargin = 12000
+function ocHoldViewport(view, hold) {
+    if (!view || view.destroyed) return
+    if (hold ? window.__ocViewportMargin : !window.__ocViewportMargin) return
+    window.__ocViewportMargin = hold ? ocHoldMargin : 0
+    // Rendering synchronously keeps the widened range from landing in the same frame as the
+    // scroll step that follows, which would repaint at the new offset again.
+    if (typeof view.measure === 'function') view.measure()
+    else view.requestMeasure()
+}
+
+// Chromium paints one frame of the old virtualized viewport while a native scrollbar thumb is
+// dragged. Take over the strip and apply drags in a rAF with a synchronous measure.
+function scrollbarDragFix() {
+    return ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.view = view
+            this.raf = 0
+            this.target = 0
+            this.drag = null
+            this.releaseTimer = 0
+            this.overlay = document.createElement('div')
+            this.overlay.className = 'oc-sb-capture'
+            this.overlay.setAttribute('aria-hidden', 'true')
+            this.overlay.style.cssText = 'position:absolute;display:none;z-index:200;background:transparent;'
+            view.dom.appendChild(this.overlay)
+            this.onResize = () => this.scheduleLayout()
+            this.onDown = e => this.start(e)
+            this.onMove = e => this.move(e)
+            this.onUp = e => this.end(e)
+            this.onWheel = e => this.wheel(e)
+            this.onWheelPre = () => {
+                ocHoldViewport(this.view, true)
+                this.release()
+            }
+            this.onScroll = () => {
+                ocHoldViewport(this.view, true)
+                this.release()
+            }
+            this.overlay.addEventListener('pointerdown', this.onDown)
+            this.overlay.addEventListener('pointermove', this.onMove)
+            this.overlay.addEventListener('pointerup', this.onUp)
+            this.overlay.addEventListener('pointercancel', this.onUp)
+            this.overlay.addEventListener('wheel', this.onWheel, { passive: false })
+            view.scrollDOM.addEventListener('scroll', this.onScroll, { passive: true })
+            view.scrollDOM.addEventListener('wheel', this.onWheelPre, { passive: true })
+            if (typeof ResizeObserver === 'function') {
+                this.resizeObs = new ResizeObserver(this.onResize)
+                this.resizeObs.observe(view.scrollDOM)
+                this.resizeObs.observe(view.dom)
+            }
+            this.scheduleLayout()
+        }
+        // The wide range is dropped only once the scroll has settled, and the re-render that
+        // restores it happens on a still frame.
+        release() {
+            clearTimeout(this.releaseTimer)
+            var self = this
+            this.releaseTimer = setTimeout(function() {
+                self.releaseTimer = 0
+                ocHoldViewport(self.view, false)
+            }, 300)
+        }
+        update(u) {
+            if (u.docChanged || u.geometryChanged) this.scheduleLayout()
+        }
+        scheduleLayout() {
+            if (this.layoutRaf) return
+            var self = this
+            this.layoutRaf = requestAnimationFrame(function() {
+                self.layoutRaf = 0
+                self.layout()
+            })
+        }
+        layout() {
+            var view = this.view
+            if (!view || view.destroyed) return
+            var sc = view.scrollDOM
+            var width = sc.offsetWidth - sc.clientWidth
+            var height = sc.clientHeight
+            var range = sc.scrollHeight - height
+            if (width <= 0 || range <= 1 || !view.dom.isConnected) {
+                this.overlay.style.display = 'none'
+                return
+            }
+            var o = this.overlay.style
+            o.display = 'block'
+            o.width = width + 'px'
+            o.left = (sc.offsetLeft + sc.clientWidth) + 'px'
+            o.top = sc.offsetTop + 'px'
+            o.height = height + 'px'
+        }
+        metrics() {
+            var sc = this.view.scrollDOM
+            var thumb = Math.max(24, sc.clientHeight * sc.clientHeight / sc.scrollHeight)
+            return { sc: sc, range: sc.scrollHeight - sc.clientHeight, track: sc.clientHeight, thumb: thumb }
+        }
+        start(e) {
+            if (e.button !== 0) return
+            var m = this.metrics()
+            if (m.range <= 1) return
+            e.preventDefault()
+            ocHoldViewport(this.view, true)
+            var y = e.clientY - m.sc.getBoundingClientRect().top
+            var thumbTop = (m.sc.scrollTop / m.range) * (m.track - m.thumb)
+            if (y < thumbTop || y > thumbTop + m.thumb) {
+                this.target = m.sc.scrollTop + (y < thumbTop ? -1 : 1) * Math.max(80, Math.round(m.track * 0.9))
+                this.apply()
+                this.release()
+                return
+            }
+            this.drag = { y: e.clientY, top: m.sc.scrollTop, ratio: m.range / Math.max(1, m.track - m.thumb) }
+            this.overlay.setPointerCapture(e.pointerId)
+        }
+        move(e) {
+            if (!this.drag) return
+            this.target = this.drag.top + (e.clientY - this.drag.y) * this.drag.ratio
+            this.apply()
+        }
+        end(e) {
+            if (!this.drag) return
+            this.drag = null
+            try { this.overlay.releasePointerCapture(e.pointerId) } catch (err) {}
+            this.release()
+        }
+        wheel(e) {
+            var sc = this.view.scrollDOM
+            ocHoldViewport(this.view, true)
+            sc.scrollTop += e.deltaY
+            if (e.deltaX) sc.scrollLeft += e.deltaX
+            e.preventDefault()
+            this.release()
+        }
+        apply() {
+            if (this.raf) return
+            var self = this
+            this.raf = requestAnimationFrame(function() {
+                self.raf = 0
+                var view = self.view
+                if (!view || view.destroyed) return
+                var sc = view.scrollDOM
+                var top = Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, self.target))
+                if (top !== sc.scrollTop) sc.scrollTop = top
+                if (typeof view.measure === 'function') view.measure()
+                else view.requestMeasure()
+            })
+        }
+        destroy() {
+            cancelAnimationFrame(this.raf)
+            cancelAnimationFrame(this.layoutRaf)
+            clearTimeout(this.releaseTimer)
+            this.view.scrollDOM.removeEventListener('scroll', this.onScroll)
+            this.view.scrollDOM.removeEventListener('wheel', this.onWheelPre)
+            if (this.resizeObs) this.resizeObs.disconnect()
+            this.overlay.remove()
+            ocHoldViewport(this.view, false)
+            this.view = null
+        }
+    })
+}
+
+// A height-map correction can scroll the viewport after drawSelection placed its cursor,
+// leaving it a row off, so re-check the cursor once layout settles (unscaled editors only).
+function cursorDrawFix() {
+    return ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.view = view
+            this.raf = 0
+        }
+        update(u) {
+            this.view = u.view
+            if (!u.docChanged && !u.selectionSet) return
+            this.schedule()
+        }
+        schedule() {
+            if (this.raf) return
+            var self = this
+            // CodeMirror measures in a rAF queued by the transaction, so the correction has to
+            // wait for the next frame to see the settled layout.
+            this.raf = requestAnimationFrame(function() {
+                self.raf = requestAnimationFrame(function() {
+                    self.raf = 0
+                    self.apply()
+                })
+            })
+        }
+        apply() {
+            var view = this.view
+            if (!view || view.destroyed || !view.hasFocus || view.scaleX !== 1 || view.scaleY !== 1 || view.textDirection !== 0) return
+            var head = view.state.selection.main.head
+            if (head < view.viewport.from || head > view.viewport.to) return
+            var cursor = view.dom.querySelector('.cm-cursor-primary')
+            var coords = cursor && view.coordsAtPos(head, 1)
+            if (!coords) return
+            var scroller = view.scrollDOM, rect = scroller.getBoundingClientRect()
+            var top = coords.top - (rect.top - scroller.scrollTop)
+            var left = coords.left - (rect.left - scroller.scrollLeft)
+            if (Math.abs(top - parseFloat(cursor.style.top)) > 1) {
+                cursor.style.top = top + 'px'
+                cursor.style.left = left + 'px'
+            }
+        }
+        destroy() {
+            cancelAnimationFrame(this.raf)
         }
     })
 }
@@ -1076,12 +1286,10 @@ function searchScrollFix() {
             this.view = view
             this.rafId = null
             this.timers = []
-            this.head = -1
         }
         update(update) {
             this.view = update.view
             if (!searchPanelOpen(update.state)) {
-                this.head = -1
                 this.clearTimers()
                 return
             }
@@ -1090,11 +1298,13 @@ function searchScrollFix() {
                 var tr = update.transactions[i]
                 if (tr.isUserEvent && tr.isUserEvent('select.search')) nav = true
             }
-            if (!update.selectionSet && !nav) return
-            var head = update.state.selection.main.head
-            if (!nav && head === this.head) return
-            this.head = head
-            this.schedule(nav)
+            // Only search navigation may move the viewport. Correcting every selection change
+            // re-centres the caret during clicks, drags and deletions, scrolling the text away.
+            if (!nav) {
+                if (update.selectionSet) this.clearTimers()
+                return
+            }
+            this.schedule()
         }
         clearTimers() {
             if (this.rafId !== null) {
@@ -1105,7 +1315,7 @@ function searchScrollFix() {
             this.timers = []
         }
         // the target line is only measured after the first scroll, so navigation verifies again later
-        schedule(retry) {
+        schedule() {
             this.clearTimers()
             var self = this
             var run = function() { self.correct() }
@@ -1113,7 +1323,6 @@ function searchScrollFix() {
                 self.rafId = requestAnimationFrame(function() {
                     self.rafId = null
                     run()
-                    if (!retry) return
                     self.timers.push(setTimeout(run, 120))
                     self.timers.push(setTimeout(run, 400))
                 })
@@ -1424,7 +1633,7 @@ export {
     MergeView,
     logLanguage, logHighlightStyle,
     baseExtensions, parseAheadExtension, placeholderExtension, indentMarkerExtension,
-    topSearchExtension, mergeDefaultConfig, mirrorThemeScrollbar, mergeScrollSync,
+    topSearchExtension, scrollbarDragFix, mergeDefaultConfig, mirrorThemeScrollbar, mergeScrollSync,
     primeEditorLayout, primeMergeLayout,
     themeExtension, dispatchTheme,
     switchHljsTheme, ensureMarkdown, renderMarkdown,

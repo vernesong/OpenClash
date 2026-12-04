@@ -116,6 +116,7 @@ function log_editor(id, name, readOnly, wid, height, onReady) {
         exts.push(CM6.logLanguage);
         exts.push(CM6.syntaxHighlighting(CM6.logHighlightStyle));
         exts.push(CM6.parseAheadExtension());
+        if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
         return exts;
     }, function(view, isDark) {
         ocBindEditorBasics(view, id, name, isDark);
@@ -148,6 +149,7 @@ function markdown_editor(id, name, readOnly, wid, height, onReady) {
         var exts = [CM6.lineNumbers(), CM6.EditorView.lineWrapping, CM6.themeExtension(isDark), CM6.markdown()];
         if (readOnly) exts.push(CM6.EditorState.readOnly.of(true));
         exts.push(CM6.parseAheadExtension());
+        if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
         return exts;
     }, function(view, isDark) {
         ocBindEditorBasics(view, id, name, isDark);

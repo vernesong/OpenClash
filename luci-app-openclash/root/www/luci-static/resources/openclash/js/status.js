@@ -2634,6 +2634,7 @@ var ocLang = window.ocLang || '';
                     var container = document.getElementById('usage-help-editor');
                     var isDark = isDarkBackground(document.body);
                     var exts = [CM6.lineNumbers(), CM6.EditorView.lineWrapping, CM6.themeExtension(isDark), CM6.markdown()];
+                    if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
                     var view = new CM6.EditorView({
                         state: CM6.EditorState.create({ doc: prompt, extensions: exts })
                     });
