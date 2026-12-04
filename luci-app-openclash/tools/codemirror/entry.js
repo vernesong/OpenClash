@@ -778,29 +778,27 @@ function scrollAnchorFix() {
             this.anchor = anchorOf(view)
         }
         update(u) {
+            if (!u.docChanged && !u.viewportChanged && !u.heightChanged && !u.geometryChanged) return
             var scroll = u.view.scrollDOM
             if (u.docChanged || Math.abs(scroll.scrollTop - this.anchor.scrollTop) > 1) {
                 this.anchor = anchorOf(u.view)
                 return
             }
-            if (u.viewportChanged || u.heightChanged || u.geometryChanged) {
-                var diff = u.view.lineBlockAt(this.anchor.pos).top - this.anchor.top
-                if (Math.abs(diff) > 1) scroll.scrollTop += diff
-            }
+            var diff = u.view.lineBlockAt(this.anchor.pos).top - this.anchor.top
+            if (Math.abs(diff) > 1) scroll.scrollTop += diff
             this.anchor = anchorOf(u.view)
         }
     })
 }
 
-// Chromium paints one frame with the rows of the previous viewport whenever CodeMirror swaps
-// its virtualized range mid-scroll. build.mjs patches the upstream viewport margin constant to
-// read this global, so a scroll gesture renders far ahead and stops re-rendering while it runs.
-var ocHoldMargin = 12000
+// build.mjs patches the CM6 viewport margin to read this global so a gesture renders ahead and
+// stops re-rendering mid-scroll: 12000px stalled 250ms per crossing, 2000px rebuilds ~85 rows in ~35ms.
+var ocHoldMargin = 2000
 function ocHoldViewport(view, hold) {
     if (!view || view.destroyed) return
     if (hold ? window.__ocViewportMargin : !window.__ocViewportMargin) return
     window.__ocViewportMargin = hold ? ocHoldMargin : 0
-    // Rendering synchronously keeps the widened range from landing in the same frame as the
+    // Rendering synchronously keeps the swapped range from landing in the same frame as the
     // scroll step that follows, which would repaint at the new offset again.
     if (typeof view.measure === 'function') view.measure()
     else view.requestMeasure()
@@ -938,6 +936,8 @@ function scrollbarDragFix() {
                 var sc = view.scrollDOM
                 var top = Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, self.target))
                 if (top !== sc.scrollTop) sc.scrollTop = top
+                // Measure in the same frame: letting the wide range land later would paint
+                // one frame at the new offset with the rows of the previous viewport.
                 if (typeof view.measure === 'function') view.measure()
                 else view.requestMeasure()
             })

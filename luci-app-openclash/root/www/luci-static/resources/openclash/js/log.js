@@ -187,6 +187,7 @@ function restoreDebugEditor() {
     debugRenderedSrc = '';
     dl.value = "";
     if (typeof editor_debug !== 'undefined' && editor_debug) {
+        dropPendingLog(editor_debug);
         editor_debug.setValue("");
         if (editor_debug.dom) {
             editor_debug.dom.style.setProperty('display', '', 'important');
@@ -219,9 +220,11 @@ function del_log() {
             coreLogLines = [];
             log_len = 0;
             if (typeof editor_oc !== 'undefined' && editor_oc) {
+                dropPendingLog(editor_oc);
                 editor_oc.setValue(lv.value);
             }
             if (typeof editor_core !== 'undefined' && editor_core) {
+                dropPendingLog(editor_core);
                 editor_core.setValue(cl.value);
             }
         });
@@ -531,10 +534,39 @@ function prependEditorLog(view, text) {
     view.dispatch({ changes: changes });
 }
 
+function dropPendingLog(target) {
+    if (!target) return;
+    clearTimeout(target.__flushTimer);
+    target.__flushTimer = 0;
+    target.__pendingLines = [];
+}
+
 function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiveTab) {
     if (logCascade && logCascade.target === target) {
         for (var qi = 0; qi < newLines.length; qi++) logCascade.lines.push(newLines[qi]);
         return;
+    }
+
+    if (isEditor && isActiveTab && target && target.scrollDOM) {
+        if (!target.__scrollHooked) {
+            target.__scrollHooked = true;
+            target.scrollDOM.addEventListener('scroll', function() {
+                target.__lastScrollAt = performance.now();
+            }, { passive: true });
+        }
+        // Prepending while the reader scrolls fights the scroll anchor and costs a layout
+        // per batch, so the lines wait for the scroll to settle and then replay as usual.
+        if (performance.now() - (target.__lastScrollAt || 0) < 250) {
+            target.__pendingLines = (target.__pendingLines || []).concat(newLines);
+            clearTimeout(target.__flushTimer);
+            target.__flushTimer = setTimeout(function() {
+                var pending = target.__pendingLines || [];
+                target.__pendingLines = [];
+                target.__lastScrollAt = 0;
+                if (pending.length) smoothlyDisplayLogs(pending, target, true, '', true);
+            }, 400);
+            return;
+        }
     }
 
     var scrollPosition = null;
