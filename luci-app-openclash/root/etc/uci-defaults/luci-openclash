@@ -200,12 +200,13 @@ if [ -f "/tmp/openclash.bak" ]; then
 	cp -rf "/tmp/openclash/." "/etc/openclash/" >/dev/null 2>&1
 	#ui
 	if [ -d "/tmp/openclash_ui/" ]; then
-		if [ -d "/tmp/openclash_ui/metacubexd/" ] || [ -d "/tmp/openclash_ui/zashboard/" ] || [ -d "/tmp/openclash_ui/yacd/" ] || [ -d "/tmp/openclash_ui/dashboard/" ]; then
+		if [ -s "/tmp/openclash_ui/metacubexd/index.html" ] || [ -s "/tmp/openclash_ui/zashboard/index.html" ] || [ -s "/tmp/openclash_ui/yacd/index.html" ] || [ -s "/tmp/openclash_ui/dashboard/index.html" ]; then
 			rm -rf "/usr/share/openclash/ui/" >/dev/null 2>&1
 			cp -rf "/tmp/openclash_ui/." "/usr/share/openclash/ui/" >/dev/null 2>&1
 		fi
 		rm -rf "/tmp/openclash_ui/" >/dev/null 2>&1
 	fi
+	rm -rf "/tmp/openclash_yacd" "/tmp/openclash_dashboard" >/dev/null 2>&1
 	#pac
 	if [ -d "/tmp/pac/" ]; then
 		rm -rf "/www/luci-static/resources/openclash/pac/" >/dev/null 2>&1
@@ -231,6 +232,13 @@ if [ -f "/tmp/openclash.bak" ]; then
 	rm -rf "/etc/openclash/custom/openclash_sniffing_domain_filter.yaml" >/dev/null 2>&1
 	rm -rf "/etc/openclash/backup" >/dev/null 2>&1
 fi
+
+#Remove empty or broken leftover dashboard directories (e.g. after upgrading from older builds that bundled yacd/dashboard)
+for panel in metacubexd zashboard yacd dashboard; do
+	if [ -d "/usr/share/openclash/ui/$panel" ] && [ ! -s "/usr/share/openclash/ui/$panel/index.html" ]; then
+		rm -rf "/usr/share/openclash/ui/$panel" >/dev/null 2>&1
+	fi
+done
 
 #oixCloud keeps no saved credentials or optional parameters
 uci -q delete openclash.config.oix_email
