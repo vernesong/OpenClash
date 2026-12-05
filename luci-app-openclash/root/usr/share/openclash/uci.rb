@@ -1012,7 +1012,8 @@ module UCI
   #   path   key path inside the configuration ("smux.enabled" for a nested key)
   #   kind   :string quotes, :bare writes unchanged, :list writes one `list` line per item,
   #          :headers writes one `key: value` item per key of a map, :fixed the row value,
-  #          :mapped the mapped value, :bool_string an off/on string read as a boolean
+  #          :mapped the mapped value, :bool_string an off/on string read as a boolean,
+  #          :bool a uci flag read and written as a yaml boolean
   #   guard  key path that has to be present, nil when unconditional
   #   types  node types the row belongs to, nil for every type
   #   fixed  value of a :fixed row, the value map of a :mapped row
@@ -1171,7 +1172,7 @@ module UCI
     ['ipv6', 'ipv6', :string, 'ipv6', %w[wireguard masque], nil],
     ['private_key', 'private-key', :string, 'private-key', %w[wireguard masque ssh gost-relay anytls http hysteria hysteria2 socks5 trojan trusttunnel tuic vless vmess], nil],
     ['public_key', 'public-key', :string, 'public-key', %w[wireguard masque], nil],
-    ['preshared_key', 'preshared-key', :string, 'preshared-key', nil, nil],
+    ['preshared_key', 'pre-shared-key', :string, 'pre-shared-key', nil, nil],
     ['mtu', 'mtu', :string, 'mtu', %w[wireguard], nil, :bare],
     ['mtu', 'mtu', :string, 'mtu', %w[masque], nil, :bare],
     ['mtu', 'mtu', :string, 'mtu', %w[zerotier openvpn], nil, :bare],
@@ -1243,7 +1244,7 @@ module UCI
     ['bbr_profile', 'bbr-profile', :string, 'bbr-profile', nil, nil],
     ['anytls_client_metadata', 'client-metadata', :string, 'client-metadata', nil, nil],
     ['handshake_timeout', 'handshake-timeout', :string, 'handshake-timeout', nil, nil, :bare],
-    ['ip_stack', 'ip-stack', :string, 'ip-stack', %w[wireguard masque zerotier openvpn], nil],
+    ['ip_stack', 'ip-stack.mode', :string, 'ip-stack', %w[wireguard masque zerotier openvpn], nil],
     ['name_cert_verify', 'name-cert-verify', :string, 'name-cert-verify', nil, nil],
     ['hysteria_obfs_max_packet_size', 'obfs-max-packet-size', :string, 'obfs-max-packet-size', nil, nil, :bare],
     ['refresh_server_ip_interval', 'refresh-server-ip-interval', :string, 'refresh-server-ip-interval', %w[wireguard], nil, :bare],
@@ -1278,7 +1279,7 @@ module UCI
     ['max_datagram_frame_size', 'max-datagram-frame-size', :string, 'max-datagram-frame-size', %w[tuic shadowquic], nil, :bare],
     ['udp_over_stream', 'udp-over-stream', :string, 'udp-over-stream', %w[tuic shadowquic], nil, :bare],
     ['uri', 'uri', :string, 'uri', %w[masque], nil],
-    ['reality_support_x25519mlkem768', 'reality-opts.support-x25519mlkem768', :string, 'reality-opts', %w[vless], nil],
+    ['reality_support_x25519mlkem768', 'reality-opts.support-x25519mlkem768', :bool, 'reality-opts', nil, nil],
     ['ws_opts_v2ray_http_upgrade', 'ws-opts.v2ray-http-upgrade', :string, 'ws-opts', nil, nil, :bare],
     ['ws_opts_v2ray_http_upgrade_fast_open', 'ws-opts.v2ray-http-upgrade-fast-open', :string, 'ws-opts', nil, nil, :bare],
     # The option struct tags of the outbound types the shell version did not support.
@@ -1343,6 +1344,11 @@ module UCI
     !path_value(source, path).nil?
   end
 
+  # enabled_value? keeps a uci flag and a yaml boolean in agreement on the DISABLED values.
+  def enabled_value?(value)
+    value == true || !DISABLED.include?(value.to_s)
+  end
+
   # uci lines of every row that applies to `source`
   def field_lines(source, fields)
     lines = []
@@ -1366,6 +1372,8 @@ module UCI
         lines << "\toption #{option} '#{mapped}'" if mapped
       when :bool_string
         lines << "\toption #{option} '#{value == true ? 'on' : (value == false ? 'off' : value)}'"
+      when :bool
+        lines << "\toption #{option} '#{enabled_value?(value) ? '1' : '0'}'"
       when :bare
         lines << "\toption #{option} #{value}"
       when :list
@@ -1410,6 +1418,8 @@ module UCI
       case set_kind || kind
       when :bare
         lines << "    #{path}: #{value}\n"
+      when :bool
+        lines << "    #{path}: #{enabled_value?(value) ? 'true' : 'false'}\n"
       when :list
         lines << "    #{path}:\n"
         each_item(section, option).each { |item| lines << "      - '#{item}'\n" }
@@ -1495,6 +1505,8 @@ module UCI
       end
     when :bare
       body << "#{pad}#{key}: #{value}\n"
+    when :bool
+      body << "#{pad}#{key}: #{enabled_value?(value) ? 'true' : 'false'}\n"
     else
       body << "#{pad}#{key}: \"#{escape_yaml(value)}\"\n"
     end
