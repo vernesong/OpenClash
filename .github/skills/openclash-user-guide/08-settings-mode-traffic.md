@@ -39,7 +39,7 @@ UCI 写入 → start_service() → get_config() 读取所有 UCI 变量
 | `keep-alive-interval` / `keep-alive-idle` | `15` / `600` | 未设置时 |
 | `ntp.enable` | `true` | 始终设置；server/port/interval/write-to-system 未设置时补 `time.apple.com` / `123` / `30`（分钟）/ `true` |
 | `sniffer.sniff` | HTTP 80,8080-8880 / TLS 443,8443 / QUIC 443 | 端口不可改 |
-| `sniffer.override-destination` | `false` | 用嗅探结果覆盖连接目标 |
+| `sniffer.override-destination` | `true` | 用嗅探结果覆盖连接目标 |
 | `sniffer.force-domain` | `+.netflix.com`、`+.nflxvideo.net`、`+.amazonaws.com`、`+.media.dssott.com` | 强制嗅探流媒体 |
 | `sniffer.skip-domain` | `Mijia Cloud`、`dlg.io.mi.com`、`+.oray.com`、`+.sunlogin.net`、`+.push.apple.com` | 跳过智能家居/推送 |
 | `sniffer.force-dns-mapping` | `true`（Redir-Host） | 强制 DNS 映射嗅探 |

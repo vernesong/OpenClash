@@ -4220,7 +4220,7 @@ function action_switch_oc_setting()
 						config['sniffer'] = {
 							'enable' => true,
 							'parse-pure-ip' => true,
-							'override-destination' => false
+							'override-destination' => true
 						}
 
 						custom_sniffer_path = '/etc/openclash/custom/openclash_custom_sniffer.yaml'
@@ -4238,7 +4238,7 @@ function action_switch_oc_setting()
 							config['sniffer']['sniff'] = {
 								'QUIC' => { 'ports' => [443] },
 								'TLS' => { 'ports' => [443, '8443'] },
-								'HTTP' => { 'ports' => [80, '8080-8880'], 'override-destination' => false }
+								'HTTP' => { 'ports' => [80, '8080-8880'], 'override-destination' => true }
 							}
 						end
 

@@ -126,7 +126,7 @@
 
 **默认 `sniffer` 内容**（`enable_meta_sniffer=1` 且未自定义时写入）：
 - `sniff.TLS.ports: [443, 8443]`（SNI）、`sniff.HTTP.ports: [80, 8080-8880]`（Host 头）、`sniff.QUIC.ports: [443]`
-- `force-dns-mapping: true`（仅 Redir-Host）、`override-destination: false`
+- `force-dns-mapping: true`（仅 Redir-Host）、`override-destination: true`
 - `force-domain` 预置 Netflix/Amazon 相关域名；`skip-domain` 预置 `Mijia Cloud`、`dlg.io.mi.com`、`+.oray.com`、`+.sunlogin.net`、`+.push.apple.com`
 
 ### 11.5 智能设置 (Smart Settings / smart)
