@@ -1153,11 +1153,13 @@ var ocLang = window.ocLang || '';
                 }
 
                 element.addEventListener('mousedown', function(e) {
+                    if (element.scrollWidth <= element.clientWidth + 1) return;
                     isDragging = true;
                     startX = e.pageX - element.getBoundingClientRect().left;
                     startScrollLeft = element.scrollLeft;
                     element.classList.add('dragging');
                     e.preventDefault();
+                    e.stopPropagation();
                 });
 
                 element.addEventListener('mousemove', function(e) {
@@ -1178,6 +1180,7 @@ var ocLang = window.ocLang || '';
 
                 element.addEventListener('touchstart', function(e) {
                     if (!e.touches || e.touches.length !== 1) return;
+                    if (element.scrollWidth <= element.clientWidth + 1) return;
 
                     var touch = e.touches[0];
                     isDragging = true;
@@ -1185,6 +1188,7 @@ var ocLang = window.ocLang || '';
                     startX = touch.pageX - element.getBoundingClientRect().left;
                     startScrollLeft = element.scrollLeft;
                     element.classList.add('dragging');
+                    e.stopPropagation();
                 }, { passive: true });
 
                 element.addEventListener('touchmove', function(e) {
@@ -1465,6 +1469,10 @@ var ocLang = window.ocLang || '';
         },
 
         initDragScroll: function(element) {
+            // the container is reused across refreshes, so repeated calls would stack listeners and run several handlers per drag
+            if (element.dragScrollBound) return;
+            element.dragScrollBound = true;
+
             var isDragging = false;
             var startX;
             var scrollLeft;
