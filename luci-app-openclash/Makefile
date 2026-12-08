@@ -82,12 +82,15 @@ endef
 
 ifeq ($(CONFIG_LUCI_APP_OPENCLASH_INCLUDE_CORE),y)
 # Keep in sync with the "Set Core Model" mapping in root/etc/uci-defaults/luci-openclash
+# The core is a static Go binary, so the float ABI suffix of ARCH_PACKAGES decides: bare
+# arch strings (arm_cortex-a9 on bcm53xx, arm_cortex-a7 on mt7629/en7523, arm_mpcore) are
+# soft-float and must take armv5, because mihomo armv6/armv7 cores are hard-float.
 define Build/Compile
 	case "$(ARCH_PACKAGES)" in \
 		aarch64_*) CORE_ARCH="linux-arm64" ;; \
 		armeb_*) CORE_ARCH="" ;; \
-		arm_cortex-a5|arm_cortex-a5[^0-9]*|arm_cortex-a7|arm_cortex-a7[^0-9]*|arm_cortex-a8*|arm_cortex-a9*|arm_cortex-a12*|arm_cortex-a15*|arm_cortex-a17*) CORE_ARCH="linux-armv7" ;; \
-		arm_arm1176jzf-s*|arm_arm1136*|arm_mpcore*) CORE_ARCH="linux-armv6" ;; \
+		arm_*_neon*|arm_*_vfpv3*|arm_*_vfpv4*) CORE_ARCH="linux-armv7" ;; \
+		arm_*_vfp*) CORE_ARCH="linux-armv6" ;; \
 		arm*) CORE_ARCH="linux-armv5" ;; \
 		i386_*) CORE_ARCH="linux-386" ;; \
 		mips64el_*) CORE_ARCH="linux-mips64le" ;; \

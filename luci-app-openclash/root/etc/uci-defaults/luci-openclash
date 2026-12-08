@@ -95,6 +95,10 @@ if [ -z "$(uci -q get openclash.@authentication[0])" ]; then
 fi
 
 #Set Core Model
+# mihomo armv6/armv7 cores are hard-float and need kernel VFP support (GOARM=7 also needs
+# VFPv3), while bare arch strings such as arm_cortex-a9 (bcm53xx), arm_cortex-a7 (mt7629,
+# en7523) and arm_mpcore (oxnas) are soft-float targets built without CONFIG_VFP, so the
+# float ABI suffix decides, not the CPU model.
 . "/etc/openwrt_release"
 case "${DISTRIB_ARCH}" in
 	aarch64_*)
@@ -103,10 +107,10 @@ case "${DISTRIB_ARCH}" in
 	armeb_*)
 		CORE_ARCH="0"
 		;;
-	arm_cortex-a5|arm_cortex-a5[^0-9]*|arm_cortex-a7|arm_cortex-a7[^0-9]*|arm_cortex-a8*|arm_cortex-a9*|arm_cortex-a12*|arm_cortex-a15*|arm_cortex-a17*)
+	arm_*_neon*|arm_*_vfpv3*|arm_*_vfpv4*)
 		CORE_ARCH="linux-armv7"
 		;;
-	arm_arm1176jzf-s*|arm_arm1136*|arm_mpcore*)
+	arm_*_vfp*)
 		CORE_ARCH="linux-armv6"
 		;;
 	arm*)
