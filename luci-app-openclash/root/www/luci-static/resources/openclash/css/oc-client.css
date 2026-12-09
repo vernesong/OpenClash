@@ -4050,14 +4050,16 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: #fbbf24; }
 /* the avatar already carries the brand mark, the chip only squeezes the device name */
 .oc .ac-card.ac-w-xs .ac-vendor { display: none; }
 .oc .ac-card.ac-w-xs .ac-addr.ac-mac { font-size: 10px; }
-.oc .ac-card.ac-w-xs .ac-metrics { display: flex; align-items: center; flex: 1 1 100%; order: 10; gap: 10px; padding-left: 70px; flex-wrap: wrap; row-gap: 2px; }
-.oc .ac-card.ac-w-xs .ac-conns { width: auto; padding-left: 0; align-items: baseline; min-width: 0; }
+.oc .ac-card.ac-w-xs .ac-metrics { display: flex; align-items: center; flex: 1 1 100%; order: 10; gap: 8px; padding-left: 70px; flex-wrap: nowrap; min-width: 0; }
+.oc .ac-card.ac-w-xs .ac-conns { width: auto; flex: 0 1 auto; padding-left: 0; align-items: baseline; min-width: 0; overflow: hidden; height: 16px; font-size: 12px; line-height: 16px; }
+.oc .ac-card.ac-w-xs .ac-conns .ac-conns-v { flex: 0 0 auto; }
 .oc .ac-card.ac-w-xs .ac-conns .ac-conns-label { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 3px; font-size: 10px; font-weight: 500; color: var(--text-secondary); }
-.oc .ac-card.ac-w-xs .ac-conns .ac-conns-off-label { display: inline; font-size: 10px; font-weight: 500; color: var(--text-secondary); }
+.oc .ac-card.ac-w-xs .ac-conns .ac-conns-off-label { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 10px; font-weight: 500; color: var(--text-secondary); }
 .oc .ac-card.ac-w-xs .ac-conns-off .ac-conns-dash { display: none; }
-.oc .ac-card.ac-w-xs .ac-rc { width: auto; flex: 0 0 auto; }
-/* the two rates stay one block, so a wrap keeps them together on the right */
-.oc .ac-card.ac-w-xs .ac-rates { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: 0 0 auto; }
+.oc .ac-card.ac-w-xs .ac-rc { width: auto; flex: 0 0 auto; gap: 0; }
+/* rates stay one right-anchored block; 10px covers the longest value inside the line */
+.oc .ac-card.ac-w-xs .ac-rates { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 0 auto; }
+.oc .ac-card.ac-w-xs .ac-rate-v { font-size: 10px; line-height: 12px; }
 .oc .ac-card.ac-w-xs .ac-key-btn .ac-key-text { display: none; }
 .oc .ac-card.ac-w-xs .ac-key-btn { padding: 0 4px; }
 .oc .ac-card.ac-w-xs .ac-dir-opt .ac-key-text { display: none; }

@@ -8,15 +8,6 @@
 
 # One global lock: an update runs Ruby checks, core validation and the firewall/DNS
 # fallback, concurrent runs would multiply peak memory.
-set_lock() {
-   mkdir -p /tmp/lock
-   exec 889>"/tmp/lock/openclash_subs.lock" 2>/dev/null
-   flock -x 889 2>/dev/null
-}
-
-del_lock() {
-   flock -u 889 2>/dev/null
-}
 
 update_interval=0
 [ "$2" = "loop" ] && update_interval="$3"
@@ -37,15 +28,18 @@ subscribe_update_due()
 if [ "$update_interval" -gt 0 ] && [ -n "$1" ]; then
    update_state="/tmp/openclash_cfg_update_$(printf '%s' "$1" | md5sum | cut -c1-8)"
    subscribe_update_due || exit 0
+   # the slot is taken before the lock so a queued job is visible to the restart decision
+   job_start
    # loop jobs queue so a scheduled refresh is not dropped when another one runs
-   set_lock
+   job_lock "/tmp/lock/openclash_subs.lock"
    # another job may have finished this subscription while this one was waiting
    if ! subscribe_update_due; then
-      del_lock
+      job_done 0
       exit 0
    fi
 else
-   set_lock
+   job_start
+   job_lock "/tmp/lock/openclash_subs.lock"
 fi
 
 LOGTIME=$(echo $(date "+%Y-%m-%d %H:%M:%S"))
@@ -61,8 +55,6 @@ only_download=0
 norestart=0
 exit_code=0
 [ "$2" = "norestart" ] && norestart=1
-
-inc_job_counter
 
 urlencode() {
    if [ "$#" -eq 1 ]; then
@@ -583,10 +575,10 @@ EOF
 #分别获取订阅信息进行处理
 config_load "openclash"
 config_foreach sub_info_get "config_subscribe" "$1"
-dec_job_counter_and_restart "$restart"
-# the interval counts from the end of this update
+# the interval counts from the end of this update and must be written before the
+# work lock is dropped, otherwise a queued loop job can read a stale state
 [ "$update_interval" -gt 0 ] && [ -n "$1" ] && date +%s > "$update_state"
-del_lock
+job_done "$restart"
 
 # the caller (luci) judges the update result by this exit code
 exit "$exit_code"

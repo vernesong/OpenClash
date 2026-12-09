@@ -4,24 +4,13 @@
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/openclash_ps.sh
 
-set_lock() {
-   exec 878>"/tmp/lock/openclash_update.lock" 2>/dev/null
-   flock -x 878 2>/dev/null
-}
-
-del_lock() {
-   flock -u 878 2>/dev/null
-   rm -rf "/tmp/lock/openclash_update.lock" 2>/dev/null
-}
-
 early_exit() {
-   dec_job_counter_and_restart "0"
-   del_lock
+   job_done 0
    exit "${1:-0}"
 }
 
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_update.lock"
 
 RELEASE_BRANCH=$(uci_get_config "release_branch" || echo "master")
 
@@ -299,25 +288,13 @@ else
    PKG_TYPE="opkg"
 fi
 
-UPDATE_LOCK="/tmp/lock/openclash_update_install.lock"
-mkdir -p /tmp/lock
-
-set_update_lock() {
-   exec 879>"$UPDATE_LOCK" 2>/dev/null
-   flock -n 879 2>/dev/null
-}
-
-del_update_lock() {
-   flock -u 879 2>/dev/null
-   rm -rf "$UPDATE_LOCK" 2>/dev/null
-}
-
-if ! set_update_lock; then
+# count the install phase as its own job; the main releases its slot once the
+# service is confirmed running
+job_start
+if ! job_lock "/tmp/lock/openclash_update_install.lock" -n; then
    echo "Update process is already running, exiting..."
    exit 1
 fi
-
-trap 'del_update_lock; exit' INT TERM EXIT
 
 check_install_success()
 {
@@ -522,8 +499,7 @@ if [ "$(uci -q get openclash.config.enable)" = "1" ]; then
       restart_flag=1
    fi
 fi
-dec_job_counter_and_restart "$restart_flag"
-del_update_lock
+job_done "$restart_flag"
 EOF
    chmod 4755 /tmp/openclash_update.sh
 
@@ -559,8 +535,7 @@ EOF
    if [ "$service_started" = false ]; then
       LOG_ERROR "Failed to start update service after 3 attempts, please check and try again later..."
    fi
+   job_done 0
 
    (sleep 15; rm -f /tmp/openclash_update.sh) &
 fi
-
-del_lock

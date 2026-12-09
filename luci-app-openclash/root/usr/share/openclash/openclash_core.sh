@@ -5,18 +5,8 @@
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/openclash_ps.sh
 
-set_lock() {
-   exec 872>"/tmp/lock/openclash_core.lock" 2>/dev/null
-   flock -x 872 2>/dev/null
-}
-
-del_lock() {
-   flock -u 872 2>/dev/null
-   rm -rf "/tmp/lock/openclash_core.lock" 2>/dev/null
-}
-
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_core.lock"
 
 restart=0
 UPDATE_SUCCESS=0
@@ -64,8 +54,7 @@ if [ -z "$DIRECT_CORE_URL" ]; then
    fi
    if [ -z "$CORE_LV" ]; then
       LOG_ERROR "【"$CORE_TYPE"】Core Version Check Error, Please Try Again Later..."
-      dec_job_counter_and_restart 0 "${OIX_INSTALL_ONLY:-0}"
-      del_lock
+      job_done 0 "${OIX_INSTALL_ONLY:-0}"
       exit 1
    fi
 fi
@@ -214,6 +203,5 @@ fi
 rm -rf "$TMP_FILE" >/dev/null 2>&1
 [ "$UPDATE_SUCCESS" = "1" ] && restart=1 || restart=0
 [ "$OIX_INSTALL_ONLY" = "1" ] && restart=0
-dec_job_counter_and_restart "$restart" "${OIX_INSTALL_ONLY:-0}"
-del_lock
+job_done "$restart" "${OIX_INSTALL_ONLY:-0}"
 [ "$UPDATE_SUCCESS" = "1" ] || { [ -n "$CORE_LV" ] && [ "$CORE_CV" = "$CORE_LV" ]; }

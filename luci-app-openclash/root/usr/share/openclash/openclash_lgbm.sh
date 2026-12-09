@@ -4,18 +4,8 @@
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/uci.sh
 
-set_lock() {
-   exec 868>"/tmp/lock/openclash_lgbm.lock" 2>/dev/null
-   flock -x 868 2>/dev/null
-}
-
-del_lock() {
-   flock -u 868 2>/dev/null
-   rm -rf "/tmp/lock/openclash_lgbm.lock" 2>/dev/null
-}
-
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_lgbm.lock"
 
 small_flash_memory=$(uci_get_config "small_flash_memory")
 LGBM_CUSTOM_URL=$(uci_get_config "lgbm_custom_url")
@@ -56,5 +46,4 @@ fi
 
 rm -rf /tmp/Model.bin >/dev/null 2>&1
 
-dec_job_counter_and_restart "$restart"
-del_lock
+job_done "$restart"
