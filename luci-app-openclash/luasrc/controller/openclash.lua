@@ -2109,7 +2109,8 @@ function action_refresh_log()
 	local log_len = tonumber(HTTP.formvalue("log_len")) or 0
 	local core_refresh = HTTP.formvalue("core_refresh") == "true"
 
-	if not fs.access(logfile) then
+	local fp = io.open(logfile, "r")
+	if not fp then
 		HTTP.write_json({
 			len = 0,
 			update = false,
@@ -2119,7 +2120,49 @@ function action_refresh_log()
 		return
 	end
 
-	local total_lines = tonumber(SYS.exec("wc -l < " .. logfile)) or 0
+	-- One pass over the file instead of wc -l plus two sed/grep/grep/tail chains: the chains cost
+	-- eight forks per request, which on this class of hardware is most of the response time.
+	local limit = core_refresh and 2500 or 5000
+	local excludes = {
+		"UDP%-Receive%-Buffer%-Size", "^Sec%-Fetch%-Mode", "^User%-Agent",
+		"^Access%-Control", "^Accept", "^Origin", "^Referer", "^Connection",
+		"^Pragma", "^Cache%-",
+	}
+	local ts_pattern = "^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d"
+	local total_lines, oc_lines, core_lines = 0, {}, {}
+	local oc_first, core_first = 1, 1
+	local oc_dropped, core_dropped = false, false
+
+	for line in fp:lines() do
+		total_lines = total_lines + 1
+		if total_lines > log_len then
+			local skip = false
+			for i = 1, #excludes do
+				if line:find(excludes[i]) then
+					skip = true
+					break
+				end
+			end
+			if not skip and line ~= "" then
+				if line:find(ts_pattern) then
+					oc_lines[#oc_lines + 1] = trans_line(line)
+					if #oc_lines - oc_first + 1 > limit then
+						oc_first = oc_first + 1
+						oc_dropped = true
+					end
+				-- With the log websocket running the timestamped core lines already reached the page,
+				-- so only the untimestamped output is taken from the file.
+				elseif core_refresh or not (line:find("level=") or line:find("^time=")) then
+					core_lines[#core_lines + 1] = line
+					if #core_lines - core_first + 1 > limit then
+						core_first = core_first + 1
+						core_dropped = true
+					end
+				end
+			end
+		end
+	end
+	fp:close()
 
 	if total_lines == log_len and log_len > 0 then
 		HTTP.write_json({
@@ -2131,84 +2174,14 @@ function action_refresh_log()
 		return
 	end
 
-	local exclude_pattern = "UDP%-Receive%-Buffer%-Size|^Sec%-Fetch%-Mode|^User%-Agent|^Access%-Control|^Accept|^Origin|^Referer|^Connection|^Pragma|^Cache%-"
-	local ts_pattern = "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]"
-	local core_pattern = "level=|^time="
-	local limit = core_refresh and 2500 or 5000
-	local start_line = (log_len > 0 and total_lines > log_len) and (log_len + 1) or 1
-	local read_count = math.max(0, total_lines - start_line + 1)
-	local core_raw, oc_raw
-	local oc_truncated = false
-	local core_truncated = false
-	local core_log = ""
-	local oc_log = ""
-
-	local sed_range = string.format("sed -n '%d,%dp' '%s'", start_line, start_line + read_count - 1, logfile)
-
-	-- Only timestamped lines belong to the plugin log; everything else is core output
-	-- (the untimestamped panic dumps included) and goes to the core log tab.
-	local oc_cmd = string.format(
-		"%s | grep -v -E '%s' | grep -E '%s' | tail -n %d",
-		sed_range, exclude_pattern, ts_pattern, limit + 1
-	)
-
-	oc_raw = SYS.exec(oc_cmd)
-
-	if oc_raw and oc_raw ~= "" then
-		local oc_logs = {}
-		local oc_count = 0
-		for line in oc_raw:gmatch("[^\n]+") do
-			oc_count = oc_count + 1
-			oc_logs[#oc_logs + 1] = trans_line(line)
-		end
-
-		oc_truncated = (oc_count > limit)
-		if oc_truncated and #oc_logs > limit then
-			local kept = {}
-			for i = #oc_logs - limit + 1, #oc_logs do
-				kept[#kept + 1] = oc_logs[i]
-			end
-			oc_logs = kept
-		end
-		oc_log = #oc_logs > 0 and table.concat(oc_logs, "\n") or ""
+	local core_log, oc_log = "", ""
+	if #core_lines >= core_first then
+		core_log = table.concat(core_lines, "\n", core_first)
+		if core_dropped then core_log = "...\n" .. core_log end
 	end
-
-	-- With the log websocket running the timestamped core lines already reached the page,
-	-- so only the untimestamped output is appended from the log file.
-	local core_cmd
-	if core_refresh then
-		core_cmd = string.format(
-			"%s | grep -v -E '%s' | grep -v -E '%s' | tail -n %d",
-			sed_range, exclude_pattern, ts_pattern, limit + 1
-		)
-	else
-		core_cmd = string.format(
-			"%s | grep -v -E '%s' | grep -v -E '%s' | grep -v -E '%s' | tail -n %d",
-			sed_range, exclude_pattern, ts_pattern, core_pattern, limit + 1
-		)
-	end
-	core_raw = SYS.exec(core_cmd)
-
-	if core_raw and core_raw ~= "" then
-		local _, core_count = core_raw:gsub("\n", "")
-		if core_raw:sub(-1) ~= "\n" then
-			core_count = core_count + 1
-		end
-
-		core_truncated = (core_count > limit)
-		if core_truncated then
-			core_log = core_raw:match("\n(.+)") or ""
-			core_log = core_log:gsub("\n$", "")
-		else
-			core_log = core_raw:gsub("\n$", "")
-		end
-	end
-
-	if core_truncated and core_log ~= "" then
-		core_log = "...\n" .. core_log
-	end
-	if oc_truncated and oc_log ~= "" then
-		oc_log = "...\n" .. oc_log
+	if #oc_lines >= oc_first then
+		oc_log = table.concat(oc_lines, "\n", oc_first)
+		if oc_dropped then oc_log = "...\n" .. oc_log end
 	end
 
 	HTTP.write_json({

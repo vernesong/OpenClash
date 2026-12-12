@@ -754,20 +754,20 @@ function baseExtensions(extra = [], opts = {}) {
         closeBrackets(),
         cmKeymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, ...closeBracketsKeymap, ...foldKeymap, { key: 'Tab', run: function(v) { return acceptCompletion(v) || indentMore(v) } }]),
         scrollAnchorFix(),
-        scrollbarDragFix(),
+        scrollHoldFix(opts.holdRows, opts.freeze !== false),
         cursorDrawFix(),
         ...extra
     ]
-    // Wrapped rows are measured lazily, and every correction shifts the rows below them,
-    // so callers that must scroll smoothly keep the rows unwrapped.
+    // Wrapped rows are measured lazily, so callers that must scroll smoothly keep them unwrapped.
     if (opts.wrap !== false) list.push(EditorView.lineWrapping)
-    if (opts.preload !== false) list.push(parseAheadExtension())
+    // Off by default: with the whole document in the viewport the built-in highlighter already
+    // parses all of it, so only range-capped editors (merge panes) have anything to pre-parse.
+    if (opts.preload === true) list.push(parseAheadExtension())
     return list
 }
 
-// CodeMirror skips its own scroll-anchor compensation on frames where the viewport changes,
-// which is exactly the frame where lazily measured rows shift everything below them, so the
-// visible rows jump for one frame. Re-anchor those frames here.
+// CodeMirror skips its own anchor compensation on viewport-change frames, which is exactly when
+// lazily measured rows shift everything below them, so those rows jump for one frame.
 function scrollAnchorFix() {
     var anchorOf = function(view) {
         var block = view.lineBlockAt(view.viewport.from)
@@ -779,6 +779,9 @@ function scrollAnchorFix() {
         }
         update(u) {
             if (!u.docChanged && !u.viewportChanged && !u.heightChanged && !u.geometryChanged) return
+            // Reading scrollTop flushes the layout that the update just queued, and during a
+            // gesture that cost lands on every frame; the anchor is rebuilt once it settles.
+            if (u.view.__ocScrolling) return
             var scroll = u.view.scrollDOM
             if (u.docChanged || Math.abs(scroll.scrollTop - this.anchor.scrollTop) > 1) {
                 this.anchor = anchorOf(u.view)
@@ -791,165 +794,190 @@ function scrollAnchorFix() {
     })
 }
 
-// build.mjs patches the CM6 viewport margin to read this global so a gesture renders ahead and
-// stops re-rendering mid-scroll: 12000px stalled 250ms per crossing, 2000px rebuilds ~85 rows in ~35ms.
+// build.mjs makes the viewport margin read view.__ocMargin, so a gesture renders ahead and stops
+// re-rendering mid-scroll; the swap between ranges is what paints rows ahead of the offset.
 var ocHoldMargin = 2000
-function ocHoldViewport(view, hold) {
+var ocHoldMax = 120000
+var ocHoldRows = 1300
+var ocWarmSteps = 20
+function ocHoldTarget(view, maxRows) {
+    // contentHeight is the upstream height-map total, so it stays correct while rows above the
+    // viewport are still only estimated; scrollHeight would also fold in the scrollbar padding
+    if (view.__ocTarget) return view.__ocTarget
+    var scroller = view.scrollDOM
+    if (!scroller || !scroller.clientHeight) return 0
+    var docHeight = view.contentHeight
+    var rows = view.state.doc.lines
+    var limit = maxRows || ocHoldRows
+    // A long document (the log viewer reaches 5000 lines) is too expensive to render whole, so
+    // the range is scaled down to that many rows; the editor range covers the rest.
+    if (rows > limit) docHeight = Math.round(docHeight * limit / rows)
+    // Three screens of slack keep a fast gesture inside the rendered range on huge documents.
+    var slack = scroller.clientHeight * 3
+    var target = Math.max(ocHoldMargin, slack, Math.min(ocHoldMax, docHeight))
+    view.__ocTarget = target
+    return target
+}
+function ocHoldViewport(view, hold, maxRows, force) {
     if (!view || view.destroyed) return
-    if (hold ? window.__ocViewportMargin : !window.__ocViewportMargin) return
-    window.__ocViewportMargin = hold ? ocHoldMargin : 0
+    var target = hold ? ocHoldTarget(view, maxRows) : 0
+    if (hold && !target) return
+    // Measuring re-lays out every rendered row (270ms for a whole document), so it is skipped
+    // whenever the range already covers the document, or already reaches the scaled target.
+    if (!force && view.__ocMargin) {
+        var whole = view.state.doc.lines <= (maxRows || ocHoldRows)
+        // contentHeight drifts a few percent while rows get measured, so a scaled range within
+        // 5% of the target is kept instead of re-measuring hundreds of rows for it
+        if (whole ? view.__ocMargin * 2 + view.scrollDOM.clientHeight >= view.contentHeight : view.__ocMargin >= target * 0.95) return
+    }
+    view.__ocMargin = target
+    view.__ocDirty = 0
     // Rendering synchronously keeps the swapped range from landing in the same frame as the
     // scroll step that follows, which would repaint at the new offset again.
     if (typeof view.measure === 'function') view.measure()
     else view.requestMeasure()
 }
 
-// Chromium paints one frame of the old virtualized viewport while a native scrollbar thumb is
-// dragged. Take over the strip and apply drags in a rAF with a synchronous measure.
-function scrollbarDragFix() {
+// Rendering the whole range in one go stalls the frame before the first gesture (208ms on the
+// log viewer), so it is spread over ~20 frames while the editor sits idle after opening.
+function ocWarmViewport(view, maxRows) {
+    // A gesture already took the range over, and a hidden editor has no size to render against
+    if (view.__ocHold) return
+    if (!view.scrollDOM || !view.scrollDOM.clientHeight) return
+    view.__ocTarget = 0
+    var target = ocHoldTarget(view, maxRows)
+    // No height yet; the first gesture takes the range over once the editor is measured
+    if (!target) return
+    var token = view.__ocWarm = (view.__ocWarm || 0) + 1
+    var step = 0
+    var run = function() {
+        if (!view || view.destroyed || view.__ocWarm !== token) return
+        step++
+        view.__ocMargin = Math.max(ocHoldMargin, Math.round(target * step / ocWarmSteps))
+        view.requestMeasure()
+        if (step < ocWarmSteps) requestAnimationFrame(run)
+        // A fully warmed range is the state a gesture leaves behind, so the gesture itself costs
+        // nothing; rendering it in one go is the 208ms stall that used to land on the first scroll
+        else {
+            view.__ocHold = 1
+            view.__ocDirty = 0
+        }
+    }
+    requestAnimationFrame(run)
+}
+
+// The range is never narrowed once set: shrinking it only moves the same render cost to the next
+// gesture, and that gesture would start from a stale range (the external-ui-url flash). Typing only
+// stands anchor compensation down. Anchor compensation fights a moving offset, so it stays off
+// while scroll events keep arriving.
+var ocScrollWindow = 200
+function scrollHoldFix(maxRows, freeze) {
     return ViewPlugin.fromClass(class {
         constructor(view) {
-            this.view = view
-            this.raf = 0
-            this.target = 0
-            this.drag = null
-            this.releaseTimer = 0
-            this.overlay = document.createElement('div')
-            this.overlay.className = 'oc-sb-capture'
-            this.overlay.setAttribute('aria-hidden', 'true')
-            this.overlay.style.cssText = 'position:absolute;display:none;z-index:200;background:transparent;'
-            view.dom.appendChild(this.overlay)
-            this.onResize = () => this.scheduleLayout()
-            this.onDown = e => this.start(e)
-            this.onMove = e => this.move(e)
-            this.onUp = e => this.end(e)
-            this.onWheel = e => this.wheel(e)
-            this.onWheelPre = () => {
-                ocHoldViewport(this.view, true)
-                this.release()
-            }
-            this.onScroll = () => {
-                ocHoldViewport(this.view, true)
-                this.release()
-            }
-            this.overlay.addEventListener('pointerdown', this.onDown)
-            this.overlay.addEventListener('pointermove', this.onMove)
-            this.overlay.addEventListener('pointerup', this.onUp)
-            this.overlay.addEventListener('pointercancel', this.onUp)
-            this.overlay.addEventListener('wheel', this.onWheel, { passive: false })
-            view.scrollDOM.addEventListener('scroll', this.onScroll, { passive: true })
-            view.scrollDOM.addEventListener('wheel', this.onWheelPre, { passive: true })
-            if (typeof ResizeObserver === 'function') {
-                this.resizeObs = new ResizeObserver(this.onResize)
-                this.resizeObs.observe(view.scrollDOM)
-                this.resizeObs.observe(view.dom)
-            }
-            this.scheduleLayout()
-        }
-        // The wide range is dropped only once the scroll has settled, and the re-render that
-        // restores it happens on a still frame.
-        release() {
-            clearTimeout(this.releaseTimer)
             var self = this
-            this.releaseTimer = setTimeout(function() {
-                self.releaseTimer = 0
-                ocHoldViewport(self.view, false)
-            }, 300)
+            this.view = view
+            this.warm = 0
+            this.scrollTimer = 0
+            this.heightSeen = 0
+            this.selecting = 0
+            this.hold = () => {
+                view.__ocScrolling = 1
+                // readSelectionRange is patched to stand down while this is set: it flushes the
+                // whole page layout on every scroll frame, and a caret cannot move during a drag
+                view.__ocDragging = 1
+                clearTimeout(self.scrollTimer)
+                self.scrollTimer = setTimeout(function() {
+                    view.__ocScrolling = 0
+                    view.__ocDragging = 0
+                }, ocScrollWindow)
+                // The range only has to be rebuilt when the document outgrew it since it was set
+                if (view.__ocHold && !view.__ocDirty) return
+                // Warming is spread over frames and must not keep resizing while scrolling
+                view.__ocWarm = 0
+                clearTimeout(self.warm)
+                // A gesture that starts mid-warm lands on a partial range; the coverage check in
+                // ocHoldViewport decides whether that partial range is already enough
+                ocHoldViewport(view, true, maxRows)
+                // Nothing to grow to yet; the next gesture retries
+                if (!view.__ocMargin) return
+                view.__ocHold = 1
+            }
+            this.release = () => {
+                clearTimeout(self.scrollTimer)
+                view.__ocScrolling = 0
+                view.__ocDragging = 0
+            }
+            this.onPointerDown = e => {
+                if (e.target !== view.scrollDOM) return
+                // Widen before throttling so the initial expand is not skipped; throttling (not a
+                // full freeze) keeps scrolled-to rows rendering instead of leaving blank space.
+                this.hold()
+                if (freeze) view.__ocFreeze = 2
+            }
+            this.onDownText = e => {
+                if (e.target === view.scrollDOM || e.button !== 0) return
+                view.__ocDragging = 0
+                if (freeze) self.selecting = 1
+            }
+            // Wait for pointer movement before throttling measure so plain clicks settle on frame 1
+            this.onMoveText = e => {
+                if (!self.selecting) return
+                self.selecting = 0
+                if (e.buttons & 1) view.__ocFreeze = 2
+            }
+            this.onPointerUp = () => {
+                self.selecting = 0
+                if (!view.__ocFreeze) return
+                view.__ocFreeze = 0
+                view.requestMeasure()
+            }
+            window.addEventListener('pointermove', this.onMoveText, true)
+            window.addEventListener('pointerup', this.onPointerUp, true)
+            window.addEventListener('pointercancel', this.onPointerUp, true)
+            view.scrollDOM.addEventListener('scroll', this.hold, { passive: true })
+            view.scrollDOM.addEventListener('wheel', this.hold, { passive: true })
+            view.scrollDOM.addEventListener('pointerdown', this.onPointerDown, { passive: true })
+            view.dom.addEventListener('pointerdown', this.onDownText, true)
+            view.dom.addEventListener('keydown', this.release, true)
+            // The first hold renders a whole document's worth of rows in one frame (208ms on the
+            // log viewer), so it is paid while the editor sits idle after opening instead.
+            this.warm = setTimeout(function() {
+                self.warm = 0
+                if (!view.destroyed) ocWarmViewport(view, maxRows)
+            }, 600)
         }
         update(u) {
-            if (u.docChanged || u.geometryChanged) this.scheduleLayout()
-        }
-        scheduleLayout() {
-            if (this.layoutRaf) return
-            var self = this
-            this.layoutRaf = requestAnimationFrame(function() {
-                self.layoutRaf = 0
-                self.layout()
-            })
-        }
-        layout() {
-            var view = this.view
-            if (!view || view.destroyed) return
-            var sc = view.scrollDOM
-            var width = sc.offsetWidth - sc.clientWidth
-            var height = sc.clientHeight
-            var range = sc.scrollHeight - height
-            if (width <= 0 || range <= 1 || !view.dom.isConnected) {
-                this.overlay.style.display = 'none'
-                return
-            }
-            var o = this.overlay.style
-            o.display = 'block'
-            o.width = width + 'px'
-            o.left = (sc.offsetLeft + sc.clientWidth) + 'px'
-            o.top = sc.offsetTop + 'px'
-            o.height = height + 'px'
-        }
-        metrics() {
-            var sc = this.view.scrollDOM
-            var thumb = Math.max(24, sc.clientHeight * sc.clientHeight / sc.scrollHeight)
-            return { sc: sc, range: sc.scrollHeight - sc.clientHeight, track: sc.clientHeight, thumb: thumb }
-        }
-        start(e) {
-            if (e.button !== 0) return
-            var m = this.metrics()
-            if (m.range <= 1) return
-            e.preventDefault()
-            ocHoldViewport(this.view, true)
-            var y = e.clientY - m.sc.getBoundingClientRect().top
-            var thumbTop = (m.sc.scrollTop / m.range) * (m.track - m.thumb)
-            if (y < thumbTop || y > thumbTop + m.thumb) {
-                this.target = m.sc.scrollTop + (y < thumbTop ? -1 : 1) * Math.max(80, Math.round(m.track * 0.9))
-                this.apply()
-                this.release()
-                return
-            }
-            this.drag = { y: e.clientY, top: m.sc.scrollTop, ratio: m.range / Math.max(1, m.track - m.thumb) }
-            this.overlay.setPointerCapture(e.pointerId)
-        }
-        move(e) {
-            if (!this.drag) return
-            this.target = this.drag.top + (e.clientY - this.drag.y) * this.drag.ratio
-            this.apply()
-        }
-        end(e) {
-            if (!this.drag) return
-            this.drag = null
-            try { this.overlay.releasePointerCapture(e.pointerId) } catch (err) {}
-            this.release()
-        }
-        wheel(e) {
-            var sc = this.view.scrollDOM
-            ocHoldViewport(this.view, true)
-            sc.scrollTop += e.deltaY
-            if (e.deltaX) sc.scrollLeft += e.deltaX
-            e.preventDefault()
-            this.release()
-        }
-        apply() {
-            if (this.raf) return
-            var self = this
-            this.raf = requestAnimationFrame(function() {
-                self.raf = 0
-                var view = self.view
-                if (!view || view.destroyed) return
-                var sc = view.scrollDOM
-                var top = Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, self.target))
-                if (top !== sc.scrollTop) sc.scrollTop = top
-                // Measure in the same frame: letting the wide range land later would paint
-                // one frame at the new offset with the rows of the previous viewport.
-                if (typeof view.measure === 'function') view.measure()
-                else view.requestMeasure()
-            })
+            // CodeMirror reports geometry changes for plain scrolling too, and rebuilding the range
+            // there costs a forced layout on every frame of a drag; only a height change can make
+            // an existing range stop covering the document.
+            if (!u.docChanged && !u.geometryChanged) return
+            var height = this.view.contentHeight
+            var seen = this.heightSeen
+            // Keep the baseline until the 5% threshold is crossed, otherwise small incremental
+            // appends (e.g. live log lines) drift the baseline without ever marking dirty.
+            if (seen && Math.abs(height - seen) < seen * 0.05) return
+            this.heightSeen = height
+            this.view.__ocTarget = 0
+            this.view.__ocDirty = 1
         }
         destroy() {
-            cancelAnimationFrame(this.raf)
-            cancelAnimationFrame(this.layoutRaf)
-            clearTimeout(this.releaseTimer)
-            this.view.scrollDOM.removeEventListener('scroll', this.onScroll)
-            this.view.scrollDOM.removeEventListener('wheel', this.onWheelPre)
-            if (this.resizeObs) this.resizeObs.disconnect()
-            this.overlay.remove()
+            clearTimeout(this.warm)
+            clearTimeout(this.scrollTimer)
+            this.view.__ocWarm = 0
+            this.view.__ocHold = 0
+            this.view.__ocTarget = 0
+            this.view.__ocDirty = 0
+            this.view.__ocScrolling = 0
+            this.view.__ocDragging = 0
+            this.view.__ocFreeze = 0
+            this.view.scrollDOM.removeEventListener('scroll', this.hold)
+            this.view.scrollDOM.removeEventListener('wheel', this.hold)
+            this.view.scrollDOM.removeEventListener('pointerdown', this.onPointerDown)
+            window.removeEventListener('pointermove', this.onMoveText, true)
+            window.removeEventListener('pointerup', this.onPointerUp, true)
+            window.removeEventListener('pointercancel', this.onPointerUp, true)
+            this.view.dom.removeEventListener('pointerdown', this.onDownText, true)
+            this.view.dom.removeEventListener('keydown', this.release, true)
             ocHoldViewport(this.view, false)
             this.view = null
         }
@@ -1003,14 +1031,8 @@ function cursorDrawFix() {
     })
 }
 
-// ============================================================
-// Custom indentation markers
-// Fixes left:2px→6px: @codemirror/view >=~6.29 changed .cm-line
-// padding from "0 2px" to "0 2px 0 6px".
-// The ::before pseudo-element spans the whole row so the guides stay
-// one continuous line across blank rows and wrapped lines.
-// ============================================================
-
+// Indent guides: the ::before spans the whole row so they stay continuous across blank and
+// wrapped rows. CM6 changed .cm-line padding from 2px to 6px left in ~6.29, hence the 6px offset.
 const ocImBaseTheme = EditorView.baseTheme({
     '.cm-line': { position: 'relative' },
     '.cm-oc-im::before': {
@@ -1468,12 +1490,8 @@ function primeMergeLayout(mv) {
     })
 }
 
-// ============================================================
-// Merge scrollbar mirror — clones .cm-scroller scrollbar rules from
-// the active CM6 theme onto .cm-mergeView and #debug-rendered so
-// that all scrollbars share the same theme-aware appearance.
-// Also injects .cm-merge-revert button colours.
-// ============================================================
+// Mirrors the active theme's .cm-scroller scrollbar rules onto .cm-mergeView and #debug-rendered,
+// and injects the .cm-merge-revert button colours, so every scrollbar matches the theme.
 function mirrorThemeScrollbar() {
     var styles = document.querySelectorAll('style');
     var themeStyle = null;
@@ -1556,9 +1574,7 @@ function mirrorThemeScrollbar() {
     themeStyle.textContent += marker + parts.join('');
 }
 
-// ============================================================
-// Theme compartment — allows dynamic light/dark switching
-// ============================================================
+// themeCompartment lets a page switch light/dark without rebuilding the editor.
 const themeCompartment = new Compartment
 
 function themeExtension(isDark) {
@@ -1633,7 +1649,7 @@ export {
     MergeView,
     logLanguage, logHighlightStyle,
     baseExtensions, parseAheadExtension, placeholderExtension, indentMarkerExtension,
-    topSearchExtension, scrollbarDragFix, mergeDefaultConfig, mirrorThemeScrollbar, mergeScrollSync,
+    topSearchExtension, scrollHoldFix, scrollHoldFix as scrollbarDragFix, mergeDefaultConfig, mirrorThemeScrollbar, mergeScrollSync,
     primeEditorLayout, primeMergeLayout,
     themeExtension, dispatchTheme,
     switchHljsTheme, ensureMarkdown, renderMarkdown,

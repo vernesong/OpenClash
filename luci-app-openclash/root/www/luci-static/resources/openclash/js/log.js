@@ -26,13 +26,52 @@ var coreLogAccumulator = '';
 var coreLogLines = [];
 var logMaxLines = 5000;
 var pollInterval = 1000;
+// A refresh_log request costs ~180ms on this class of hardware, so a fixed short interval would
+// burn CPU while nothing is being logged. Poll quickly only while output is arriving.
+var pollFastInterval = 400;
+var pollIdleInterval = 1000;
+var pollFastLeft = 0;
 var logCascade = null;
+var wsFlushTimer = 0;
 var debugRenderToken = 0;
 // LF-normalized copy of the source the debug view currently shows (textarea values drop CR)
 var debugRenderedSrc = '';
 var tabPanes = document.getElementsByClassName('dom');
 var activeTabPane = -1;
 activateTabPane(0);
+
+// WebSocket lines used to wait for the next poll (5s on the core tab) before they were drawn.
+// They are batched here instead, so a burst still costs one render but the delay is ~80ms.
+function scheduleCoreFlush() {
+    if (wsFlushTimer) return;
+    wsFlushTimer = setTimeout(function() {
+        wsFlushTimer = 0;
+        if (!coreLogBuffer.length) return;
+        var pending = line_tolocal(coreLogBuffer);
+        coreLogBuffer = [];
+        if (editor_core && activeTabPane === 1) {
+            smoothlyDisplayLogs(pending, editor_core, true, '', true);
+        } else {
+            accumulateCoreLog(pending);
+        }
+    }, 80);
+}
+
+// Keeps the request rate at 400ms while output is arriving and 1s once it stops: every
+// refresh_log costs ~180ms on the device, so a fixed fast interval would waste CPU.
+function adjustPollInterval(hasUpdate) {
+    if (hasUpdate) {
+        pollFastLeft = 5;
+        pollInterval = pollFastInterval;
+        return;
+    }
+    if (pollFastLeft > 0) {
+        pollFastLeft--;
+        pollInterval = pollFastInterval;
+        return;
+    }
+    pollInterval = pollIdleInterval;
+}
 
 function accumulateCoreLog(linesArr) {
     var reversed = linesArr.slice().reverse();
@@ -306,6 +345,7 @@ function coreLogWebSocket() {
                             var type = msgData.type || 'info';
                             var translatedType = ocLogLevelText(type);
                             coreLogBuffer.push(timestamp + " [" + translatedType + "] " + msgData.payload);
+                            scheduleCoreFlush();
                         }
                     } catch (e) {
                         coreLogWebSocketRetry();
@@ -825,10 +865,12 @@ function poll_log(){
                 if (status) {
                     if (!status.update) {
                         isPolling = false;
+                        adjustPollInterval(false);
                         r = setTimeout("poll_log()", pollInterval);
                         return;
                     }
 
+                    adjustPollInterval(true);
                     if (status.len) {
                         log_len = status.len;
                     }
@@ -860,6 +902,7 @@ function poll_log(){
                 }
             }
             isPolling = false;
+            if (!(x && x.status == 200)) adjustPollInterval(false);
             r = setTimeout("poll_log()", pollInterval);
         }
     );
@@ -942,7 +985,10 @@ window.onload = function(){
                     }
                 }
 
-                pollInterval = (tab.id == 1) ? 5000 : 1000;
+                // Switching tabs restarts the cycle at the idle rate; adjustPollInterval raises it
+                // as soon as the new tab has output to show.
+                pollFastLeft = 0;
+                pollInterval = pollIdleInterval;
                 clearTimeout(r);
                 poll_log();
             };
