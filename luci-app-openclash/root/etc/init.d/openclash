@@ -179,6 +179,15 @@ add_subscribe_cron()
    fi
 }
 
+add_config_cron()
+{
+   local enable_opt="$1" day_opt="$2" week_opt="$3" cmd="$4" day week
+   [ "$(uci_get_config "$enable_opt")" = "1" ] || return 0
+   day=$(uci_get_config "$day_opt")
+   week=$(uci_get_config "$week_opt")
+   cron_append "0 ${day:-1} * * ${week:-0} $cmd #openclash-cron-task"
+}
+
 add_cron()
 {
    touch "$CRON_FILE"
@@ -189,12 +198,12 @@ add_cron()
    config_load "openclash"
    config_foreach add_subscribe_cron "config_subscribe"
 
-   [ "$(uci_get_config "geo_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geo_update_day_time" || 1) * * $(uci_get_config "geo_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh ipdb #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geosite_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geosite_update_day_time" || 1) * * $(uci_get_config "geosite_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geosite #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geoip_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoip_update_day_time" || 1) * * $(uci_get_config "geoip_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoip #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geoasn_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoasn_update_day_time" || 1) * * $(uci_get_config "geoasn_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoasn #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "chnr_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "chnr_update_day_time" || 1) * * $(uci_get_config "chnr_update_week_time" || 0) /usr/share/openclash/openclash_chnroute.sh #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "auto_restart")" -eq 1 ] && echo "0 $(uci_get_config "auto_restart_day_time" || 1) * * $(uci_get_config "auto_restart_week_time" || 0) /etc/init.d/openclash restart #openclash-cron-task" >> "$CRON_FILE"
+   add_config_cron "geo_auto_update" "geo_update_day_time" "geo_update_week_time" "/usr/share/openclash/openclash_geo.sh ipdb"
+   add_config_cron "geosite_auto_update" "geosite_update_day_time" "geosite_update_week_time" "/usr/share/openclash/openclash_geo.sh geosite"
+   add_config_cron "geoip_auto_update" "geoip_update_day_time" "geoip_update_week_time" "/usr/share/openclash/openclash_geo.sh geoip"
+   add_config_cron "geoasn_auto_update" "geoasn_update_day_time" "geoasn_update_week_time" "/usr/share/openclash/openclash_geo.sh geoasn"
+   add_config_cron "chnr_auto_update" "chnr_update_day_time" "chnr_update_week_time" "/usr/share/openclash/openclash_chnroute.sh"
+   add_config_cron "auto_restart" "auto_restart_day_time" "auto_restart_week_time" "/etc/init.d/openclash restart"
 
    config_foreach add_overwrite_cron "config_overwrite"
 
