@@ -29,6 +29,7 @@ local os    = require "os"
 local ltn12 = require "luci.ltn12"
 local fs	= require "nixio.fs"
 local nutil = require "nixio.util"
+local nixio = require "nixio"
 
 local uci = require "luci.model.uci".cursor()
 local SYS  = require "luci.sys"
@@ -418,6 +419,41 @@ function uci_get_config(section, key)
 	return val
 end
 
+function oix_with_session_lock(action)
+	local lock = nixio.open("/tmp/lock/openclash_oix_google.lock", "a", "600")
+	if not lock then return nil end
+	local ok, result
+	if lock:lock("lock") then ok, result = pcall(action) end
+	lock:close()
+	return ok and result
+end
+
+-- Called with the session lock held. Never stop an unrelated local profile.
+function oix_stop_managed()
+	local path = uci_get_config("config", "config_path")
+	if path == "/etc/openclash/config/oixCloud.yaml" or path == "/etc/openclash/config/oixCloud - smart.yaml" then
+		SYS.call("/etc/init.d/openclash stop >/dev/null 2>&1")
+	end
+	fs.unlink("/etc/openclash/.oix_dns")
+	fs.unlink("/tmp/oix_info")
+end
+
+-- Background downloads and usage reads must sign for the still-current seat.
+function oix_current_config(request)
+	return oix_with_session_lock(function()
+		uci:load("openclash")
+		local seat = uci_get_config("config", "oix_team_member_id") or ""
+		if uci_get_config("config", "oix_token") ~= request.token
+			or (request.team_member_id and request.team_member_id ~= seat) then
+			return {code = "session_changed", error = "Sign-in changed; please retry the subscription update"}
+		end
+		request.team_member_id = seat
+		local reply = oix_cli("managed-config", request)
+		if seat ~= "" and reply and reply.code == "team_unavailable" then oix_stop_managed() end
+		return reply
+	end)
+end
+
 --- Runs an account command of the core. The request goes over stdin, which keeps its
 -- contents out of the process list; the reply is one JSON object.
 -- @param command	Command name
@@ -436,6 +472,13 @@ function oix_cli(command, request)
 	if not string.find(SYS.exec(UTIL.shellquote(core) .. " -v 2>/dev/null") or "", "oix", 1, true) then
 		return nil
 	end
+	local seat = request and request.team_member_id or ""
+	if seat ~= "" and (command ~= "managed-config" or type(seat) ~= "string"
+		or not seat:match("^[1-9]%d*$") or tonumber(seat) > 2147483647
+		or SYS.call(UTIL.shellquote(core) .. " oix team --check >/dev/null 2>&1") ~= 0) then
+		return nil
+	end
+	if request then request.team_member_id = nil end
 	local temporary = (SYS.exec("mktemp /tmp/.oix_cli.XXXXXX 2>/dev/null") or ""):match("^(%S+)")
 	if not temporary then
 		return nil
@@ -462,8 +505,8 @@ function oix_cli(command, request)
 	end
 	local out
 	if fs.writefile(temporary, payload) then
-		out = SYS.exec(string.format("OIX_CLIENT=openclash OIX_DEVICE_KEY_DIR=/etc/openclash CLASH_HOME_DIR=/etc/openclash %s oix %s < %s 2>/dev/null",
-			UTIL.shellquote(core), command, UTIL.shellquote(temporary)))
+		out = SYS.exec(string.format("OIX_TEAM_MEMBER_ID=%s OIX_CLIENT=openclash OIX_DEVICE_KEY_DIR=/etc/openclash CLASH_HOME_DIR=/etc/openclash %s oix %s < %s 2>/dev/null",
+			UTIL.shellquote(seat), UTIL.shellquote(core), command, UTIL.shellquote(temporary)))
 	end
 	fs.remove(temporary)
 	local ok, reply = pcall(json.parse, out or "")
@@ -663,7 +706,7 @@ function decode64(data)
 	return table.concat(out)
 end
 
-function config_refs(old_file_name, new_file_name)
+function config_refs(old_file_name, new_file_name, cursor)
 	if not old_file_name or old_file_name == "" then return end
 	local old_name_no_ext = filename(basename(old_file_name))
 	local old_file_full = basename(old_file_name)
@@ -756,7 +799,30 @@ function config_refs(old_file_name, new_file_name)
 		end
 	end
 
-	uci:commit("openclash")
+	-- Account migration commits its selection, references and subscription together.
+	return cursor ~= nil or uci:commit("openclash")
+end
+
+-- Stage the references to the managed config on the same cursor as the subscription.
+function oix_migrate_config(cursor, old_path, new_path, select_profile)
+	local config = cursor:get_all("openclash", "config")
+	if not config then return false end
+	if (select_profile or config.config_path == old_path)
+		and not cursor:set("openclash", "config", "config_path", new_path) then return false end
+	if not config_refs(old_path, new_path, cursor) then return false end
+
+	local ok = true
+	local _, read_error = cursor:foreach("openclash", "config_overwrite", function(s)
+		local paths = s.config
+		if type(paths) == "string" then paths = {paths} end
+		if type(paths) ~= "table" then return end
+		local changed = false
+		for i, path in ipairs(paths) do
+			if path == old_path then paths[i], changed = new_path, true end
+		end
+		if changed and not cursor:set_list("openclash", s[".name"], "config", paths) then ok = false end
+	end)
+	return ok and not read_error
 end
 
 --- Effective auto update settings of a config_subscribe section; entries written

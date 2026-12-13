@@ -5962,3 +5962,45 @@ msgstr "在这个窗口里更新插件或内核"
 
 msgid "Check toolbar"
 msgstr "检查工具栏"
+
+msgid "After you sign in, OpenClash sends oixCloud a randomly generated identifier for this router so the website can list it separately and let you sign it out on its own. It cannot be used to sign in."
+msgstr "登录后，OpenClash 会向 oixCloud 发送为这台路由器随机生成的标识，用于在网站上单独列出这台路由器、单独让它下线。这个标识不能用来登录"
+
+msgid "Switch plan"
+msgstr "切换套餐"
+
+msgid "Connection plan"
+msgstr "连接套餐"
+
+msgid "Activate the selected oixCloud configuration and restart OpenClash?"
+msgstr "启用所选套餐的 oixCloud 配置并重启 OpenClash？"
+
+msgid "Personal plan"
+msgstr "个人套餐"
+
+msgid "My usage"
+msgstr "我的用量"
+
+msgid "This month"
+msgstr "本月"
+
+msgid "Update the oixCloud core to use team plans"
+msgstr "使用团队套餐请先更新 oixCloud 内核"
+
+msgid "Invalid connection plan"
+msgstr "连接套餐无效"
+
+msgid "Shared data exhausted"
+msgstr "共享流量已用尽"
+
+msgid "Seat limit exceeded"
+msgstr "超出席位上限"
+
+msgid "Team plan ended"
+msgstr "团队套餐已结束"
+
+msgid "No available routes"
+msgstr "无可用线路"
+
+msgid "Paused"
+msgstr "已暂停"
