@@ -708,6 +708,7 @@ var SubPanel = {
     timerStart: 0,
     streamEndAt: 0,
     logLineCount: null,
+    lastIssue: '',
     lastParams: null,
     resultSize: null,
     kernelResult: null,
@@ -986,8 +987,7 @@ var SubPanel = {
         text = (host.ocPending ? host.ocPending + '\n' : '') + text;
         host.ocPending = '';
         var view = host.ocLogView;
-        // Every stream response starts with an 8KB space line that flushes the proxy buffer.
-        var body = text.replace(/ {4096,}/g, '').replace(/^\n+/, '');
+        var body = text.replace(/^\n+/, '');
         if (!body) return;
         var first = view.state.doc.length === 0;
         view.dispatch({ changes: { from: view.state.doc.length, insert: (first ? '' : '\n') + body } });
@@ -1005,33 +1005,41 @@ var SubPanel = {
         var self = this;
         this.stopStream();
         this.streamDone = false;
-        this.logLineCount = null;
+        this.lastIssue = '';
+        this.sessionEndAt = 0;
         ocShowLoading(this.el(hostId), '<%:Loading...%>', 120);
         this.ensureLogView(hostId, function() {
             ocHideLoading(self.el(hostId));
             self.clearLog(hostId);
-            XHR.get('<%=url("admin", "services", "openclash", "del_start_log")%>', null, function() {
-                self.openLogStream(hostId, script, onReady);
-            });
+            self.openLogStream(hostId, script, onReady);
         });
     },
 
-    // like the other log managers: one stream + line cursor shared across reconnects
-    // (each response replays the whole file from the top)
+    // the browser keeps the cursor now: the server resumes after the last event id it saw
     openLogStream: function(hostId, script, onReady) {
         var self = this;
         var stream = ocCreateLogStream({
             url: '<%=url("admin", "services", "openclash", "startlog")%>',
             script: script,
+            fresh: true,
             initialMessage: null,
-            skipLines: this.logLineCount,
-            onSkipLines: function(n) { self.logLineCount = n; },
             maxWaitMs: 600000,
-            // the runtime poll judges the restart, so no default grace period after ##FINISHED##
+            // the runtime poll judges the restart, so no default grace period after done
             finishDelayMs: 3000,
             display: function(text) {
                 self.appendLog(hostId, text);
+                self.lastIssue = ocLastIssueLine([text]) || self.lastIssue;
                 self.stageFromLog(text);
+            },
+            onSession: function(info) {
+                if (info.reset) {
+                    self.clearLog(hostId);
+                }
+                if (typeof CoreStartFlow !== 'undefined') CoreStartFlow.setSession(info);
+            },
+            onEnd: function(duration) {
+                self.streamEndAt = 0;
+                if (typeof CoreStartFlow !== 'undefined') CoreStartFlow.setSessionEnd(duration);
             },
             onFinish: function() {
                 self.releaseLogStream(stream);
@@ -1112,7 +1120,8 @@ var SubPanel = {
         if (status) status.textContent = '<%:Operation failed%>';
         var note = this.el('sub-error-note');
         var text = this.el('sub-error-text');
-        if (text) text.textContent = message || '<%:Operation failed%>';
+        var detail = message || '<%:Operation failed%>';
+        if (text) text.textContent = this.lastIssue ? detail + ' · ' + this.lastIssue : detail;
         if (note) note.classList.remove('oc-hidden');
         var cancel = this.el('sub-progress-cancel');
         if (cancel) {
@@ -1869,7 +1878,8 @@ var SubPanel = {
         if (status) status.textContent = '<%:Operation failed%>';
         var note = this.el('sw-error-note');
         var text = this.el('sw-error-text');
-        if (text) text.textContent = message || '<%:Core failed to start, check the log above%>';
+        var detail = message || '<%:Core failed to start, check the log above%>';
+        if (text) text.textContent = this.lastIssue ? detail + ' · ' + this.lastIssue : detail;
         if (note) note.classList.remove('oc-hidden');
     },
 
@@ -4084,7 +4094,9 @@ var CoreStartFlow = {
     shownLines: 0,
     lastMirrored: null,
     lastElapsed: 0,
+    frozen: false,
     sessionStart: 0,
+    sessionEnd: 0,
     clockTimer: null,
     viewPollTimer: null,
     viewPollXhr: null,
@@ -4110,10 +4122,13 @@ var CoreStartFlow = {
     beginRun: function() {
         this.stopLogMirror();
         this.mode = 'run';
-        // one start stamp feeds the dialog clock and the session the log viewer resumes
+        // a click stamp is only the fallback for an old server; the log marker owns the clock
         var started = Date.now();
         try { sessionStorage.setItem('ocCoreStartAt', String(started)); } catch (e) {}
-        this.startClock(started);
+        this.sessionStart = 0;
+        this.sessionEnd = 0;
+        this.lastElapsed = 0;
+        this.startClock(0);
         if (typeof window.ocStatusMarkCoreStart === 'function') window.ocStatusMarkCoreStart();
         var title = document.getElementById('core-start-title');
         if (title) title.textContent = '<%:Program starting...%>';
@@ -4122,6 +4137,7 @@ var CoreStartFlow = {
         var statusBox = SubPanel.el('sw-status-box');
         if (statusBox) statusBox.classList.remove('oc-hidden');
         this.showOverlay();
+        this.syncLiveBadge();
     },
 
     run: function(name, onClosed) {
@@ -4153,6 +4169,7 @@ var CoreStartFlow = {
         }
         this.adoptSession();
         this.showOverlay();
+        this.syncLiveBadge();
         var stepper = SubPanel.el('sw-stepper');
         if (stepper) stepper.classList.add('oc-hidden');
         var statusBox = SubPanel.el('sw-status-box');
@@ -4177,17 +4194,35 @@ var CoreStartFlow = {
         this.viewPoll(0);
     },
 
+    // the console badge follows the stream instead of the template's permanent LIVE:
+    // a frozen clock next to a pulsing dot claims output that will never arrive
+    syncLiveBadge: function() {
+        var badge = document.getElementById('sw-live-badge');
+        if (!badge) return;
+        var live = !this.frozen && !!(window.ocStatusLogLive && window.ocStatusLogLive());
+        badge.classList.toggle('oc-hidden', !live);
+    },
+
     // the shared stream pushes every new line, so the dialog mirrors it without a timer;
     // open/reset replay the buffer, steady-state appends only touch the new lines
     onLogUpdate: function(lines, reset) {
         if (this.mode !== 'view') return;
-        if (reset) {
+        this.syncLiveBadge();
+        var pageStart = window.ocStatusSessionStart ? window.ocStatusSessionStart() : 0;
+        // a second operation can replace the session while this dialog stays open, and its
+        // reset notify is lost when the page probe owns the stream: follow the moving stamp
+        var moved = pageStart && Math.abs(pageStart - this.sessionStart) > 2000;
+        if (reset || moved) {
             this.shownLines = 0;
             this.lastMirrored = null;
             SubPanel.clearLog('sw-log-host');
             this.adoptSession();
             this.syncLog();
             return;
+        }
+        // the page probe can deliver its session marker after the dialog opened
+        if (!this.sessionStart && pageStart) {
+            this.adoptSession();
         }
         var host = SubPanel.el('sw-log-host');
         if (!host || !host.ocLogView) return;
@@ -4205,7 +4240,15 @@ var CoreStartFlow = {
 
     adoptSession: function() {
         this.sessionStart = 0;
-        if (window.ocStatusLogLive && window.ocStatusLogLive()) {
+        this.sessionEnd = 0;
+        // every adopt follows a new session, so the high-water mark starts over
+        this.lastElapsed = 0;
+        var pageStart = window.ocStatusSessionStart ? window.ocStatusSessionStart() : 0;
+        var pageEnd = window.ocStatusSessionEnd ? window.ocStatusSessionEnd() : 0;
+        if (pageStart) {
+            this.sessionStart = pageStart;
+            this.sessionEnd = pageEnd;
+        } else if (window.ocStatusLogLive && window.ocStatusLogLive()) {
             try {
                 var started = parseInt(sessionStorage.getItem('ocCoreStartAt') || '0', 10);
                 if (started && Date.now() - started < 600000) this.sessionStart = started;
@@ -4221,12 +4264,26 @@ var CoreStartFlow = {
         }
     },
 
+    // the stream marker is authoritative: age is how long ago the first line was written
+    setSession: function(info) {
+        this.sessionStart = Date.now() - info.age * 1000;
+        this.sessionEnd = 0;
+        this.updateViewElapsed();
+    },
+
+    setSessionEnd: function(duration) {
+        if (!this.sessionStart) return;
+        this.sessionEnd = this.sessionStart + duration * 1000;
+        this.updateViewElapsed();
+    },
+
     // one clock for both entry points (summary switch and log viewer): wall clock from
     // the start stamp, so a throttled tab cannot stall it
     startClock: function(startedAt) {
         var self = this;
         this.stopClock();
-        this.sessionStart = startedAt || Date.now();
+        this.frozen = false;
+        this.sessionStart = startedAt || 0;
         this.updateViewElapsed();
         this.clockTimer = setInterval(function() { self.updateViewElapsed(); }, 1000);
     },
@@ -4238,11 +4295,15 @@ var CoreStartFlow = {
         }
     },
 
-    // ##FINISHED## stamps the real end; the runtime poll notices it seconds later
+    // the session end marker wins over the later runtime poll
     sessionEndAt: function() {
-        var page = window.ocStatusCoreEndAt ? window.ocStatusCoreEndAt() : 0;
+        var session = this.sessionEnd || 0;
+        var page = window.ocStatusSessionEnd ? window.ocStatusSessionEnd() : 0;
+        var pageEnd = window.ocStatusCoreEndAt ? window.ocStatusCoreEndAt() : 0;
         var run = SubPanel.streamEndAt || 0;
-        return page > run ? page : run;
+        if (session) return session;
+        if (page) return page;
+        return pageEnd > run ? pageEnd : run;
     },
 
     sessionElapsed: function() {
@@ -4253,18 +4314,25 @@ var CoreStartFlow = {
     },
 
     freezeElapsed: function() {
-        this.lastElapsed = this.sessionElapsed();
+        this.lastElapsed = Math.max(this.lastElapsed || 0, this.sessionElapsed());
+        this.frozen = true;
         this.stopClock();
         this.dropSession();
         this.updateViewElapsed();
     },
 
+    // the end marker carries the span of the log lines, which can be shorter than the wall
+    // time already counted (a run that finishes quietly logs nothing while it works), so the
+    // clock keeps the highest value it has shown and never jumps backwards at the end
     updateViewElapsed: function() {
         var elapsed = SubPanel.el('sw-elapsed');
         if (!elapsed) return;
         var s = this.sessionElapsed();
+        if (s > this.lastElapsed) this.lastElapsed = s;
+        s = this.lastElapsed;
         var m = Math.floor(s / 60);
         elapsed.textContent = (m < 10 ? '0' + m : m) + ':' + ((s % 60) < 10 ? '0' + (s % 60) : (s % 60));
+        this.syncLiveBadge();
     },
 
     // restarts can start elsewhere, so keep polling: the dialog opens mid-restart showing live progress
@@ -4335,8 +4403,8 @@ var CoreStartFlow = {
             return;
         }
         SubPanel.setSwitchStage(4);
-        if (this.sessionStart) {
-            // the session carried over from another page ends here: freeze the elapsed time
+        if (this.sessionStart && this.sessionEndAt()) {
+            // freeze only after the log session reported its end; a live probe keeps counting
             this.freezeElapsed();
         }
     },

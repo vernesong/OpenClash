@@ -5127,8 +5127,8 @@ msgstr "Tras añadir una configuración aparece aquí su barra de suscripción: 
 msgid "Prev / Next"
 msgstr "Anterior / Siguiente"
 
-msgid "Covers the OpenClash setup first, then the other sections of this page"
-msgstr "Cubre primero la puesta en marcha de OpenClash y después el resto de la página"
+msgid "Three steps get OpenClash running; the rest of this page is optional"
+msgstr "Tres pasos para poner OpenClash en marcha; el resto de la página es opcional"
 
 msgid "installs or updates the core"
 msgstr "instala o actualiza el núcleo"
@@ -5939,3 +5939,18 @@ msgstr "Fijar arriba"
 
 msgid "Unpin"
 msgstr "Quitar fijado"
+
+msgid "Installs or updates the plugin and the core"
+msgstr "Instala o actualiza el plugin y el núcleo"
+
+msgid "The mode decides how domains are resolved, pick one of the two"
+msgstr "El modo decide cómo se resuelven los dominios; elige uno de los dos"
+
+msgid "The mode decides how traffic enters the core, pick one of the three"
+msgstr "El modo decide cómo entra el tráfico al núcleo; elige uno de los tres"
+
+msgid "Update the plugin or the core from this window"
+msgstr "Actualiza el plugin o el núcleo desde esta ventana"
+
+msgid "Check toolbar"
+msgstr "Barra de comprobación"

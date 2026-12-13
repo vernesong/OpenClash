@@ -572,7 +572,7 @@ fi
       fi
       STREAM_AUTO_SELECT=$(expr "$STREAM_AUTO_SELECT" + 1)
    elif [ "$router_self_proxy" != "1" ] && [ "$stream_auto_select" -eq 1 ]; then
-      LOG_ERROR "Streaming Unlock Could not Work Because of Router-Self Proxy Disabled, Exiting..."
+      LOG_WATCHDOG "Streaming Unlock Could not Work Because of Router-Self Proxy Disabled, Exiting..."
    fi
 
    sleep 60

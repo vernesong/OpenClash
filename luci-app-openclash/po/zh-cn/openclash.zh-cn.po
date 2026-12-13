@@ -5126,8 +5126,8 @@ msgstr "添加配置后，此处显示订阅信息栏：名称、修改时间、
 msgid "Prev / Next"
 msgstr "上一个 / 下一个"
 
-msgid "Covers the OpenClash setup first, then the other sections of this page"
-msgstr "先介绍 OpenClash 的启用步骤，再说明本页其它区域"
+msgid "Three steps get OpenClash running; the rest of this page is optional"
+msgstr "三步即可启用，页面其余部分按需查看"
 
 msgid "installs or updates the core"
 msgstr "安装或更新内核"
@@ -5947,3 +5947,18 @@ msgstr "置顶"
 
 msgid "Unpin"
 msgstr "取消置顶"
+
+msgid "Installs or updates the plugin and the core"
+msgstr "安装或更新插件与内核"
+
+msgid "The mode decides how domains are resolved, pick one of the two"
+msgstr "决定域名如何解析，两种模式任选其一"
+
+msgid "The mode decides how traffic enters the core, pick one of the three"
+msgstr "决定流量如何进入内核，三种方式任选其一"
+
+msgid "Update the plugin or the core from this window"
+msgstr "在这个窗口里更新插件或内核"
+
+msgid "Check toolbar"
+msgstr "检查工具栏"

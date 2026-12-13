@@ -14,6 +14,7 @@ function index()
 	entry({"admin", "services", "openclash", "conn_status"},call("action_conn_status")).leaf=true
 	entry({"admin", "services", "openclash", "status"},call("action_status")).leaf=true
 	entry({"admin", "services", "openclash", "translate_js"},call("action_translate_js")).leaf=true
+	entry({"admin", "services", "openclash", "translate_lmo"},call("action_translate_lmo")).leaf=true
 	entry({"admin", "services", "openclash", "startlog"},call("action_start")).leaf=true
 	entry({"admin", "services", "openclash", "refresh_log"},call("action_refresh_log"))
 	entry({"admin", "services", "openclash", "del_log"},call("action_del_log"))
@@ -1666,6 +1667,34 @@ function action_translate_js()
 	require("luci.template").render_string(src)
 end
 
+-- Serves the plugin's compiled phrase catalog so the browser can translate log lines
+-- itself. The .lmo layout (values, then a 16-byte index entry per phrase, then the index
+-- start) is the one read by tools/po2lmo/src/template_lmo.c; the client hashes a phrase
+-- with the same sfh_hash to find its entry. Immutably cached per language and version,
+-- like the rendered js bundles.
+function action_translate_lmo()
+	local lang = (HTTP.formvalue("l") or ""):lower()
+	local i18n = require("luci.i18n")
+	local dir = i18n.i18ndir or "/usr/lib/lua/luci/i18n/"
+	local path
+	for _, candidate in ipairs({ lang, lang:match("^(%a%a)") }) do
+		if candidate and candidate:match("^[%a]+%-?[%a]*$") then
+			path = dir .. "openclash." .. candidate .. ".lmo"
+			if fs.access(path) then
+				break
+			end
+			path = nil
+		end
+	end
+	if not path then
+		HTTP.status(404, "Not Found")
+		return
+	end
+	HTTP.prepare_content("application/octet-stream")
+	HTTP.header("Cache-Control", "private, max-age=31536000, immutable")
+	HTTP.write(fs.readfile(path) or "")
+end
+
 function action_status()
 	local status_data = action_conn_status(true)
 	local rule_data = action_rule_mode(true)
@@ -1707,46 +1736,54 @@ function action_status()
 	HTTP.write_json(result)
 end
 
--- Streaming write.
--- New LuCI buffers luci.http.write in C stdio and io.flush cannot reach it, so L.http:write
--- is used there; old LuCI has no L global and writes immediately.
--- pcall must never wrap write_padded: on old LuCI HTTP.write yields and Lua 5.1 cannot
--- yield across a C call. The first line fills the old path's buffer, the X-Accel-Buffering
--- header makes nginx forward every chunk, uhttpd passes it through.
-local write_padded_first = true
+-- Streaming output. uhttpd forwards every write at once; the ucode based LuCI buffers
+-- stdout instead, and that buffer is flushed whenever the request blocks on its popen
+-- reader, so no filler chunk is needed to make a stream live. The first write still
+-- disables the buffer as a safety net and tells nginx not to batch (X-Accel-Buffering).
+-- pcall must never wrap the write itself: on old LuCI HTTP.write yields and Lua 5.1
+-- cannot yield across a C call.
+local stream_started = false
 
-local function write_padded(data)
-	if write_padded_first then
+local function stream_chunk(data)
+	if not stream_started then
 		if L and L.http then
 			L.http:header("X-Accel-Buffering", "no")
 		else
 			HTTP.header("X-Accel-Buffering", "no")
 		end
-		if L and L.http then
-			L.http:write(string.rep(" ", 8192) .. "\n")
-			L.http:write(data .. "\n")
-		else
-			HTTP.write(string.rep(" ", 8192) .. "\n")
-			HTTP.write(data .. "\n")
-		end
-		write_padded_first = false
-	else
-		if L and L.http then
-			L.http:write(data .. "\n")
-		else
-			HTTP.write(data .. "\n")
-		end
+		pcall(function() io.stdout:setvbuf("no") end)
+		stream_started = true
 	end
-	io.flush()
-end
-
-local function write_raw(data)
 	if L and L.http then
 		L.http:write(data)
 	else
 		HTTP.write(data)
 	end
-	io.flush()
+end
+
+
+-- Line oriented writer for the NDJSON endpoints and the plain text streams.
+local function stream_line(data)
+	stream_chunk(data .. "\n")
+end
+
+
+-- Hands the child output over line by line; a last line that never got its newline
+-- (killed child, progress without trailing "\n") is flushed instead of being dropped.
+local function stream_reader_lines(reader, emit)
+	local buf = ""
+	while true do
+		local chunk = reader()
+		if not chunk then break end
+		buf = buf .. chunk
+		while true do
+			local nl = buf:find("\n")
+			if not nl then break end
+			emit(buf:sub(1, nl - 1))
+			buf = buf:sub(nl + 1)
+		end
+	end
+	if buf ~= "" then emit(buf) end
 end
 
 function try_read(fd, maxlen)
@@ -1763,137 +1800,167 @@ function try_read(fd, maxlen)
 	return nil
 end
 
-function trans_line(data)
-	if data == nil or data == "" then
-		return ""
-	end
-
-	local line_trans = ""
-
-	local has_timestamp = string.len(data) >= 19 and string.match(string.sub(data, 1, 19), "%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d")
-	local time_part = ""
-	local level_part = ""
-	local content_start = has_timestamp and 21 or 1
-
-	if has_timestamp then
-		time_part = string.sub(data, 1, 20)
-		local level_start, level_end, level_content = string.find(data, "%[([^%]]+)%]", 21)
-		if level_start and level_end and level_start == 21 then
-			level_part = "[" .. luci.i18n.translate(level_content) .. "] "
-			content_start = level_end + 2
-		end
-	end
-
-	local segments = {}
-	local last_pos = content_start
-	local pos = string.find(data, "【", content_start)
-
-	while pos do
-		if pos > last_pos then
-			segments[#segments + 1] = {
-				type = "trans",
-				text = string.sub(data, last_pos, pos - 1)
-			}
-		end
-
-		local close_pos = string.find(data, "】", pos + 1)
-		if not close_pos then
-			segments[#segments + 1] = {
-				type = "trans",
-				text = string.sub(data, pos, -1)
-			}
-			break
-		end
-
-		segments[#segments + 1] = {
-			type = "no_trans",
-			text = string.sub(data, pos, close_pos + 2)
-		}
-
-		last_pos = close_pos + 3
-		pos = string.find(data, "【", last_pos)
-	end
-
-	if last_pos <= string.len(data) then
-		segments[#segments + 1] = {
-			type = "trans",
-			text = string.sub(data, last_pos, -1)
-		}
-	end
-
-	line_trans = time_part .. level_part
-	for _, seg in ipairs(segments) do
-		if seg.type == "trans" then
-			line_trans = line_trans .. luci.i18n.translate(seg.text)
-		else
-			line_trans = line_trans .. seg.text
-		end
-	end
-
-	return line_trans
-end
-
+-- process_status answers whether any process command line matches name, which is a
+-- grep pattern (service_running passes the init script path).
 function process_status(name)
 	local cmd = string.format("%s |grep %s |grep -v grep", fs.ps_cmd(), UTIL.shellquote(name))
 	local result = SYS.exec(cmd)
 	return result ~= nil and result ~= "" and not result:match("^%s*$")
 end
 
-local START_SCRIPT_PATTERNS = {
-	["init"] = { "/etc/init.d/[o]penclash" },
-	["openclash.sh"] = { "[o]penclash\\.sh", "/etc/init\\.d/[o]penclash" },
-	["openclash_core.sh"] = { "[o]penclash_core\\.sh", "/etc/init\\.d/[o]penclash" },
-	["openclash_update.sh"] = { "[o]penclash_update\\.sh", "/etc/init\\.d/[o]penclash" },
-}
+-- Liveness of a start-log session: every LOG_* line refreshes the file's mtime and the
+-- watch loop stops on the same idle window, so neither a process scan nor a list of
+-- operation scripts is needed here.
+local START_LOG_IDLE = 10
 
-local function start_script_running()
-	for _, patterns in pairs(START_SCRIPT_PATTERNS) do
-		for _, pattern in ipairs(patterns) do
-			if process_status(pattern) then
-				return true
-			end
-		end
-	end
-	return false
+local function start_log_live(logfile)
+	local stat = fs.stat(logfile)
+	return stat ~= nil and (stat.size or 0) > 0 and os.time() - (stat.mtime or 0) < START_LOG_IDLE
 end
 
--- returns true on ##FINISHED## only; ##CONTINUE## means the client reconnects to the same run
-local function stream_log_and_parse(reader)
-	local buf = ""
-	local finished = false
+-- grep patterns for the script a viewer asked to follow; the bracket around the first
+-- character keeps the pattern from matching grep itself
+local function liveness_patterns(script)
+	if script == "init" then
+		return { "/etc/init.d/[o]penclash" }
+	end
+	local escaped = script:gsub("%.", "%%.")
+	return { "[" .. escaped:sub(1, 1) .. "]" .. escaped:sub(2), "/etc/init.d/[o]penclash" }
+end
 
-	while true do
-		local chunk = reader()
-		if not chunk then break end
-		buf = buf .. chunk
-		while true do
-			local nl = buf:find("\n")
-			if not nl then break end
-			local line = buf:sub(1, nl - 1)
-			buf = buf:sub(nl + 1)
-			line = line:gsub("^%s+", ""):gsub("%s+$", "")
-			if line ~= "" then
-				if line == "##FINISHED##" then
-					finished = true
-					write_padded(line)
-				elseif line == "##CONTINUE##" then
-					write_padded(line)
-				else
-					write_padded(trans_line(line))
+-- A start-log session starts at the first line written after an operation entry
+-- truncated the file; its clock is derived from that line, never from a click.
+local function start_log_hash(text)
+	local h = 0
+	for i = 1, #text do
+		h = (h * 31 + text:byte(i)) % 2147483647
+	end
+	return h
+end
+
+local function start_log_time(line)
+	local y, mo, d, h, mi, se = line:match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)")
+	if not y then return nil end
+	return os.time({
+		year = tonumber(y), month = tonumber(mo), day = tonumber(d),
+		hour = tonumber(h), min = tonumber(mi), sec = tonumber(se)
+	})
+end
+
+-- One SSE frame. The id carries "<session token>-<line index>", so a reconnect tells
+-- the server both which run the client was reading and how many lines it already has.
+-- The whole frame goes out as one write: a frame is never split across chunks.
+local function sse_frame(id, name, data)
+	stream_chunk((id and ("id: " .. id .. "\n") or "") .. "event: " .. name .. "\ndata: " .. data .. "\n\n")
+end
+
+-- Reads the watch output and turns it into SSE frames (session/line/end/done) or, for
+-- plain clients, raw lines closed by ##FINISHED##. ##OC-REPLAY-RESET## marks a new
+-- session: the file was rewritten, so the line counter and the resume token restart.
+-- Lines travel untranslated: the browser owns the phrase catalog, which keeps this
+-- loop free of per-line table lookups (measured: 85% of the old refresh cost).
+-- opts: { sse = bool, skip_token = "<hash>", skip_index = n }
+local function stream_log_and_parse(reader, opts)
+	local finished = false
+	local replay_start = true
+	local reset_next = false
+	local token = nil
+	local line_index = 0
+	local first_ts = nil
+	local last_ts = nil
+	local session_first = nil
+	local skip_token = opts.skip_token
+	local skip_index = opts.skip_index or 0
+
+	local function emit_session(reset)
+		if not opts.sse then return end
+		local age = first_ts and math.max(0, os.time() - first_ts) or 0
+		sse_frame(nil, "session", string.format('{"token":%d,"age":%d,"reset":%d}', token or 0, age, reset and 1 or 0))
+	end
+
+	local function handle_line(line)
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if line == "" then
+			return
+		end
+		if line == "##OC-REPLAY-RESET##" then
+			replay_start = true
+			reset_next = true
+			skip_token = nil
+			skip_index = 0
+			line_index = 0
+			return
+		end
+		if line == "##FINISHED##" then
+			finished = true
+			if opts.sse then
+				if first_ts and last_ts then
+					sse_frame(nil, "end", string.format('{"duration":%d}', math.max(0, last_ts - first_ts)))
 				end
+				sse_frame(nil, "done", "{}")
+			else
+				stream_line("##FINISHED##")
 			end
+			return
+		end
+		if replay_start then
+			token = start_log_hash(line)
+			first_ts = start_log_time(line)
+			last_ts = first_ts
+			session_first = line
+			local reset = reset_next or (skip_token ~= nil and tostring(token) ~= skip_token)
+			emit_session(reset)
+			replay_start = false
+			reset_next = false
+		end
+		local ts = start_log_time(line)
+		if ts then
+			if first_ts == nil then first_ts = ts end
+			last_ts = ts
+		end
+		line_index = line_index + 1
+		local resume = skip_token ~= nil and tostring(token) == skip_token
+		if resume and line_index <= skip_index then
+			return
+		end
+		if opts.sse then
+			sse_frame(tostring(token) .. "-" .. line_index, "line", line)
+		else
+			stream_line(line)
 		end
 	end
+
+	stream_reader_lines(reader, handle_line)
 	reader.kill()
-	return finished
+	return finished, session_first
 end
 
 function action_start()
-	HTTP.prepare_content("text/plain; charset=utf-8")
 	local logfile = "/tmp/openclash_start.log"
-	local patterns = START_SCRIPT_PATTERNS[HTTP.formvalue("script")]
-	if type(patterns) == "string" then
-		patterns = { patterns }
+	local sse = HTTP.formvalue("sse") == "1"
+	if sse then
+		HTTP.prepare_content("text/event-stream; charset=utf-8")
+		HTTP.header("Cache-Control", "no-cache")
+	else
+		HTTP.prepare_content("text/plain; charset=utf-8")
+	end
+	-- the browser resends the last id it saw: "<session token>-<line index>", so a
+	-- reconnect resumes the run it was reading instead of replaying from the top
+	local last_id = HTTP.getenv("HTTP_LAST_EVENT_ID") or ""
+	local resume_token, resume_index = last_id:match("^(%d+)%-(%d+)$")
+	local fresh = HTTP.formvalue("fresh") == "1"
+	-- "view" (and an empty name) means the caller only wants whatever session is on
+	-- disk; any other name is the script that caller just started to follow
+	local script = HTTP.formvalue("script") or ""
+	local patterns = (script ~= "" and script ~= "view") and liveness_patterns(script) or nil
+	-- a viewer that just started an operation must not replay a finished session;
+	-- keep young files (the new run may already have written its first line)
+	if fresh then
+		local first = (fs.readfile(logfile) or ""):match("^([^\n]*)")
+		local ts = first and start_log_time(first)
+		if ts and os.time() - ts > 10 then
+			fs.writefile(logfile, "")
+		end
 	end
 
 	local cmd
@@ -1915,17 +1982,22 @@ function action_start()
 			"if [ \"$(ps --version 2>&1 | grep -c procps-ng)\" -eq 1 ]; then PS_CMD='ps -efw'; else PS_CMD='ps -w'; fi; " ..
 			"bytes=$(wc -c < \"$logfile\" 2>/dev/null); bytes=${bytes:-0}; " ..
 			"[ \"$bytes\" -gt 0 ] && tail -c +1 \"$logfile\" 2>/dev/null; " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); " ..
 			"seen=0; [ \"$bytes\" -gt 0 ] && seen=1; " ..
 			"elapsed=0; i=1; miss=0; total=%d; " ..
 			"while true; do " ..
 			"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
-			"if [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
+			"cur_first=$(head -n1 \"$logfile\" 2>/dev/null); " ..
+			"if [ -n \"$cur_first\" ] && [ \"$cur_first\" != \"$first_line\" ]; then " ..
+			"first_line=$cur_first; echo '##OC-REPLAY-RESET##'; tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; seen=1; " ..
+			"elif [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
 			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
 			"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; seen=1; " ..
 			"elif [ \"$new_bytes\" -lt \"$bytes\" ] 2>/dev/null; then " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); echo '##OC-REPLAY-RESET##'; " ..
 			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
 			"tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +1 \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
@@ -1939,7 +2011,7 @@ function action_start()
 			"i=$((i + 1)); " ..
 			"done; " ..
 			"if [ \"$found\" = \"1\" ]; then miss=0; " ..
-			"if [ \"$elapsed\" -ge 50 ]; then echo '##CONTINUE##'; exit 0; fi; " ..
+			"if [ \"$elapsed\" -ge 50 ]; then exit 0; fi; " ..
 			"else " ..
 			"miss=$((miss + 1)); " ..
 			"if [ \"$seen\" -eq 1 ] && [ \"$miss\" -ge 3 ]; then echo '##FINISHED##'; exit 0; fi; " ..
@@ -1952,25 +2024,34 @@ function action_start()
 	else
 		-- the log is append-only and several scripts write it: a page-load probe shows it
 		-- only while a start script runs, otherwise it replays output from earlier runs
-		if HTTP.formvalue("probe") == "1" and not start_script_running() then
-			write_padded("##FINISHED##")
+		if HTTP.formvalue("probe") == "1" and not start_log_live(logfile) then
+			if sse then
+				sse_frame(nil, "done", "{}")
+			else
+				stream_line("##FINISHED##")
+			end
 			return
 		end
 		cmd = string.format(
 			"logfile='%s'; " ..
 			"bytes=$(wc -c < \"$logfile\" 2>/dev/null); bytes=${bytes:-0}; " ..
 			"[ \"$bytes\" -gt 0 ] && tail -c +1 \"$logfile\" 2>/dev/null; " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); " ..
 			"observed=0; [ \"$bytes\" -gt 0 ] && observed=1; " ..
 			"elapsed=0; idle=0; " ..
 			"while true; do " ..
 			"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
-			"if [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
+			"cur_first=$(head -n1 \"$logfile\" 2>/dev/null); " ..
+			"if [ -n \"$cur_first\" ] && [ \"$cur_first\" != \"$first_line\" ]; then " ..
+			"first_line=$cur_first; echo '##OC-REPLAY-RESET##'; tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; observed=1; idle=0; " ..
+			"elif [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
 			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
 			"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; observed=1; idle=0; " ..
 			"elif [ \"$new_bytes\" -lt \"$bytes\" ] 2>/dev/null; then " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); echo '##OC-REPLAY-RESET##'; " ..
 			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
 			"tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +1 \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
@@ -1978,7 +2059,7 @@ function action_start()
 			"fi; observed=1; idle=0; " ..
 			"else idle=$((idle + 1)); fi; " ..
 			"if [ \"$observed\" -eq 1 ] && [ \"$idle\" -ge 10 ]; then echo '##FINISHED##'; exit 0; fi; " ..
-			"if [ \"$elapsed\" -ge 50 ]; then echo '##FINISHED##'; exit 0; fi; " ..
+			"if [ \"$elapsed\" -ge 50 ]; then exit 0; fi; " ..
 			"if [ \"$observed\" -eq 0 ] && [ \"$elapsed\" -ge 3 ]; then echo '##FINISHED##'; exit 0; fi; " ..
 			"sleep 1; elapsed=$((elapsed + 1)); " ..
 			"done",
@@ -1989,11 +2070,23 @@ function action_start()
 	local reader = ltn12_popen(cmd)
 	if not reader then return end
 
-	local finished = stream_log_and_parse(reader)
+	if sse then
+		-- the watch stops after 50s so the CGI never hangs: ask for a quick reconnect
+		stream_chunk("retry: 1500\n\n")
+	end
+
+	local finished, watched_first = stream_log_and_parse(reader, {
+		sse = sse,
+		skip_token = resume_token,
+		skip_index = tonumber(resume_index) or 0
+	})
 	-- clear the log once the watched run ended so a later page load cannot replay it;
-	-- the liveness guard keeps a run started in the same moment from losing its first lines
-	if patterns and finished and not start_script_running() then
-		fs.writefile(logfile, "")
+	-- the first-line check keeps a session started in the same moment from being wiped
+	if patterns and finished then
+		local now_first = (fs.readfile(logfile) or ""):match("^([^\n]*)") or ""
+		if now_first == "" or (watched_first and now_first == watched_first) then
+			fs.writefile(logfile, "")
+		end
 	end
 end
 
@@ -2103,92 +2196,32 @@ function action_download_rule()
 	})
 end
 
+-- Incremental tail of the runtime log. The page sends the byte offset it already holds
+-- and gets everything after it verbatim: the OC/core split, the mihomo header noise and
+-- the phrase translation all run in the browser now. Measured on this hardware, the old
+-- per-line pass cost 98ms of translation plus a full file scan per poll; this reads the
+-- file once in C and only sends the new bytes.
+local LOG_TAIL_LIMIT = 512 * 1024
+
 function action_refresh_log()
-	HTTP.prepare_content("application/json")
 	local logfile = "/tmp/openclash.log"
-	local log_len = tonumber(HTTP.formvalue("log_len")) or 0
-	local core_refresh = HTTP.formvalue("core_refresh") == "true"
-
-	local fp = io.open(logfile, "r")
-	if not fp then
-		HTTP.write_json({
-			len = 0,
-			update = false,
-			core_log = "",
-			oc_log = ""
-		})
-		return
+	local pos = tonumber(HTTP.formvalue("pos")) or 0
+	local data = fs.readfile(logfile) or ""
+	local size = #data
+	if pos > size then
+		pos = 0
 	end
-
-	-- One pass over the file instead of wc -l plus two sed/grep/grep/tail chains: the chains cost
-	-- eight forks per request, which on this class of hardware is most of the response time.
-	local limit = core_refresh and 2500 or 5000
-	local excludes = {
-		"UDP%-Receive%-Buffer%-Size", "^Sec%-Fetch%-Mode", "^User%-Agent",
-		"^Access%-Control", "^Accept", "^Origin", "^Referer", "^Connection",
-		"^Pragma", "^Cache%-",
-	}
-	local ts_pattern = "^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d"
-	local total_lines, oc_lines, core_lines = 0, {}, {}
-	local oc_first, core_first = 1, 1
-	local oc_dropped, core_dropped = false, false
-
-	for line in fp:lines() do
-		total_lines = total_lines + 1
-		if total_lines > log_len then
-			local skip = false
-			for i = 1, #excludes do
-				if line:find(excludes[i]) then
-					skip = true
-					break
-				end
-			end
-			if not skip and line ~= "" then
-				if line:find(ts_pattern) then
-					oc_lines[#oc_lines + 1] = trans_line(line)
-					if #oc_lines - oc_first + 1 > limit then
-						oc_first = oc_first + 1
-						oc_dropped = true
-					end
-				-- With the log websocket running the timestamped core lines already reached the page,
-				-- so only the untimestamped output is taken from the file.
-				elseif core_refresh or not (line:find("level=") or line:find("^time=")) then
-					core_lines[#core_lines + 1] = line
-					if #core_lines - core_first + 1 > limit then
-						core_first = core_first + 1
-						core_dropped = true
-					end
-				end
-			end
-		end
+	if pos == 0 and size > LOG_TAIL_LIMIT then
+		-- first load of a big file only needs its tail; start at a line boundary
+		pos = data:find("\n", size - LOG_TAIL_LIMIT, true) or size
 	end
-	fp:close()
-
-	if total_lines == log_len and log_len > 0 then
-		HTTP.write_json({
-			len = total_lines,
-			update = false,
-			core_log = "",
-			oc_log = ""
-		})
-		return
-	end
-
-	local core_log, oc_log = "", ""
-	if #core_lines >= core_first then
-		core_log = table.concat(core_lines, "\n", core_first)
-		if core_dropped then core_log = "...\n" .. core_log end
-	end
-	if #oc_lines >= oc_first then
-		oc_log = table.concat(oc_lines, "\n", oc_first)
-		if oc_dropped then oc_log = "...\n" .. oc_log end
-	end
-
+	local chunk = data:sub(pos + 1)
+	-- never hand out a partial line: it is re-read once its newline arrived
+	local cut = chunk:match(".*()\n") or 0
+	HTTP.prepare_content("application/json")
 	HTTP.write_json({
-		len = total_lines,
-		update = true,
-		core_log = core_log,
-		oc_log = oc_log
+		pos = pos + cut,
+		log = chunk:sub(1, cut),
 	})
 end
 
@@ -2209,23 +2242,10 @@ end
 function action_diag_connection()
 	local addr = HTTP.formvalue("addr")
 	if addr and (datatype.hostname(addr) or datatype.ipaddr(addr)) then
-		local cmd = string.format("/usr/share/openclash/openclash_debug_getcon.lua %s", addr)
 		HTTP.prepare_content("text/plain")
-		local reader = ltn12_popen(cmd)
+		local reader = ltn12_popen(string.format("/usr/share/openclash/openclash_debug_getcon.lua %s", UTIL.shellquote(addr)))
 		if not reader then return end
-		local buf = ""
-		while true do
-			local chunk = reader()
-			if not chunk then break end
-			buf = buf .. chunk
-			while true do
-				local nl = buf:find("\n")
-				if not nl then break end
-				local line = buf:sub(1, nl - 1)
-				buf = buf:sub(nl + 1)
-				write_padded(line)
-			end
-		end
+		stream_reader_lines(reader, stream_line)
 		reader.kill()
 		return
 	end
@@ -2234,24 +2254,11 @@ end
 
 function action_diag_dns()
 	local addr = HTTP.formvalue("addr")
-	if addr and datatype.hostname(addr)then
-		local cmd = string.format("/usr/share/openclash/openclash_debug_dns.lua %s", addr)
+	if addr and datatype.hostname(addr) then
 		HTTP.prepare_content("text/plain")
-		local reader = ltn12_popen(cmd)
+		local reader = ltn12_popen(string.format("/usr/share/openclash/openclash_debug_dns.lua %s", UTIL.shellquote(addr)))
 		if not reader then return end
-		local buf = ""
-		while true do
-			local chunk = reader()
-			if not chunk then break end
-			buf = buf .. chunk
-			while true do
-				local nl = buf:find("\n")
-				if not nl then break end
-				local line = buf:sub(1, nl - 1)
-				buf = buf:sub(nl + 1)
-				write_padded(line)
-			end
-		end
+		stream_reader_lines(reader, stream_line)
 		reader.kill()
 		return
 	end
@@ -2281,21 +2288,7 @@ function action_gen_debug_logs()
 	)
 	local reader = ltn12_popen(cmd)
 	if not reader then return end
-
-	local buf = ""
-
-	while true do
-		local chunk = reader()
-		if not chunk then break end
-		buf = buf .. chunk
-		while true do
-			local nl = buf:find("\n")
-			if not nl then break end
-			local line = buf:sub(1, nl - 1)
-			buf = buf:sub(nl + 1)
-			write_padded(line)
-		end
-	end
+	stream_reader_lines(reader, stream_line)
 	reader.kill()
 end
 
@@ -2545,6 +2538,9 @@ function rename_file()
 	return
 end
 
+-- The probe prints while curl children still hold stdout, so the stream must end on the
+-- script's own exit instead of waiting for EOF: ltn12_popen reaps the direct child and
+-- closes the pipe, which io.popen could not do without a ps fork after every line.
 function manual_stream_unlock_test()
 	local type = HTTP.formvalue("type")
 	local cmd = string.format('/usr/share/openclash/openclash_streaming_unlock.lua %s', UTIL.shellquote(type))
@@ -2552,51 +2548,29 @@ function manual_stream_unlock_test()
 		cmd = cmd .. ' "result"'
 	end
 	HTTP.prepare_content("text/plain; charset=utf-8")
-	local util = io.popen(cmd)
-	if util and util ~= "" then
-		while true do
-			local ln = util:read("*l")
-			if not ln then break end
-			if ln ~= "" then
-				write_padded(trans_line(ln))
-			end
-			if not process_status("openclash_streaming_unlock.lua "..type) or not process_status("openclash_streaming_unlock.lua ") then
-				while true do
-					ln = util:read("*l")
-					if not ln then break end
-					if ln ~= "" then
-						write_padded(trans_line(ln))
-					end
-				end
-				break
-			end
-		end
-		util:close()
+	local reader = ltn12_popen(cmd)
+	if not reader then
+		HTTP.status(500, "Something Wrong While Testing...")
 		return
 	end
-	HTTP.status(500, "Something Wrong While Testing...")
+	stream_reader_lines(reader, function(line)
+		if line ~= "" then stream_line(line) end
+	end)
+	reader.kill()
 end
 
 function all_proxies_stream_test()
 	local type = HTTP.formvalue("type")
-	local cmd = string.format('/usr/share/openclash/openclash_streaming_unlock.lua %s "all"', UTIL.shellquote(type))
 	HTTP.prepare_content("text/plain; charset=utf-8")
-	local util = io.popen(cmd)
-	if util and util ~= "" then
-		while true do
-			local ln = util:read("*l")
-			if not ln then break end
-			if ln ~= "" then
-				write_padded(trans_line(ln))
-			end
-			if not process_status("openclash_streaming_unlock.lua "..type) or not process_status("openclash_streaming_unlock.lua ") then
-				break
-			end
-		end
-		util:close()
+	local reader = ltn12_popen(string.format('/usr/share/openclash/openclash_streaming_unlock.lua %s "all"', UTIL.shellquote(type)))
+	if not reader then
+		HTTP.status(500, "Something Wrong While Testing...")
 		return
 	end
-	HTTP.status(500, "Something Wrong While Testing...")
+	stream_reader_lines(reader, function(line)
+		if line ~= "" then stream_line(line) end
+	end)
+	reader.kill()
 end
 
 function action_announcement()
@@ -2817,7 +2791,7 @@ function action_myip_check()
 							geo = parsed_result.geo,
 							raw = parsed_result.raw
 						})
-						if ok_j and jdata then write_padded(jdata) end
+						if ok_j and jdata then stream_line(jdata) end
 					end
 
 					while #pending_services > 0 do
@@ -2847,7 +2821,7 @@ function action_myip_check()
 								geo = parsed_result.geo,
 								raw = parsed_result.raw
 							})
-							if ok_j and jdata then write_padded(jdata) end
+							if ok_j and jdata then stream_line(jdata) end
 						end
 
 						while #pending_services > 0 do
@@ -2887,7 +2861,7 @@ function action_myip_check()
 	for name, info in pairs(queries) do
 		if not completed[name] then
 			result[name] = { ip = "", geo = "", error = "timeout" }
-			write_padded(json.stringify({ service = name, error = "timeout" }))
+			stream_line(json.stringify({ service = name, error = "timeout" }))
 			pcall(nixio.kill, info.query.pid, nixio.const.SIGTERM)
 			local reaped = false
 			for _ = 1, 20 do
@@ -2928,12 +2902,12 @@ function action_myip_check()
 				end
 				local geo = table.concat(geo_parts, " ")
 				result.ipify.geo = geo
-				write_padded(json.stringify({ service = "ipify", geo = geo }))
+				stream_line(json.stringify({ service = "ipify", geo = geo }))
 			end
 		end
 	end
 
-	write_padded(json.stringify({ complete = true }))
+	stream_line(json.stringify({ complete = true }))
 end
 
 function latency_test(addr, on_result)
@@ -3183,7 +3157,7 @@ function action_unlock_check()
 	HTTP.prepare_content("text/plain; charset=utf-8")
 
 	if #services == 0 then
-		write_padded(json.stringify({ complete = true }))
+		stream_line(json.stringify({ complete = true }))
 		return
 	end
 
@@ -3259,7 +3233,7 @@ function action_unlock_check()
 						region = parsed.region or ""
 						node = parsed.node or ""
 					end
-					write_padded(json.stringify({ service = q.name, st = st, region = region, node = node }))
+					stream_line(json.stringify({ service = q.name, st = st, region = region, node = node }))
 				end
 			end
 		end
@@ -3274,7 +3248,7 @@ function action_unlock_check()
 
 	for _, q in ipairs(queries) do
 		if not q.done then
-			write_padded(json.stringify({ service = q.name, st = 0, region = "", node = "" }))
+			stream_line(json.stringify({ service = q.name, st = 0, region = "", node = "" }))
 			pcall(nixio.kill, q.pid, nixio.const.SIGTERM)
 			local reaped = false
 			for _ = 1, 20 do
@@ -3296,7 +3270,7 @@ function action_unlock_check()
 		end
 	end
 
-	write_padded(json.stringify({ complete = true }))
+	stream_line(json.stringify({ complete = true }))
 end
 
 function action_unlock_services()
@@ -3361,7 +3335,7 @@ function action_website_check()
 
 	if #domain_list == 1 then
 		latency_test(domain_list[1], function(r)
-			write_padded(json.stringify(r))
+			stream_line(json.stringify(r))
 		end)
 		return
 	end
@@ -3497,7 +3471,7 @@ function action_website_check()
 			active_domains[d] = { sub_queries = sqs, domain_done = false }
 		else
 			domains_completed[d] = true
-			write_padded(json.stringify({ domain = d, success = false, response_time = 0, error = "Failed to launch" }))
+			stream_line(json.stringify({ domain = d, success = false, response_time = 0, error = "Failed to launch" }))
 		end
 	end
 
@@ -3530,7 +3504,7 @@ function action_website_check()
 
 					local result = first_success_result or last_failure_result or { success = false, response_time = 0, error = "No response" }
 					result.domain = d
-					write_padded(json.stringify(result))
+					stream_line(json.stringify(result))
 
 					while #pending_domains > 0 do
 						local next_d = table.remove(pending_domains, 1)
@@ -3540,7 +3514,7 @@ function action_website_check()
 							break
 						else
 							domains_completed[next_d] = true
-							write_padded(json.stringify({ domain = next_d, success = false, response_time = 0, error = "Failed to launch" }))
+							stream_line(json.stringify({ domain = next_d, success = false, response_time = 0, error = "Failed to launch" }))
 						end
 					end
 				end
@@ -3561,12 +3535,12 @@ function action_website_check()
 		if not domains_completed[d] then
 			kill_domain_queries(ad.sub_queries)
 			domains_completed[d] = true
-			write_padded(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
+			stream_line(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
 		end
 	end
 
 	for _, d in ipairs(pending_domains) do
-		write_padded(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
+		stream_line(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
 	end
 end
 
@@ -3579,26 +3553,26 @@ function action_version_history()
 	if parsed.plugin then
 		for _, entry in ipairs(parsed.plugin) do
 			entry.type = "plugin"
-			write_padded(json.stringify(entry))
+			stream_line(json.stringify(entry))
 		end
 	end
 	if parsed.core_meta then
 		for _, entry in ipairs(parsed.core_meta) do
 			entry.type = "core_meta"
-			write_padded(json.stringify(entry))
+			stream_line(json.stringify(entry))
 		end
 	end
 	if parsed.core_smart then
 		for _, entry in ipairs(parsed.core_smart) do
 			entry.type = "core_smart"
-			write_padded(json.stringify(entry))
+			stream_line(json.stringify(entry))
 		end
 	end
 	local complete_line = {complete = true}
 	if parsed.error then
 		complete_line.error = parsed.error
 	end
-	write_padded(json.stringify(complete_line))
+	stream_line(json.stringify(complete_line))
 end
 
 -- action_cdn_info: stream per-CDN plugin/core version + latency via forked
@@ -3621,7 +3595,7 @@ function action_cdn_info()
 	local core_ver = HTTP.formvalue("core_ver") or ""
 
 	if not cdns_raw or cdns_raw == "" then
-		write_padded('{"complete":true,"error":"Missing addrs parameter"}')
+		stream_line('{"complete":true,"error":"Missing addrs parameter"}')
 		return
 	end
 
@@ -3636,7 +3610,7 @@ function action_cdn_info()
 	end
 
 	if #cdns == 0 then
-		write_padded('{"complete":true,"error":"No valid CDNs"}')
+		stream_line('{"complete":true,"error":"No valid CDNs"}')
 		return
 	end
 
@@ -3683,14 +3657,14 @@ function action_cdn_info()
 		if parsed_cache.result then
 			for cdn, info in pairs(parsed_cache.result) do
 				info.addr = cdn
-				write_padded(json.stringify(info))
+				stream_line(json.stringify(info))
 			end
 		end
 		local complete_line = {complete = true}
 		if parsed_cache.result and parsed_cache.result.error then
 			complete_line.error = parsed_cache.result.error
 		end
-		write_padded(json.stringify(complete_line))
+		stream_line(json.stringify(complete_line))
 		return
 	end
 
@@ -3762,7 +3736,7 @@ function action_cdn_info()
 			if seen[cdn] and type(info) == "table" and not result[cdn] then
 				result[cdn] = info
 				result[cdn].addr = cdn
-				write_padded(json.stringify(info))
+				stream_line(json.stringify(info))
 			end
 		end
 	end
@@ -3877,7 +3851,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 
 	if next(queries) == nil then
 		if next(result) == nil then
-			write_padded('{"complete":true,"error":"Failed to create queries"}')
+			stream_line('{"complete":true,"error":"Failed to create queries"}')
 			return
 		end
 	end
@@ -3908,7 +3882,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 					end
 					result[cdn].addr = cdn
 					local ok_j, jdata = pcall(json.stringify, result[cdn])
-					if ok_j and jdata then write_padded(jdata) end
+					if ok_j and jdata then stream_line(jdata) end
 					queries[cdn] = nil
 				else
 					local ok_k, alive = pcall(nixio.kill, q.pid, 0)
@@ -3928,7 +3902,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 						end
 						result[cdn].addr = cdn
 						local ok_j, jdata = pcall(json.stringify, result[cdn])
-						if ok_j and jdata then write_padded(jdata) end
+						if ok_j and jdata then stream_line(jdata) end
 						queries[cdn] = nil
 					end
 				end
@@ -3989,7 +3963,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 			end
 			result[cdn].addr = cdn
 			local ok_j, jdata = pcall(json.stringify, result[cdn])
-			if ok_j and jdata then write_padded(jdata) end
+			if ok_j and jdata then stream_line(jdata) end
 		end
 	end
 
@@ -3998,7 +3972,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 			result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 }
 			result[cdn].addr = cdn
 			local ok_j, jdata = pcall(json.stringify, result[cdn])
-			if ok_j and jdata then write_padded(jdata) end
+			if ok_j and jdata then stream_line(jdata) end
 		end
 	end
 
@@ -4021,9 +3995,9 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 	end
 	if all_stale and next(result) ~= nil then
 		result.error = "version_stale"
-		write_padded('{"complete":true,"error":"version_stale"}')
+		stream_line('{"complete":true,"error":"version_stale"}')
 	else
-		write_padded('{"complete":true}')
+		stream_line('{"complete":true}')
 	end
 
 	local cdn_cache = {}
@@ -5198,7 +5172,7 @@ function action_config_file_read()
 	while true do
 		local chunk = file:read(65536)
 		if not chunk then break end
-		write_raw(chunk)
+		stream_chunk(chunk)
 	end
 	file:close()
 end
@@ -6297,7 +6271,7 @@ local function stream_curl_download(url, tmp_file, max_filesize, emit_progress)
 		end
 		if received ~= reported then
 			if emit_progress then
-				write_padded(json.stringify({type = "progress", received = received, total = total}))
+				stream_line(json.stringify({type = "progress", received = received, total = total}))
 			end
 			reported = received
 		end
@@ -6431,11 +6405,17 @@ function action_overwrite_subscribe_info()
 		-- a streamed reply already carries progress lines, its result must travel the same channel
 		local function respond_json(payload)
 			if stream_progress then
-				write_padded(json.stringify(payload))
+				stream_line(json.stringify(payload))
 				return
 			end
 			HTTP.prepare_content("application/json")
 			HTTP.write_json(payload)
+		end
+
+		-- set it now: the validation errors below answer on this channel too, and a header
+		-- added after the first progress line would be ignored
+		if stream_progress then
+			HTTP.prepare_content("text/plain; charset=utf-8")
 		end
 
 		if typ == "http" then
@@ -6488,9 +6468,6 @@ function action_overwrite_subscribe_info()
 
 		if need_download then
 			local tmp_file = "/tmp/openclash_overwrite_download"
-			if stream_progress then
-				HTTP.prepare_content("text/plain; charset=utf-8")
-			end
 			local ret = stream_curl_download(url, tmp_file, nil, stream_progress)
 			local stat = fs.stat(tmp_file)
 			if ret ~= 0 or not stat or stat.type ~= "regular" or stat.size == 0 then
@@ -6592,7 +6569,7 @@ function action_overwrite_module_preview()
 	local stat = fs.stat(tmp_file)
 	if ret ~= 0 or not stat or stat.type ~= "regular" or stat.size == 0 then
 		SYS.call("rm -f " .. tmp_file)
-		write_padded(json.stringify({type = "result", status = "error", message = "Download failed"}))
+		stream_line(json.stringify({type = "result", status = "error", message = "Download failed"}))
 		return
 	end
 
@@ -6605,13 +6582,13 @@ function action_overwrite_module_preview()
 	SYS.call("rm -f " .. tmp_file)
 
 	if not head then
-		write_padded(json.stringify({type = "result", status = "error", message = "Failed to read the downloaded file"}))
+		stream_line(json.stringify({type = "result", status = "error", message = "Failed to read the downloaded file"}))
 		return
 	end
 
 	-- raw control bytes would break the JSON response; whitespace stays intact
 	head = head:gsub("[%z\1-\8\11\12\14-\31\127]", "")
-	write_padded(json.stringify({type = "result", status = "success", content = head}))
+	stream_line(json.stringify({type = "result", status = "success", content = head}))
 end
 
 function action_overwrite_file_list()
@@ -7089,8 +7066,14 @@ end
 
 local oix_quote = UTIL.shellquote
 
+-- One NDJSON reply of the sign-in channel; json.stringify keeps a translated phrase
+-- with quotes or backslashes from breaking the line.
+local function oix_reply(payload)
+	stream_line(json.stringify(payload))
+end
+
 local function oix_progress(stage, text)
-	write_padded('{"stage":"' .. stage .. '","text":"' .. luci.i18n.translate(text) .. '"}')
+	oix_reply({ stage = stage, text = luci.i18n.translate(text) })
 end
 
 local OIX_CORE_MISSING = "The oixCloud core is not installed or too old; install it from the Core settings and try again"
@@ -7408,40 +7391,40 @@ function oix_login()
 	local refresh = HTTP.formvalue("refresh") == "1"
 	if not refresh and (not google_code or google_code == "") and (not input_token or input_token == "")
 		and (not email or email == "" or not passwd or passwd == "") then
-		write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate("email or passwd is wrong")) .. '}')
+		oix_reply({ stage = "error", result = luci.i18n.translate("email or passwd is wrong") })
 		return
 	end
 	local ready, core_err = oix_ensure_core(true)
 	if not ready then
-		write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(core_err)) .. '}')
+		oix_reply({ stage = "error", result = luci.i18n.translate(core_err) })
 		return
 	end
 	if refresh then
 		token = fs.uci_get_config("config", "oix_token")
 		if not oix_valid_token(token) then
-			write_padded(json.stringify({stage = "error", code = "auth", result = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")}))
+			oix_reply({ stage = "error", code = "auth", result = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again") })
 			return
 		end
 	elseif google_code and google_code ~= "" then
-		write_padded('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+		oix_progress("logging_in", "Logging in...")
 		token, err, suggest_node_filter = oix_google_token(google_code, HTTP.formvalue("google_state"))
 		if not token then
-			write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
+			oix_reply({ stage = "error", result = luci.i18n.translate(err) })
 			return
 		end
 	elseif input_token and input_token ~= "" then
-		write_padded('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+		oix_progress("logging_in", "Logging in...")
 		token, err = oix_account_token(input_token)
 		if not token then
-			write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
+			oix_reply({ stage = "error", result = luci.i18n.translate(err) })
 			return
 		end
 	else
-		write_padded('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+		oix_progress("logging_in", "Logging in...")
 		local reply = fs.oix_cli("login", {email = email, password = passwd})
 		if not reply or reply.error or not oix_valid_token(reply.token) then
 			local message = oix_cli_error(reply, "login failed")
-			write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(message)) .. '}')
+			oix_reply({ stage = "error", result = luci.i18n.translate(message) })
 			return
 		end
 		token = reply.token
@@ -7451,7 +7434,7 @@ function oix_login()
 	if not refresh then
 		uci:set("openclash", "config", "oix_token", token)
 		if not uci:commit("openclash") then
-			write_padded(json.stringify({stage = "error", result = luci.i18n.translate("Unable to save sign-in; check router storage and try again")}))
+			oix_reply({ stage = "error", result = luci.i18n.translate("Unable to save sign-in; check router storage and try again") })
 			return
 		end
 		fs.unlink("/tmp/oix_info")
@@ -7465,7 +7448,7 @@ function oix_login()
 	if code == "auth" and not oix_clear_account(token) then code = "session_changed" end
 	if code == "session_changed" then warning = "Sign-in changed; please retry the subscription update" end
 	if code == "auth" or code == "session_changed" then
-		write_padded(json.stringify({stage = "error", code = code, result = luci.i18n.translate(warning)}))
+		oix_reply({ stage = "error", code = code, result = luci.i18n.translate(warning) })
 		return
 	end
 	if not ok then
@@ -7473,7 +7456,7 @@ function oix_login()
 	elseif warning then
 		warning = luci.i18n.translate(warning)
 	end
-	write_padded(json.stringify({stage = "done", result = 200, suggest_node_filter = suggest_node_filter, warning = warning}))
+	oix_reply({ stage = "done", result = 200, suggest_node_filter = suggest_node_filter, warning = warning })
 end
 
 function oix_google_begin()

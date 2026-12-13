@@ -466,6 +466,12 @@ module UCI
   end
 
   def log_line(info)
+    # Ruby can be the first writer of an operation (yml_*_set has no shell log
+    # before the call), so open the session here unless the shell already did.
+    unless ENV['OC_START_LOG_SESSION']
+      File.open(LOG_FILES.last, 'w') {}
+      ENV['OC_START_LOG_SESSION'] = '1'
+    end
     line = Time.new.strftime('%Y-%m-%d %H:%M:%S') + ' [Info] ' + info.to_s + "\n"
     LOG_FILES.each { |path| File.open(path, 'a') { |file| file.write(line) } }
   end

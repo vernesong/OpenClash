@@ -1960,10 +1960,11 @@ var ocLang = window.ocLang || '';
 
     var LogManager = {
         stream: null,
-        lastLogLineCount: null,
         logLines: [],
         scriptDone: true,
         endAt: 0,
+        sessionStart: 0,
+        sessionEnd: 0,
         listeners: [],
 
         // marks a restart so a later-opened log dialog resumes the session with a live clock
@@ -1992,11 +1993,12 @@ var ocLang = window.ocLang || '';
             // otherwise a finished run would keep the dialog clock and the old lines alive
             this.scriptDone = !initialMessage && scriptName === 'view';
             if (initialMessage) {
-                // _oclog serves every operation, so each new run stamps its own start
+                // _oclog serves every operation; the stream marker provides the real start time
                 this.markCoreStart();
-                this.lastLogLineCount = null;
                 this.logLines = [];
                 this.endAt = 0;
+                this.sessionStart = 0;
+                this.sessionEnd = 0;
                 this.notifyLog([], true);
                 if (DOMCache.oclog && DOMCache.oclog.ocScrollAnimId) {
                     cancelAnimationFrame(DOMCache.oclog.ocScrollAnimId);
@@ -2009,7 +2011,6 @@ var ocLang = window.ocLang || '';
                 // a probe that finds a live script must not mix its lines with the old ones
                 if (typeof CoreStartFlow === 'undefined' || !CoreStartFlow.isShown()) {
                     this.logLines = [];
-                    this.lastLogLineCount = null;
                 }
             }
 
@@ -2019,9 +2020,8 @@ var ocLang = window.ocLang || '';
                 url: '<%=url("admin", "services", "openclash", "startlog")%>',
                 script: scriptName,
                 probe: probe,
+                fresh: !!initialMessage,
                 initialMessage: initialMessage,
-                skipLines: this.lastLogLineCount,
-                onSkipLines: function(n) { self.lastLogLineCount = n; },
                 maxWaitMs: initialMessage ? 600000 : 0,
                 // same grace as the dialog flow: both streams must settle alike
                 finishDelayMs: 3000,
@@ -2029,10 +2029,26 @@ var ocLang = window.ocLang || '';
                     self.scriptDone = false;
                     self.displayLog(text);
                 },
+                // listeners read the session through ocStatusSessionStart, so the stamp must
+                // land before the reset notify or the dialog re-anchors on the previous run
+                onSession: function(info) {
+                    var reset = !!info.reset;
+                    if (reset) {
+                        self.logLines = [];
+                        self.endAt = 0;
+                        self.sessionEnd = 0;
+                    }
+                    self.sessionStart = Date.now() - info.age * 1000;
+                    self.scriptDone = false;
+                    if (reset) self.notifyLog([], true);
+                },
+                onEnd: function(duration) {
+                    self.sessionEnd = self.sessionStart + duration * 1000;
+                },
                 onFinish: function() {
                     self.stream = null;
                     self.scriptDone = true;
-                    self.endAt = stream.endTime ? stream.endTime() : Date.now();
+                    self.endAt = self.sessionEnd || (stream.endTime ? stream.endTime() : Date.now());
                     setTimeout(function() {
                         if (!DOMCache.oclog) return;
                         if (!self.stream || !self.stream.isRunning()) {
@@ -2043,14 +2059,7 @@ var ocLang = window.ocLang || '';
                 }
             });
             this.stream = stream;
-
-            if (skipClearLog) {
-                stream.start();
-            } else {
-                XHR.get('<%=url("admin", "services", "openclash", "del_start_log")%>', null, function() {
-                    stream.start();
-                });
-            }
+            stream.start();
         },
 
         stopLogDisplay: function() {
@@ -2075,13 +2084,19 @@ var ocLang = window.ocLang || '';
 
         displayLog: function(logContent) {
             if (!this.stream || !this.stream.isRunning() || !DOMCache.oclog) return;
-            var allLines = ocCleanLogLines(logContent);
+            // the buffer feeds the dialog too, so it keeps the date column; the box strips it
+            var allLines = ocCleanLogLines(logContent, true);
             if (allLines.length === 0) return;
             this.logLines = this.logLines.concat(allLines);
             this.notifyLog(allLines, false);
+            this.renderLogBox(allLines.length);
+        },
 
+        // the 10-row box is rebuilt from the buffer; addedRows only drives the glide distance
+        renderLogBox: function(addedRows) {
             var maxLines = 10;
             var el = DOMCache.oclog;
+            if (!el) return;
 
             if (!el.wheelBlocked) {
                 el.addEventListener('wheel', function(e) { e.preventDefault(); }, { passive: false });
@@ -2095,10 +2110,15 @@ var ocLang = window.ocLang || '';
             var keepOffset = el.scrollTop;
             el.innerHTML = '';
             for (var j = 0; j < merged.length; j++) {
-                var color = ocGetLogColor(merged[j]);
+                var text = ocStripLogTime(merged[j]);
                 var div = document.createElement('div');
                 div.style.whiteSpace = 'nowrap';
-                div.innerHTML = '<b style="color:' + color + '">' + merged[j] + '</b>';
+                // textContent, not markup: a subscription name or URL in a log line must not
+                // be parsed as HTML; the <b> wrapper is what the box CSS styles
+                var b = document.createElement('b');
+                b.style.color = ocGetLogColor(text);
+                b.textContent = text;
+                div.appendChild(b);
                 el.appendChild(div);
             }
             while (el.children.length < maxLines) {
@@ -2113,14 +2133,25 @@ var ocLang = window.ocLang || '';
             el.classList.remove('oc-hidden');
             el.scrollTop = keepOffset;
             el.style.willChange = 'scroll-position';
-            ocAnimateScroll(el, Math.min(maxLines, allLines.length));
+            ocAnimateScroll(el, Math.min(maxLines, addedRows || 1));
+        },
+
+        // the failure keeps the console history: replacing the box with a single red line
+        // throws away what led there, so the reason is appended like a log line
+        pushIssue: function(message) {
+            if (!message) return;
+            var line = '[<%:Error%>] ' + message;
+            this.logLines = this.logLines.concat([line]);
+            this.notifyLog([line], false);
+            this.renderLogBox(1);
         },
 
         // drops the mirrored lines of a finished run so no later dialog can replay them
         resetLogBox: function() {
             this.logLines = [];
-            this.lastLogLineCount = null;
             this.endAt = 0;
+            this.sessionStart = 0;
+            this.sessionEnd = 0;
             this.notifyLog([], true);
             if (DOMCache.oclog) {
                 DOMCache.oclog.classList.add('oc-hidden');
@@ -2134,10 +2165,12 @@ var ocLang = window.ocLang || '';
     window.ocStatusScriptDone = function() { return !!LogManager.scriptDone; };
     window.ocStatusLogLive = function() {
         var stream = LogManager.stream;
-        // ##FINISHED## is final even while the delayed onFinish is still pending
+        // the stream's end event is final even while the delayed onFinish is still pending
         return !LogManager.scriptDone && !(stream && stream.endTime && stream.endTime());
     };
     window.ocStatusCoreEndAt = function() { return LogManager.endAt || 0; };
+    window.ocStatusSessionStart = function() { return LogManager.sessionStart || 0; };
+    window.ocStatusSessionEnd = function() { return LogManager.sessionEnd || 0; };
     window.ocStatusResetLog = function() { LogManager.resetLogBox(); };
     window.ocStatusWatchLog = function(fn) {
         if (typeof fn === 'function' && LogManager.listeners.indexOf(fn) < 0) LogManager.listeners.push(fn);
@@ -6125,19 +6158,17 @@ var ocLang = window.ocLang || '';
         XHR.get('<%=url("admin", "services", "openclash", "switch_config")%>', {
             config_file: currentConfig
         }, function(x, status) {
-            if (x && x.status == 200 && status.status === 'success') {
+            var ok = x && x.status == 200 && status && status.status === 'success';
+            if (ok) {
                 ConfigFileManager.refreshConfigList();
                 setTimeout(function() {
                     pluginToggleUserAction = false;
-                    updatePluginToggleState(StateManager.current_status.clash || false);
+                    updatePluginToggleState((StateManager.current_status && StateManager.current_status.clash) || false);
                 }, 2000);
             } else {
-                ocAlert('<%:Failed to switch config file:%> ' + (status.message || '<%:Unknown error%>'));
-
-                if (DOMCache.oclog) {
-                    DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Switch Failed%></b>';
-                }
-
+                var reason = (status && status.message) || '<%:Unknown error%>';
+                ocAlert('<%:Failed to switch config file:%> ' + reason);
+                LogManager.pushIssue('<%:Switch Failed%> · ' + reason);
                 pluginToggleUserAction = false;
             }
         });
@@ -6166,7 +6197,7 @@ var ocLang = window.ocLang || '';
             filename: filename
         }, function(x, status) {
             if (x && x.status == 200) {
-                if (status.status === 'success') {
+                if (status && status.status === 'success') {
                     setTimeout(function() {
 
                         refreshSubscriptionInfo();
@@ -6179,18 +6210,14 @@ var ocLang = window.ocLang || '';
                 } else {
                     pluginToggleUserAction = false;
 
-                    if (DOMCache.oclog) {
-                        DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Update Failed%></b>';
-                    }
-
-                    ocAlert('<%:Failed to update config file:%> ' + (status.message || status.error || '<%:Unknown error%>'));
+                    var reason = (status && (status.message || status.error)) || '<%:Unknown error%>';
+                    LogManager.pushIssue('<%:Update Failed%> · ' + reason);
+                    ocAlert('<%:Failed to update config file:%> ' + reason);
                 }
             } else {
                 pluginToggleUserAction = false;
 
-                if (DOMCache.oclog) {
-                    DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Update Failed%></b>';
-                }
+                LogManager.pushIssue('<%:Update Failed%>');
 
                 ocAlert('<%:Failed to update config file, please try again later%>');
             }
@@ -6235,7 +6262,7 @@ var ocLang = window.ocLang || '';
             if (x && x.status == 200 && status && status.status === 'success') {
                 setTimeout(function() {
                     pluginToggleUserAction = false;
-                    updatePluginToggleState(StateManager.current_status.clash || false);
+                    updatePluginToggleState((StateManager.current_status && StateManager.current_status.clash) || false);
                 }, 2000);
                 ConfigFileManager.refreshConfigList();
             } else {

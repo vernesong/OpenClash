@@ -748,7 +748,11 @@ html[data-darkmode="true"] .oc .config-select:focus {
     position: relative;
     padding-top: 0;
     padding-bottom: 0;
+    /* a long line must never widen the card: the box takes the width the row gives it
+       and every row clips with an ellipsis instead of pushing the buttons out */
     min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     cursor: pointer;
     transition: border-color var(--transition-fast), color var(--transition-fast);
 }
@@ -798,12 +802,14 @@ html[data-darkmode="true"] .oc .config-select:focus {
 }
 
 .oc #_oclog > div {
+    width: 100%;
     min-width: 0;
     max-width: 100%;
 }
 
 .oc #_oclog > div > b {
     display: block;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
