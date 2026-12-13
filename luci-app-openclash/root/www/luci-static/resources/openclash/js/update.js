@@ -60,7 +60,11 @@
         }, duration || 5000);
     }
 
+    // the note re-arms itself every five seconds and would replace a running log each
+    // time the operation stays quiet (a download prints nothing for minutes), so the log
+    // owns the box until its stream finishes
     function showDefaultNote() {
+        if (logStream && logStream.isRunning()) return;
         var hint = document.getElementById('version-hint');
         if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
         if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
@@ -1394,6 +1398,10 @@
     function displayLog(logContent) {
         var hint = document.getElementById('version-hint');
         if (!hint) return;
+
+        // a queued tip or showHint revert must not flip the box back after lines arrive
+        if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
+        if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
 
         var allLines = ocCleanLogLines(logContent);
         if (allLines.length === 0) return;

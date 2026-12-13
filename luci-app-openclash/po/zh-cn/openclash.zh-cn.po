@@ -3284,7 +3284,7 @@ msgstr "保存订阅"
 msgid "Config enabled"
 msgstr "配置已启用"
 
-msgid "Kernel service is not running"
+msgid "Core service is not running"
 msgstr "内核服务未运行"
 
 msgid "Program starting..."

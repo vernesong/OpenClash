@@ -1808,14 +1808,35 @@ function process_status(name)
 	return result ~= nil and result ~= "" and not result:match("^%s*$")
 end
 
--- Liveness of a start-log session: every LOG_* line refreshes the file's mtime and the
--- watch loop stops on the same idle window, so neither a process scan nor a list of
--- operation scripts is needed here.
+-- Liveness of a start-log session: every LOG_* line refreshes the file's mtime, so a
+-- viewer that only tails the file can tell a running run from a settled one by age.
 local START_LOG_IDLE = 10
 
 local function start_log_live(logfile)
 	local stat = fs.stat(logfile)
 	return stat ~= nil and (stat.size or 0) > 0 and os.time() - (stat.mtime or 0) < START_LOG_IDLE
+end
+
+-- One definition of "an updater or the restart it triggers is still running": every
+-- updater keeps a PID file in the job registry until it exits, and the restart runs as
+-- the init script. The watcher defines it as a shell function, the Lua side calls it once.
+local OP_RUNNING_DEF =
+	"if [ \"$(ps --version 2>&1 | grep -c procps-ng)\" -eq 1 ]; then PS_CMD='ps -efw'; else PS_CMD='ps -w'; fi; " ..
+	"op_running() { ls /tmp/openclash_jobs.d 2>/dev/null | grep -q '^[0-9]' && return 0; " ..
+	"[ \"$($PS_CMD | grep -v grep | grep -c '/etc/init.d/openclash')\" -gt 0 ]; }; "
+
+-- start_log_op_running answers whether an updater or the restart it triggers can still
+-- write the log.
+local function start_log_op_running()
+	return SYS.call(OP_RUNNING_DEF .. "op_running") == 0
+end
+
+-- start_log_busy answers whether an operation can still write the file. A download can
+-- stay silent for minutes (curl prints nothing while it transfers), and a tail-only
+-- viewer would take that quiet stretch for the end of the run, dropping every line of
+-- the update and restart that follow.
+local function start_log_busy(logfile)
+	return start_log_live(logfile) or start_log_op_running()
 end
 
 -- grep patterns for the script a viewer asked to follow; the bracket around the first
@@ -1824,7 +1845,7 @@ local function liveness_patterns(script)
 	if script == "init" then
 		return { "/etc/init.d/[o]penclash" }
 	end
-	local escaped = script:gsub("%.", "%%.")
+	local escaped = script:gsub("%.", "\\.")
 	return { "[" .. escaped:sub(1, 1) .. "]" .. escaped:sub(2), "/etc/init.d/[o]penclash" }
 end
 
@@ -1936,6 +1957,7 @@ local function stream_log_and_parse(reader, opts)
 end
 
 function action_start()
+	-- script names reach a grep pattern and a string.format template, so only file-name characters pass
 	local logfile = "/tmp/openclash_start.log"
 	local sse = HTTP.formvalue("sse") == "1"
 	if sse then
@@ -1951,14 +1973,16 @@ function action_start()
 	local fresh = HTTP.formvalue("fresh") == "1"
 	-- "view" (and an empty name) means the caller only wants whatever session is on
 	-- disk; any other name is the script that caller just started to follow
-	local script = HTTP.formvalue("script") or ""
+	local script = (HTTP.formvalue("script") or ""):gsub("[^%w_.%-]", "")
 	local patterns = (script ~= "" and script ~= "view") and liveness_patterns(script) or nil
-	-- a viewer that just started an operation must not replay a finished session;
-	-- keep young files (the new run may already have written its first line)
+	-- a viewer that just started an operation must not replay a finished session; keep
+	-- young files (the new run may already have written its first line). EventSource
+	-- repeats the whole URL on every reconnect, so a session that can still receive lines
+	-- must not be wiped here: the replay is skipped by line id and the tail survives
 	if fresh then
 		local first = (fs.readfile(logfile) or ""):match("^([^\n]*)")
 		local ts = first and start_log_time(first)
-		if ts and os.time() - ts > 10 then
+		if ts and os.time() - ts > 10 and not start_log_busy(logfile) then
 			fs.writefile(logfile, "")
 		end
 	end
@@ -1991,14 +2015,14 @@ function action_start()
 			"if [ -n \"$cur_first\" ] && [ \"$cur_first\" != \"$first_line\" ]; then " ..
 			"first_line=$cur_first; echo '##OC-REPLAY-RESET##'; tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; seen=1; " ..
 			"elif [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; seen=1; " ..
 			"elif [ \"$new_bytes\" -lt \"$bytes\" ] 2>/dev/null; then " ..
 			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); echo '##OC-REPLAY-RESET##'; " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +1 \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +1 \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
@@ -2024,7 +2048,7 @@ function action_start()
 	else
 		-- the log is append-only and several scripts write it: a page-load probe shows it
 		-- only while a start script runs, otherwise it replays output from earlier runs
-		if HTTP.formvalue("probe") == "1" and not start_log_live(logfile) then
+		if HTTP.formvalue("probe") == "1" and not start_log_busy(logfile) then
 			if sse then
 				sse_frame(nil, "done", "{}")
 			else
@@ -2034,6 +2058,7 @@ function action_start()
 		end
 		cmd = string.format(
 			"logfile='%s'; " ..
+			OP_RUNNING_DEF ..
 			"bytes=$(wc -c < \"$logfile\" 2>/dev/null); bytes=${bytes:-0}; " ..
 			"[ \"$bytes\" -gt 0 ] && tail -c +1 \"$logfile\" 2>/dev/null; " ..
 			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); " ..
@@ -2045,22 +2070,22 @@ function action_start()
 			"if [ -n \"$cur_first\" ] && [ \"$cur_first\" != \"$first_line\" ]; then " ..
 			"first_line=$cur_first; echo '##OC-REPLAY-RESET##'; tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; observed=1; idle=0; " ..
 			"elif [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; observed=1; idle=0; " ..
 			"elif [ \"$new_bytes\" -lt \"$bytes\" ] 2>/dev/null; then " ..
 			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); echo '##OC-REPLAY-RESET##'; " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +1 \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +1 \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; observed=1; idle=0; " ..
 			"else idle=$((idle + 1)); fi; " ..
-			"if [ \"$observed\" -eq 1 ] && [ \"$idle\" -ge 10 ]; then echo '##FINISHED##'; exit 0; fi; " ..
+			"if [ \"$observed\" -eq 1 ] && [ \"$idle\" -ge 10 ] && ! op_running; then echo '##FINISHED##'; exit 0; fi; " ..
 			"if [ \"$elapsed\" -ge 50 ]; then exit 0; fi; " ..
-			"if [ \"$observed\" -eq 0 ] && [ \"$elapsed\" -ge 3 ]; then echo '##FINISHED##'; exit 0; fi; " ..
+			"if [ \"$observed\" -eq 0 ] && [ \"$elapsed\" -ge 3 ] && ! op_running; then echo '##FINISHED##'; exit 0; fi; " ..
 			"sleep 1; elapsed=$((elapsed + 1)); " ..
 			"done",
 			logfile
@@ -5653,7 +5678,9 @@ function action_runtime_stats()
 	HTTP.prepare_content("application/json")
 
 	local service_up = service_running()
-	local offline = { status = "success", online = false }
+	-- the dialog ends its clock on the script, not on the log's settle window
+	local op_running = start_log_op_running()
+	local offline = { status = "success", online = false, op_running = op_running }
 	if service_up ~= nil then offline.service_running = service_up end
 
 	if not is_running() then
@@ -5680,6 +5707,7 @@ function action_runtime_stats()
 		providers = { total = 0, items = {} }
 	}
 	if service_up ~= nil then result.service_running = service_up end
+	result.op_running = op_running
 
 	local proxies_raw = core_api_get("/proxies")
 	local proxies = proxies_raw and json.parse(proxies_raw) or nil

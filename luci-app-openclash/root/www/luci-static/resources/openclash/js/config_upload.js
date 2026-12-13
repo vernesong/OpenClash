@@ -809,6 +809,7 @@ var SubPanel = {
         this.failed = false;
         this.offlinePolls = 0;
         this.restartSeen = false;
+        this.opSeen = false;
         var note = this.el('sw-error-note');
         if (note) note.classList.add('oc-hidden');
         this.renderSwitchStepper();
@@ -1834,26 +1835,31 @@ var SubPanel = {
             var online = xhr.status == 200 && data && data.status === 'success' && data.online;
             var groups = (data && data.structure && data.structure.groups) || [];
             var empty = online && (!data.nodes || !data.nodes.total) && !groups.length;
+            // the init script's exit ends the wait sooner than the log stream's settle window
+            if (data && data.op_running === true) self.opSeen = true;
+            var finished = self.streamDone || !!(data && self.opSeen && data.op_running === false);
             // the old core still answers right after the switch: probe results count as fresh
             // only once the restart became visible (down sample), the script exited, or the fallback elapsed
-            if (!data || data.service_running === false || !online || self.streamDone) self.restartSeen = true;
+            if (!data || data.service_running === false || !online || finished) self.restartSeen = true;
             var fresh = self.restartSeen || attempt >= 10;
             // the procd state is the authority once the restart script has exited
-            if (self.streamDone && data && data.service_running === false) {
-                self.finishSwitchFail('<%:Kernel service is not running%>');
+            if (finished && data && data.service_running === false) {
+                self.finishSwitchFail('<%:Core service is not running%>');
                 return;
             }
             if (fresh && data && data.service_running === true) self.setSwitchStage(2);
             if (fresh && online) self.setSwitchStage(3);
-            if (online && self.streamDone && (!empty || attempt >= 10)) {
+            if (online && finished && (!empty || attempt >= 10)) {
                 self.setSwitchStage(4);
                 self.applyRuntime(data);
                 self.finishSwitch();
                 return;
             }
-            if (self.streamDone && !online) {
+            if (finished && !online) {
                 self.offlinePolls = (self.offlinePolls || 0) + 1;
-                if (self.offlinePolls >= 20) {
+                // the script exited (or the log settled) and the core never answered: 12s is
+                // plenty for the API to come up, waiting longer only delays the failure
+                if (self.offlinePolls >= 8) {
                     self.finishSwitchFail();
                     return;
                 }
@@ -4101,6 +4107,8 @@ var CoreStartFlow = {
     viewPollTimer: null,
     viewPollXhr: null,
     viewRestartSeen: false,
+    opSeen: false,
+    lastLineAt: 0,
 
     init: function() {
         this.overlay = document.getElementById('core-start-overlay');
@@ -4161,6 +4169,8 @@ var CoreStartFlow = {
         this.shownLines = 0;
         this.lastMirrored = null;
         this.viewRestartSeen = false;
+        this.opSeen = false;
+        this.lastLineAt = 0;
         this.downPolls = 0;
         // only a running operation owns the mirrored lines; a finished one would be
         // replayed together with its stale clock
@@ -4230,6 +4240,7 @@ var CoreStartFlow = {
         SubPanel.appendLog('sw-log-host', lines.join('\n'));
         this.shownLines += lines.length;
         this.lastMirrored = lines[lines.length - 1];
+        this.lastLineAt = Date.now();
     },
 
     stopLogMirror: function() {
@@ -4368,28 +4379,50 @@ var CoreStartFlow = {
         var status = SubPanel.el('sw-status');
         var online = !!(xhr && xhr.status == 200 && data && data.status === 'success' && data.online);
         if (!data || data.service_running === false || !online) this.viewRestartSeen = true;
+        // a terminal state only ever follows a settled run: reset the idle stepper and say why
+        var markDown = function() {
+            if (SubPanel.swStage !== -1 || SubPanel.failed) SubPanel.resetSwitchStage(true);
+            if (status) status.textContent = '<%:Core service is not running%>';
+        };
+        // the script's own liveness is the earliest end marker: runtime_stats reports the
+        // updater and the init script, so one sample after the run stops it, instead of the
+        // log's settle window plus the stream's finish delay
+        if (data && data.op_running === true) this.opSeen = true;
+        var opDone = !!(data && this.opSeen && data.op_running === false);
+        // a run can be shorter than one poll: no "true" sample ever seen, yet the script is
+        // gone and the log has not moved for the server's miss window, so the run is over
+        var quiet = this.lastLineAt ? Date.now() - this.lastLineAt : 0;
+        var idleDone = !!(data && data.op_running === false && this.sessionStart && quiet >= 3000);
         // the old core may still answer a session restart: trust up only after a down
         // sample, the script exit, or a few seconds
         var scriptDone = !!(window.ocStatusScriptDone && window.ocStatusScriptDone());
-        var fresh = !this.sessionStart || this.viewRestartSeen || scriptDone || (Date.now() - this.sessionStart > 10000) || attempt >= 10;
+        var finished = scriptDone || opDone || idleDone;
+        var fresh = !this.sessionStart || this.viewRestartSeen || finished || (Date.now() - this.sessionStart > 10000) || attempt >= 10;
         if (data && data.service_running === false) {
-            if (this.sessionStart && !scriptDone) {
+            if (this.sessionStart && !finished) {
                 // the script rebuilds the config with the core down: this is the starting phase
                 SubPanel.setSwitchStage(1);
             } else {
-                if (SubPanel.swStage !== -1 || SubPanel.failed) SubPanel.resetSwitchStage(true);
-                if (status) status.textContent = '<%:Kernel service is not running%>';
+                markDown();
             }
             this.downPolls = (this.downPolls || 0) + 1;
-            if (this.sessionStart && scriptDone && this.downPolls >= 10) {
-                // the script is gone and the service stays down: end the session so the clock freezes
+            if (this.sessionStart && finished && (opDone || idleDone || this.downPolls >= 10)) {
+                // the operation is over and the service stays down: freeze the clock
                 this.freezeElapsed();
             }
             return;
         }
         this.downPolls = 0;
         if (!online) {
+            if (finished && data && data.service_running === undefined) {
+                // procd dropped the instance: a stop leaves nothing to wait for
+                markDown();
+                if (this.sessionStart) this.freezeElapsed();
+                return;
+            }
             SubPanel.setSwitchStage(2);
+            // the operation ended, only the core API is still coming up: stop the clock here
+            if (finished && this.sessionStart) this.freezeElapsed();
             return;
         }
         if (!fresh) {
@@ -4397,14 +4430,14 @@ var CoreStartFlow = {
             SubPanel.setSwitchStage(1);
             return;
         }
-        if (!scriptDone) {
+        if (!finished) {
             // the script still runs: done only comes with its exit, same rule as the run flow
             SubPanel.setSwitchStage(3);
             return;
         }
         SubPanel.setSwitchStage(4);
-        if (this.sessionStart && this.sessionEndAt()) {
-            // freeze only after the log session reported its end; a live probe keeps counting
+        if (this.sessionStart) {
+            // the end marker pins the span, the liveness sample ends it a window earlier
             this.freezeElapsed();
         }
     },
@@ -4432,6 +4465,7 @@ var CoreStartFlow = {
         this.shownLines = lines.length;
         this.lastMirrored = lines[lines.length - 1];
         SubPanel.appendLog('sw-log-host', slice.join('\n'));
+        this.lastLineAt = Date.now();
     },
 
     close: function() {

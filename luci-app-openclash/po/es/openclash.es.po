@@ -3273,7 +3273,7 @@ msgstr "Guardar suscripción"
 msgid "Config enabled"
 msgstr "Configuración habilitada"
 
-msgid "Kernel service is not running"
+msgid "Core service is not running"
 msgstr "El servicio del núcleo no está en ejecución"
 
 msgid "Program starting..."
