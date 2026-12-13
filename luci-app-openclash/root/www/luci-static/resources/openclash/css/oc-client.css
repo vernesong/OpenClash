@@ -3124,6 +3124,9 @@ html[data-darkmode="true"] .oc .oix-announcement {
 }
 
 .oc .card .general h1 {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 30px;
     text-align: center;
     padding-top: 10px;

@@ -1059,7 +1059,7 @@ function sub_info_get()
 	)
 
 	if managed and fs.uci_get_config("config", "oix_token") and not is_start() then
-		local reply = fs.oix_cli("managed-config", {token = fs.uci_get_config("config", "oix_token")})
+		local reply = fs.oix_current_config({token = fs.uci_get_config("config", "oix_token")})
 		url_result = {type = "single"}
 		local info = reply and reply.subscription_info
 			and fetch_sub_info(nil, nil, nil, "subscription-userinfo: " .. reply.subscription_info .. "\nhttp_code=200")
@@ -7066,14 +7066,8 @@ end
 
 local oix_quote = UTIL.shellquote
 
--- One NDJSON reply of the sign-in channel; json.stringify keeps a translated phrase
--- with quotes or backslashes from breaking the line.
-local function oix_reply(payload)
-	stream_line(json.stringify(payload))
-end
-
 local function oix_progress(stage, text)
-	oix_reply({ stage = stage, text = luci.i18n.translate(text) })
+	stream_line(json.stringify({stage = stage, text = luci.i18n.translate(text)}))
 end
 
 local OIX_CORE_MISSING = "The oixCloud core is not installed or too old; install it from the Core settings and try again"
@@ -7081,35 +7075,23 @@ local OIX_CORE_MISSING = "The oixCloud core is not installed or too old; install
 -- subscription entries of the account carry this in place of an address
 local OIX_MANAGED_ADDRESS = "oixcloud://managed"
 
--- A delayed response from an old session must not clear a newer sign-in.
-local function oix_clear_account(token)
-	uci:load("openclash")
-	if uci:get("openclash", "config", "oix_token") ~= token then return false, "changed" end
-	uci:delete("openclash", "config", "oix_token")
-	uci:delete("openclash", "config", "oix_email")
-	uci:delete("openclash", "config", "oix_passwd")
-	uci:delete("openclash", "config", "oix_checkin")
-	uci:delete("openclash", "config", "oix_checkin_interval")
-	uci:delete("openclash", "config", "oix_checkin_multiple")
-	uci:delete("openclash", "config", "oix_params")
-	uci:delete("openclash", "config", "oix_default_params")
-	uci:delete("openclash", "config", "oix_show_info_page")
-	-- the account's entry has nothing to update from once signed out
-	uci:foreach("openclash", "config_subscribe", function(s)
-		if s.address == OIX_MANAGED_ADDRESS then
-			uci:delete("openclash", s['.name'], "address")
-		end
-	end)
-	if not uci:commit("openclash") then return false, "storage" end
-	fs.unlink("/tmp/oix_checkin")
-	fs.unlink("/tmp/oix_info")
-	return true
-end
-
 local function oix_core_ready()
 	local version = coremetacv()
 	return version ~= "0" and string.match(version, "oix") ~= nil
 		and SYS.call(oix_quote(meta_core_path) .. " oix managed-config --check >/dev/null 2>&1") == 0
+end
+
+-- The overview card polls oix_info every minute, so the capability is answered
+-- by one core run and kept until the core file is replaced.
+local function oix_team_supported()
+	local st = nixio.fs.stat(meta_core_path)
+	local key = st and (tostring(st.mtime) .. "-" .. tostring(st.size)) or ""
+	local supported = fs.cached_value("oix_team_cache", key, function()
+		local version = coremetacv()
+		if version == "0" or not string.match(version, "oix") then return "0" end
+		return SYS.call(oix_quote(meta_core_path) .. " oix team --check >/dev/null 2>&1") == 0 and "1" or "0"
+	end)
+	return supported == "1"
 end
 
 local OIX_INSTALL_COMMAND = "OIX_INSTALL_ONLY=1 /usr/share/openclash/openclash_core.sh Oix >/dev/null 2>&1"
@@ -7148,6 +7130,95 @@ end
 
 local OIX_GOOGLE_FLOW = "/tmp/oix_google_login"
 
+local oix_with_google_flow = fs.oix_with_session_lock
+
+local function oix_write_private(path, value)
+	local data = json.stringify(value)
+	if fs.access(path) and not fs.unlink(path) then return false end
+	local file = nixio.open(path, nixio.open_flags("wronly", "creat", "excl"), "600")
+	if not file then return false end
+	local written = file:write(data)
+	if file:close() and written == #data then return true end
+	fs.unlink(path)
+	return false
+end
+
+local function oix_begin_login(code, state)
+	return oix_with_google_flow(function()
+		local verifier
+		if code and code ~= "" then
+			local flow = json.parse(fs.readfile(OIX_GOOGLE_FLOW) or "")
+			if type(flow) ~= "table" or type(state) ~= "string" or flow.state ~= state then
+				return {error = "Google sign-in expired or could not be verified, please try again"}
+			end
+			if type(flow.verifier) ~= "string" or (tonumber(flow.expires) or 0) <= os.time()
+				or type(code) ~= "string" or #code ~= 64 or code:find("[^0-9a-f]") then
+				fs.unlink(OIX_GOOGLE_FLOW)
+				return {error = "Google sign-in expired or could not be verified, please try again"}
+			end
+			verifier = flow.verifier
+		end
+		local id = SYS.uniqueid(16)
+		if not id or id == "" or not oix_write_private(OIX_GOOGLE_FLOW, {attempt = id}) then return nil end
+		uci:load("openclash")
+		return {id = id, previous = uci:get("openclash", "config", "oix_token"), verifier = verifier}
+	end)
+end
+
+local function oix_owns_login(attempt)
+	local flow = json.parse(fs.readfile(OIX_GOOGLE_FLOW) or "")
+	uci:load("openclash")
+	return type(flow) == "table" and flow.attempt == attempt.id
+		and uci:get("openclash", "config", "oix_token") == attempt.previous
+end
+
+local function oix_commit_account(change_session)
+	if not change_session then return uci:commit("openclash") end
+	local list = "/etc/openclash/.oix_dns"
+	local previous = list .. ".previous"
+	local saved = fs.access(list)
+	if saved and not fs.rename(list, previous) then return false end
+	if not uci:commit("openclash") then
+		if saved then fs.rename(previous, list) end
+		return false
+	end
+	fs.unlink(previous)
+	return true
+end
+
+local function oix_clear_account(token, cancel_login)
+	local outcome = oix_with_google_flow(function()
+		uci:load("openclash")
+		if uci:get("openclash", "config", "oix_token") ~= token then return "session_changed" end
+		local removed, failed = {}, false
+		local function remove(section, option, value)
+			if value == nil or failed then return end
+			if not uci:delete("openclash", section, option) then failed = true; return end
+			removed[#removed + 1] = {section, option, value}
+		end
+		local account = uci:get_all("openclash", "config")
+		if not account then return "storage" end
+		for _, option in ipairs({"oix_token", "oix_team_member_id", "oix_email", "oix_passwd", "oix_checkin", "oix_checkin_interval",
+			"oix_checkin_multiple", "oix_params", "oix_default_params", "oix_show_info_page"}) do
+			remove("config", option, account[option])
+		end
+		uci:foreach("openclash", "config_subscribe", function(s)
+			if s.address == OIX_MANAGED_ADDRESS then remove(s[".name"], "address", s.address) end
+		end)
+		if failed or not oix_commit_account(true) then
+			for _, entry in ipairs(removed) do uci:set("openclash", entry[1], entry[2], entry[3]) end
+			return "storage"
+		end
+		if account.oix_team_member_id then fs.oix_stop_managed() end
+		if cancel_login and fs.access(OIX_GOOGLE_FLOW) and not fs.unlink(OIX_GOOGLE_FLOW) then return "storage" end
+		fs.unlink("/tmp/oix_checkin")
+		fs.unlink("/tmp/oix_info")
+		return true
+	end)
+	if outcome == true then return true end
+	return false, outcome or "storage"
+end
+
 -- mirrors the panel, which only returns codes to local addresses; checking here gives a readable error
 local function oix_local_origin(origin)
 	local host, port = tostring(origin or ""):match("^https?://(%[[%x:]+%])(.*)$")
@@ -7172,14 +7243,8 @@ local function oix_local_origin(origin)
 	return false
 end
 
-local function oix_google_token(code, state)
-	local ok, flow = pcall(json.parse, fs.readfile(OIX_GOOGLE_FLOW) or "")
-	fs.unlink(OIX_GOOGLE_FLOW)
-	if not ok or type(flow) ~= "table" or type(flow.verifier) ~= "string" or flow.state ~= state
-		or (tonumber(flow.expires) or 0) <= os.time() or type(code) ~= "string" or #code ~= 64 or code:find("[^0-9a-f]") then
-		return nil, "Google sign-in expired or could not be verified, please try again"
-	end
-	local reply = fs.oix_cli("google", {code = code, code_verifier = flow.verifier})
+local function oix_google_token(code, verifier)
+	local reply = fs.oix_cli("google", {code = code, code_verifier = verifier})
 	if not reply then
 		return nil, OIX_CORE_MISSING
 	end
@@ -7192,13 +7257,13 @@ local function oix_google_token(code, state)
 	return reply.token, nil, type(reply.account) == "table" and reply.account.suggest_node_filter == true
 end
 
-local function oix_core_api(method, path, timeout)
-	local cmd = string.format("curl -s -m %d --noproxy '*' -o - -w '\\n%%{http_code}' -H 'Content-Type: application/json'", timeout or 5)
+local function oix_core_get(path, timeout)
+	local cmd = string.format("curl -s -m %d --noproxy '*' -w '\\n%%{http_code}'", timeout or 5)
 	local secret = dase()
 	if secret and secret ~= "" then
 		cmd = cmd .. " -H " .. oix_quote("Authorization: Bearer " .. secret)
 	end
-	cmd = cmd .. " -X " .. method .. " " .. oix_quote("http://127.0.0.1:" .. cn_port() .. path)
+	cmd = cmd .. " " .. oix_quote("http://127.0.0.1:" .. cn_port() .. path)
 	local out = SYS.exec(cmd)
 	if not out then return nil end
 	local response, status = out:match("^(.*)\n(%d%d%d)%s*$")
@@ -7209,12 +7274,12 @@ local function oix_wait_loaded()
 	oix_progress("loading", "Loading managed nodes...")
 	local ready = false
 	for _ = 1, 15 do
-		local _, status = oix_core_api("GET", "/version", 2)
+		local _, status = oix_core_get("/version", 2)
 		if status == 200 then ready = true; break end
 		nixio.nanosleep(1, 0)
 	end
 	if not ready then return nil, "The oixCloud core did not start" end
-	local body, status = oix_core_api("GET", "/providers/proxies/oixCloud", 5)
+	local body, status = oix_core_get("/providers/proxies/oixCloud", 5)
 	if status ~= 200 then return nil, "Unable to load managed nodes" end
 	local ok, provider = pcall(json.parse, body or "")
 	if not ok or type(provider) ~= "table" or type(provider.proxies) ~= "table" or #provider.proxies == 0 then
@@ -7224,7 +7289,7 @@ local function oix_wait_loaded()
 	for _, proxy in ipairs(provider.proxies) do
 		if type(proxy) == "table" and type(proxy.name) == "string" then names[proxy.name] = true end
 	end
-	local groups_body, groups_status = oix_core_api("GET", "/proxies", 5)
+	local groups_body, groups_status = oix_core_get("/proxies", 5)
 	local referenced = false
 	if groups_status == 200 then
 		local parsed, groups = pcall(json.parse, groups_body or "")
@@ -7232,8 +7297,9 @@ local function oix_wait_loaded()
 			for name, group in pairs(groups.proxies) do
 				if name ~= "GLOBAL" and type(group) == "table" and type(group.all) == "table" then
 					for _, member in ipairs(group.all) do
-						if names[member] then referenced = true end
+						if names[member] then referenced = true; break end
 					end
+					if referenced then break end
 				end
 			end
 			-- Check the selected main route's node first when it resolves to this provider.
@@ -7247,16 +7313,19 @@ local function oix_wait_loaded()
 		end
 	end
 	if not referenced then return nil, "Managed nodes are not referenced by any proxy group" end
+	if selected_node then names[selected_node] = nil end
 	for _, proxy in ipairs(provider.proxies) do
-		if type(proxy) == "table" and names[proxy.name] and proxy.name ~= candidates[1] and #candidates < 3 then
+		if type(proxy) == "table" and names[proxy.name] then
 			candidates[#candidates + 1] = proxy.name
+			names[proxy.name] = nil
+			if #candidates == 3 then break end
 		end
 	end
 	oix_progress("checking_connection", "Checking node connectivity...")
 	for _, name in ipairs(candidates) do
 		local path = "/providers/proxies/oixCloud/" .. HTTP.urlencode(name)
 			.. "/healthcheck?timeout=3000&url=" .. HTTP.urlencode("http://cp.cloudflare.com/generate_204") .. "&expected=204"
-		local result, code = oix_core_api("GET", path, 4)
+		local result, code = oix_core_get(path, 4)
 		local parsed, delay = pcall(json.parse, result or "")
 		if code == 200 and parsed and type(delay) == "table" and type(delay.delay) == "number" and delay.delay > 0 then
 			if selected_node and name ~= selected_node then
@@ -7268,21 +7337,26 @@ local function oix_wait_loaded()
 	return true, "Configuration is active, but node connectivity checks did not pass; check network diagnostics or select another node"
 end
 
-local function fetch_oix_sub(token, select_profile)
-	if not oix_valid_token(token) then
-		return nil, "invalid token"
+local function oix_same_plan(token, seat)
+	uci:load("openclash")
+	return uci:get("openclash", "config", "oix_token") == token
+		and (uci:get("openclash", "config", "oix_team_member_id") or "") == seat
+end
+
+local function prepare_oix_sub(token, select_profile, seat, previous)
+	local switching = seat ~= previous
+	if not oix_same_plan(token, previous) then
+		return {error = "Sign-in changed; please retry the subscription update", code = "session_changed"}
 	end
 	oix_progress("downloading_config", "Downloading config...")
 	local temporary = SYS.exec("mktemp /etc/openclash/config/.oixCloud.XXXXXX 2>/dev/null")
 	temporary = temporary and temporary:match("^(/etc/openclash/config/%.oixCloud%.[%w]+)%s*$")
-	if not temporary then
-		return nil, "Unable to save subscription; existing configuration was kept"
-	end
+	if not temporary then return nil end
 	local function fail(message, code)
 		fs.unlink(temporary)
-		return nil, message, code
+		return {error = message, code = code}
 	end
-	local reply = fs.oix_cli("managed-config", {token = token, output = temporary})
+	local reply = fs.oix_cli("managed-config", {token = token, output = temporary, team_member_id = seat})
 	if not reply then
 		return fail(OIX_CORE_MISSING)
 	elseif reply.code == "timeout" then
@@ -7309,7 +7383,7 @@ local function fetch_oix_sub(token, select_profile)
 	-- so the test only runs when the database is present; a timeout only warns.
 	local test_rc = 0
 	if fs.access("/etc/openclash/Country.mmdb") then
-		test_rc = SYS.call("OIX_TOKEN=" .. oix_quote(token) .. " OIX_CLIENT=openclash timeout 30 " .. oix_quote(meta_core_path) .. " -t -d /etc/openclash -f " .. oix_quote(temporary) .. " -age-secret-key " .. oix_quote(age_secret) .. " >/dev/null 2>&1")
+		test_rc = SYS.call("OIX_TEAM_MEMBER_ID=" .. oix_quote(seat) .. " OIX_TOKEN=" .. oix_quote(token) .. " OIX_CLIENT=openclash timeout 30 " .. oix_quote(meta_core_path) .. " -t -d /etc/openclash -f " .. oix_quote(temporary) .. " -age-secret-key " .. oix_quote(age_secret) .. " >/dev/null 2>&1")
 	end
 	if test_rc ~= 0 and test_rc ~= 124 and test_rc ~= 137 and test_rc ~= 143 then
 		return fail("Subscription failed core validation; existing configuration was kept")
@@ -7317,8 +7391,7 @@ local function fetch_oix_sub(token, select_profile)
 	if test_rc ~= 0 then
 		fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
 	end
-	uci:load("openclash")
-	if uci:get("openclash", "config", "oix_token") ~= token then
+	if not oix_same_plan(token, previous) then
 		return fail("Sign-in changed; please retry the subscription update", "session_changed")
 	end
 	local config_file = "/etc/openclash/config/oixCloud.yaml"
@@ -7327,47 +7400,70 @@ local function fetch_oix_sub(token, select_profile)
 		return fail("Unable to save subscription; existing configuration was kept")
 	end
 	fs.chmod(config_file, "rw-r--r--")
-	-- A completed sign-in selects the managed profile. A refresh keeps the
-	-- user's choice, but brings the managed profile back up when it is in use.
-	local active = uci:get("openclash", "config", "config_path")
-	if select_profile then
-		uci:set("openclash", "config", "config_path", config_file)
-		uci:set("openclash", "config", "enable", "1")
-	elseif active == config_file then
-		uci:set("openclash", "config", "enable", "1")
+	local storage_warning = "Configuration was saved, but settings could not be saved; check router storage and try again"
+	if not fs.oix_migrate_config(uci, legacy_file, config_file, select_profile)
+		or (select_profile and not uci:set("openclash", "config", "enable", "1")) then
+		return {warning = storage_warning}
 	end
-	if not uci:commit("openclash") then
-		return true, "Configuration was saved, but settings could not be saved; check router storage and try again"
-	end
-	fs.config_refs("oixCloud - smart.yaml", "oixCloud.yaml")
-	uci:load("openclash")
 	local sid, duplicates = nil, {}
-	uci:foreach("openclash", "config_subscribe", function(s)
+	local _, read_error = uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name == "oixCloud" then
 			if not sid then sid = s['.name'] else duplicates[#duplicates + 1] = s['.name'] end
 		end
 	end)
+	if read_error then return {warning = storage_warning} end
 	sid = sid or uci:add("openclash", "config_subscribe")
-	uci:set("openclash", sid, "name", "oixCloud")
-	uci:set("openclash", sid, "address", OIX_MANAGED_ADDRESS)
-	for _, duplicate in ipairs(duplicates) do uci:delete("openclash", duplicate) end
-	uci:foreach("openclash", "overwrite", function(s)
-		local paths, changed = s.config, false
-		if type(paths) == "string" then paths = {paths} end
-		if type(paths) == "table" then
-			for i, path in ipairs(paths) do
-				if path == legacy_file then paths[i] = config_file; changed = true end
-			end
-			if changed then uci:set("openclash", s['.name'], "config", paths) end
+	if not sid or not uci:set("openclash", sid, "name", "oixCloud")
+		or not uci:set("openclash", sid, "address", OIX_MANAGED_ADDRESS) then
+		return {warning = storage_warning}
+	end
+	for _, duplicate in ipairs(duplicates) do
+		if not uci:delete("openclash", duplicate) then return {warning = storage_warning} end
+	end
+	if switching then
+		if seat == "" then
+			if not uci:delete("openclash", "config", "oix_team_member_id") then return {warning = storage_warning} end
+		elseif not uci:set("openclash", "config", "oix_team_member_id", seat) then
+			return {warning = storage_warning}
 		end
-	end)
-	if not uci:commit("openclash") then
-		return true, "Configuration was saved, but settings could not be saved; check router storage and try again"
 	end
+	if not oix_commit_account(switching) then
+		if switching then uci:revert("openclash", "config", "oix_team_member_id") end
+		return {warning = storage_warning}
+	end
+	if switching then fs.unlink("/tmp/oix_info") end
 	fs.unlink(legacy_file)
-	if not select_profile and active ~= config_file then
-		return true, "Subscription was saved; the active configuration was kept"
+	if not select_profile then
+		if uci:get("openclash", "config", "config_path") ~= config_file
+			or uci:get("openclash", "config", "enable") ~= "1" or not is_running() then
+			return {warning = "Subscription was saved; the active configuration was kept"}
+		end
 	end
+	return {activate = true}
+end
+
+local function fetch_oix_sub(token, select_profile, requested)
+	if not oix_valid_token(token) then return nil, "invalid token" end
+	local previous = fs.uci_get_config("config", "oix_team_member_id") or ""
+	local seat = requested or previous
+	-- The signed request itself changes this device's DNS grant. Serialize it
+	-- with login, subscription updates and plan selection, not just the rename.
+	local saved = oix_with_google_flow(function()
+		local result = prepare_oix_sub(token, select_profile, seat, previous)
+		if result and result.code ~= "session_changed" then
+			if result.code == "team_unavailable" then
+				fs.unlink("/tmp/oix_info")
+				if seat == previous then fs.oix_stop_managed() end
+			elseif seat ~= previous and not result.activate and seat ~= "" then
+				-- A verified answer may already have changed the DNS grant.
+				fs.oix_stop_managed()
+			end
+		end
+		return result
+	end)
+	if not saved then return nil, "Unable to save subscription; existing configuration was kept" end
+	if saved.error then return nil, saved.error, saved.code end
+	if not saved.activate then return true, saved.warning end
 	oix_progress("restarting", "Restarting...")
 	if SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1") ~= 0 then
 		return true, "Configuration was saved, but OpenClash could not start"
@@ -7389,42 +7485,51 @@ function oix_login()
 	local email = HTTP.formvalue("email")
 	local passwd = HTTP.formvalue("passwd")
 	local refresh = HTTP.formvalue("refresh") == "1"
-	if not refresh and (not google_code or google_code == "") and (not input_token or input_token == "")
-		and (not email or email == "" or not passwd or passwd == "") then
-		oix_reply({ stage = "error", result = luci.i18n.translate("email or passwd is wrong") })
-		return
+	local attempt
+	if not refresh then
+		if (not google_code or google_code == "") and (not input_token or input_token == "")
+			and (not email or email == "" or not passwd or passwd == "") then
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate("email or passwd is wrong")) .. '}')
+			return
+		end
+		attempt = oix_begin_login(google_code, HTTP.formvalue("google_state"))
+		if not attempt or attempt.error then
+			local message = attempt and attempt.error or "Unable to save sign-in; check router storage and try again"
+			stream_line(json.stringify({stage = "error", result = luci.i18n.translate(message)}))
+			return
+		end
 	end
 	local ready, core_err = oix_ensure_core(true)
 	if not ready then
-		oix_reply({ stage = "error", result = luci.i18n.translate(core_err) })
+		stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(core_err)) .. '}')
 		return
 	end
 	if refresh then
 		token = fs.uci_get_config("config", "oix_token")
 		if not oix_valid_token(token) then
-			oix_reply({ stage = "error", code = "auth", result = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again") })
+			stream_line(json.stringify({stage = "error", code = "auth", result = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")}))
 			return
 		end
 	elseif google_code and google_code ~= "" then
-		oix_progress("logging_in", "Logging in...")
-		token, err, suggest_node_filter = oix_google_token(google_code, HTTP.formvalue("google_state"))
+		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+		token, err, suggest_node_filter = oix_google_token(google_code, attempt.verifier)
 		if not token then
-			oix_reply({ stage = "error", result = luci.i18n.translate(err) })
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
 			return
 		end
 	elseif input_token and input_token ~= "" then
-		oix_progress("logging_in", "Logging in...")
+		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
 		token, err = oix_account_token(input_token)
 		if not token then
-			oix_reply({ stage = "error", result = luci.i18n.translate(err) })
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
 			return
 		end
 	else
-		oix_progress("logging_in", "Logging in...")
+		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
 		local reply = fs.oix_cli("login", {email = email, password = passwd})
 		if not reply or reply.error or not oix_valid_token(reply.token) then
 			local message = oix_cli_error(reply, "login failed")
-			oix_reply({ stage = "error", result = luci.i18n.translate(message) })
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(message)) .. '}')
 			return
 		end
 		token = reply.token
@@ -7432,23 +7537,54 @@ function oix_login()
 	end
 	-- Authentication succeeds independently of downloading or activating a profile.
 	if not refresh then
-		uci:set("openclash", "config", "oix_token", token)
-		if not uci:commit("openclash") then
-			oix_reply({ stage = "error", result = luci.i18n.translate("Unable to save sign-in; check router storage and try again") })
+		local saved = oix_with_google_flow(function()
+			if not oix_owns_login(attempt) then return "session_changed" end
+			if not uci:set("openclash", "config", "oix_token", token) then return "storage" end
+			local seat = uci:get("openclash", "config", "oix_team_member_id")
+			local changed = attempt.previous ~= token
+			if (changed and seat and not uci:delete("openclash", "config", "oix_team_member_id"))
+				or not oix_commit_account(changed) then
+				if changed and seat then uci:set("openclash", "config", "oix_team_member_id", seat) end
+				if attempt.previous then
+					uci:set("openclash", "config", "oix_token", attempt.previous)
+				else
+					uci:delete("openclash", "config", "oix_token")
+				end
+				return "storage"
+			end
+			if changed and seat then fs.oix_stop_managed() end
+			fs.unlink(OIX_GOOGLE_FLOW)
+			fs.unlink("/tmp/oix_info")
+			fs.unlink("/tmp/oix_checkin")
+			return true
+		end)
+		if saved ~= true then
+			local message = saved == "session_changed" and "Sign-in changed; please retry the subscription update"
+				or "Unable to save sign-in; check router storage and try again"
+			stream_line(json.stringify({stage = "error", code = saved or "storage", result = luci.i18n.translate(message)}))
 			return
 		end
-		fs.unlink("/tmp/oix_info")
-		fs.unlink("/tmp/oix_checkin")
 	end
-	local ok, warning, code = fetch_oix_sub(token, not refresh)
+	local requested = refresh and HTTP.formvalue("connection_plan") or nil
+	if requested == "personal" then
+		requested = ""
+	elseif requested and (type(requested) ~= "string" or not requested:match("^[1-9]%d*$") or tonumber(requested) > 2147483647) then
+		stream_line(json.stringify({stage = "error", result = luci.i18n.translate("Invalid connection plan")}))
+		return
+	end
+	local ok, warning, code = fetch_oix_sub(token, not refresh or requested ~= nil, requested)
 	uci:load("openclash")
 	if uci:get("openclash", "config", "oix_token") ~= token then
 		code = "session_changed"
 	end
-	if code == "auth" and not oix_clear_account(token) then code = "session_changed" end
+	if code == "auth" then
+		local cleared, why = oix_clear_account(token)
+		if not cleared then code = why end
+	end
 	if code == "session_changed" then warning = "Sign-in changed; please retry the subscription update" end
-	if code == "auth" or code == "session_changed" then
-		oix_reply({ stage = "error", code = code, result = luci.i18n.translate(warning) })
+	if code == "storage" then warning = "Save failed" end
+	if code == "auth" or code == "session_changed" or code == "storage" then
+		stream_line(json.stringify({stage = "error", code = code, result = luci.i18n.translate(warning)}))
 		return
 	end
 	if not ok then
@@ -7456,7 +7592,7 @@ function oix_login()
 	elseif warning then
 		warning = luci.i18n.translate(warning)
 	end
-	oix_reply({ stage = "done", result = 200, suggest_node_filter = suggest_node_filter, warning = warning })
+	stream_line(json.stringify({stage = "done", result = 200, suggest_node_filter = suggest_node_filter, warning = warning}))
 end
 
 function oix_google_begin()
@@ -7465,6 +7601,11 @@ function oix_google_begin()
 	local origin = HTTP.formvalue("origin")
 	if not oix_local_origin(origin) then
 		HTTP.write_json({error = luci.i18n.translate("Google sign-in is only available when OpenClash is opened from a local network address")})
+		return
+	end
+	local attempt = oix_begin_login()
+	if not attempt then
+		HTTP.write_json({error = luci.i18n.translate("Unable to start Google sign-in")})
 		return
 	end
 	local ready, core_err = oix_ensure_core()
@@ -7477,11 +7618,12 @@ function oix_google_begin()
 		redirect_uri = origin .. "/luci-static/resources/openclash/oix_google_callback.html"
 	})
 	if not grant or type(grant.url) ~= "string" or type(grant.state) ~= "string" or type(grant.code_verifier) ~= "string"
-		or not fs.writefile(OIX_GOOGLE_FLOW, json.stringify({state = grant.state, verifier = grant.code_verifier, expires = os.time() + 600})) then
+		or not oix_with_google_flow(function()
+			return oix_owns_login(attempt) and oix_write_private(OIX_GOOGLE_FLOW, {state = grant.state, verifier = grant.code_verifier, expires = os.time() + 600})
+		end) then
 		HTTP.write_json({error = luci.i18n.translate("Unable to start Google sign-in")})
 		return
 	end
-	fs.chmod(OIX_GOOGLE_FLOW, "rw-------")
 	HTTP.write_json({state = grant.state, url = grant.url})
 end
 
@@ -7513,47 +7655,121 @@ function oix_logout()
 			warning = luci.i18n.translate(core_err)
 		end
 	end
-	local cleared, failure = oix_clear_account(token)
+	local cleared, why = oix_clear_account(token, true)
 	HTTP.prepare_content("application/json")
-	if not cleared and failure ~= "changed" then
-		HTTP.write_json({code = "storage", result = luci.i18n.translate("oixCloud Logout Failed")})
+	if not cleared then
+		HTTP.write_json({code = why, result = luci.i18n.translate("oixCloud Logout Failed")})
 		return
 	end
 	HTTP.write_json({result = 200, warning = warning})
 end
 
+local function oix_team_label(team)
+	local function name(value)
+		if type(value) ~= "string" then return "" end
+		return (value:gsub("%c", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+	end
+	local title, note = name(team.team_name), name(team.name)
+	local parts = {}
+	if title ~= "" then parts[#parts + 1] = title end
+	if note ~= "" and note ~= title then parts[#parts + 1] = note end
+	parts[#parts + 1] = "#" .. tostring(team.team_member_id)
+	local reason = team.status_reason
+	local tr = luci.i18n.translate
+	if team.status == "active" then
+		if reason == "depleted" then parts[#parts + 1] = tr("Shared data exhausted") end
+	elseif reason == "outside" then
+		parts[#parts + 1] = tr("Seat limit exceeded")
+	elseif reason == "expired" then
+		parts[#parts + 1] = tr("Team plan ended")
+	elseif reason == "no_lines" then
+		parts[#parts + 1] = tr("No available routes")
+	else
+		parts[#parts + 1] = team.status == "paused" and tr("Paused") or tr("Unavailable")
+	end
+	return table.concat(parts, " · ")
+end
+
+-- Both the overview and the account page consume this view. The disk cache
+-- stays in the original account format, never the selected team's view.
+local function oix_plan_view(data, seat)
+	data.selected_team_member_id = seat
+	local selected
+	if type(data.teams) == "table" then
+		for _, team in ipairs(data.teams) do
+			if type(team) == "table" then
+				team.display_label = oix_team_label(team)
+				if seat ~= "" and tostring(team.team_member_id) == seat and not selected then
+					data.selected_team_label = team.display_label
+					if team.status == "active" then selected = team end
+				end
+			end
+		end
+	end
+	if seat == "" then return end
+	local pool = selected and selected.pool or {}
+	local usage = selected and selected.member_usage or {}
+	data.plan = selected and selected.plan or luci.i18n.translate("Unavailable")
+	data.plan_time = selected and selected.plan_time or nil
+	data.plan_rank = 0
+	data.traffic, data.used, data.unused = pool.traffic, pool.used, pool.unused
+	data.today_used = usage.today_used
+	return selected ~= nil
+end
+
 function oix_info()
 	local result, code, message = "error", nil, nil
-	local token = fs.uci_get_config("config", "oix_token")
 	local path = "/tmp/oix_info"
-	if oix_valid_token(token) then
-		local cached = fs.readfile(path)
-		local info = cached and json.parse(cached)
-		if not info or os.time() - (fs.mtime(path) or 0) > 900 then
+	local token, seat, info, cached_at
+	local fresh = false
+	local loaded = oix_with_google_flow(function()
+		uci:load("openclash")
+		token = uci:get("openclash", "config", "oix_token")
+		seat = uci:get("openclash", "config", "oix_team_member_id") or ""
+		if oix_valid_token(token) then
+			local cached = fs.readfile(path)
+			info = cached and json.parse(cached)
+			cached_at = fs.mtime(path) or 0
+		end
+		return true
+	end)
+	if not loaded then
+		code = "storage"
+	elseif oix_valid_token(token) then
+		if not info or os.time() - cached_at > 900 then
 			local reply = oix_ensure_core(false, true) and fs.oix_cli("info", {token = token})
-			uci:load("openclash")
-			if uci:get("openclash", "config", "oix_token") ~= token then
-				HTTP.prepare_content("application/json")
-				HTTP.header("Cache-Control", "no-store")
-				HTTP.write_json({result = "error"})
-				return
-			end
 			if reply and reply.code == "auth" then
 				if oix_clear_account(token) then code, message = "auth", reply.error end
 				info = nil
-			elseif reply and reply.information then
-				info = {ret = 200, data = reply.information}
-				fs.writefile(path, json.stringify(info))
-			elseif reply and reply.code == "rejected" then
-				info = {msg = reply.error}
-				fs.writefile(path, json.stringify(info))
+			elseif not oix_with_google_flow(function()
+				if not oix_same_plan(token, seat) then return false end
+				if reply and reply.information then
+					fresh = true
+					info = {ret = 200, data = reply.information}
+				elseif reply and reply.code == "rejected" then
+					info = {msg = reply.error}
+				else
+					return true
+				end
+				oix_write_private(path, info)
+				return true
+			end) then
+				info = nil
 			end
 		end
-		if fs.access(path) then SYS.call("chmod 600 " .. path .. " >/dev/null 2>&1") end
 		if info and info.ret == 200 and info.data then
 			result = info.data
-		elseif not (info and info.msg) then
-			fs.unlink(path)
+			local active = oix_plan_view(result, seat)
+			if fresh and active == false and type(result.teams) == "table" and is_running() then
+				oix_with_google_flow(function()
+					if oix_same_plan(token, seat) then
+						fs.oix_stop_managed()
+					end
+				end)
+			end
+			if seat ~= "" or (type(result.teams) == "table" and #result.teams > 0) then
+				result.team_supported = oix_team_supported()
+			end
 		end
 	else
 		code = "auth"
@@ -7565,14 +7781,20 @@ function oix_info()
 end
 
 function oix_checkin()
-	local info, result
+	local info, result, code
 	local path = "/tmp/oix_checkin"
 	local token = fs.uci_get_config("config", "oix_token")
 	local multiple = fs.uci_get_config("config", "oix_checkin_multiple") or 1
 	if oix_valid_token(token) then
 		local ready, core_err = oix_ensure_core(false, true)
 		local reply = ready and fs.oix_cli("checkin", {token = token, multiple = math.floor(tonumber(multiple) or 1)})
-		if not ready then
+		uci:load("openclash")
+		if uci:get("openclash", "config", "oix_token") ~= token then
+			info = "error"
+		elseif reply and reply.code == "auth" then
+			if oix_clear_account(token) then code = "auth" end
+			info = {msg = reply.error}
+		elseif not ready then
 			info = {msg = luci.i18n.translate(core_err)}
 			fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), core_err))
 		elseif reply and not reply.error and reply.checkin then
@@ -7591,7 +7813,7 @@ function oix_checkin()
 		result = "error"
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json({result = result})
+	HTTP.write_json({result = result, code = code})
 end
 
 -- client access control: device list, per-client stats, access list hot updates, DNS hijack switch

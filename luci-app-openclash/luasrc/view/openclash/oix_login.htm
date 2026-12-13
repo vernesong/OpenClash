@@ -34,15 +34,15 @@ end
 
 					<div id="oix-panel-account">
 						<div class="oix-field-group-sm">
-							<input type="text" id="oix-email" class="oix-input oix-input-ok" placeholder="<%:Account Email Address%>" autocomplete="email" inputmode="email" value="">
+							<input type="text" id="oix-email" aria-label="<%:Account Email Address%>" aria-describedby="oix-email-hint" class="oix-input oix-input-ok" placeholder="<%:Account Email Address%>" autocomplete="email" inputmode="email" value="">
 							<span id="oix-email-hint" class="oix-field-hint oix-field-help"></span>
 						</div>
 					<div class="oix-field-group">
 						<div class="oix-input-wrap">
-						<input type="password" id="oix-passwd" class="oix-input oix-input-ok oix-input-has-icon" placeholder="<%:Account Password%>" autocomplete="current-password">
+						<input type="password" id="oix-passwd" aria-label="<%:Account Password%>" aria-describedby="oix-passwd-hint" class="oix-input oix-input-ok oix-input-has-icon" placeholder="<%:Account Password%>" autocomplete="current-password">
 							<button type="button" class="oix-pwd-toggle" onclick="OixCloud.togglePwd('oix-passwd')"
 								data-show="<%:Show Password%>" data-hide="<%:Hide Password%>"
-								title="<%:Hide Password%>">
+								title="<%:Show Password%>">
 								<svg class="oc-icon oix-eye-icon" width="15" height="15"><use href="#oc-icon-eye-off"/></svg>
 							</button>
 							</div>
@@ -64,15 +64,15 @@ end
 				<div id="oix-panel-token" class="oc-hidden">
 					<div class="oix-field-group">
 						<div class="oix-input-wrap">
-						<input type="password" id="oix-token" class="oix-input oix-input-ok oix-input-has-icon" placeholder="<%:Please enter your oixCloud token%>"
+						<input type="password" id="oix-token" aria-label="<%:Token Login%>" aria-describedby="oix-token-hint" class="oix-input oix-input-ok oix-input-has-icon" placeholder="<%:Please enter your oixCloud token%>"
 							autocomplete="off">
 							<button type="button" class="oix-pwd-toggle" onclick="OixCloud.togglePwd('oix-token')"
 								data-show="<%:Show Token%>" data-hide="<%:Hide Token%>"
-								title="<%:Hide Token%>">
+								title="<%:Show Token%>">
 								<svg class="oc-icon oix-eye-icon" width="15" height="15"><use href="#oc-icon-eye-off"/></svg>
 							</button>
 							</div>
-							<span id="oix-token-hint" class="oix-field-hint oix-field-help"><%:Token login does not require email and password%></span>
+							<span id="oix-token-hint" class="oix-field-hint oix-field-help"></span>
 						</div>
 						<button type="button" class="oix-btn oix-btn-primary oix-btn-block" onclick="OixCloud.doLogin()">
 							<svg class="oc-icon" width="14" height="14"><use href="#oc-icon-login"/></svg>
@@ -80,7 +80,7 @@ end
 						</button>
 
 					</div>
-					<p class="oix-login-notice"><svg class="oc-icon" width="11" height="11"><use href="#oc-icon-alert-circle"/></svg><span><%:After you sign in, OpenClash sends oixCloud a randomly generated identity for this device so the website can list it separately and manage it.%></span></p>
+					<p class="oix-login-notice"><svg class="oc-icon" width="11" height="11"><use href="#oc-icon-alert-circle"/></svg><span><%:After you sign in, OpenClash sends oixCloud a randomly generated identifier for this router so the website can list it separately and let you sign it out on its own. It cannot be used to sign in.%></span></p>
 					<div class="oix-footer">
 						<span>Powered by <a href="javascript:void(0);" onclick="OixCloud.openWebsite();return false;">oixcloud.com</a></span>
 					</div>
@@ -104,7 +104,7 @@ end
 							<svg class="oc-icon" width="12" height="12"><use href="#oc-icon-filter"/></svg>
 							<span><%:Node Filter%></span>
 						</button>
-						<button type="button" class="oix-btn oix-btn-soft-plain oix-btn-sm" onclick="OixCloud.doCheckin();return false;">
+						<button type="button" class="oix-btn oix-btn-soft-plain oix-btn-sm" onclick="OixCloud.doCheckin(this);return false;">
 							<svg class="oc-icon" width="12" height="12"><use href="#oc-icon-gift"/></svg>
 							<span><%:Checkin%></span>
 						</button>
@@ -119,7 +119,12 @@ end
 					</div>
 				</div>
 
-				<div id="oix-node-filter-help" class="oix-field-hint oix-field-help oix-hint-block oc-hidden"><svg class="oc-icon" width="11" height="11"><use href="#oc-icon-help"/></svg><span><%:For a manually created Access Token, bind the current token to a non-primary subscription URL in Access Token Management on the website, then edit the node filter for that URL%></span></div>
+				<div class="oix-header-right oc-hidden" id="oix-plans">
+					<label for="oix-connection-plan"><%:Connection plan%></label>
+					<select id="oix-connection-plan"></select>
+					<button type="button" id="oix-switch-plan" class="oix-btn oix-btn-primary oix-btn-sm" onclick="OixCloud.switchPlan(this);return false;"><span><%:Switch plan%></span></button>
+					<span id="oix-member-usage"></span>
+				</div>
 
 				<div class="oix-announce oc-hidden" id="oix-announce">
 					<div class="oix-announce-header">
@@ -173,7 +178,7 @@ end
 							<div class="oix-toggle-row">
 								<span><%:Show on Overview%></span>
 								<label class="oix-toggle" title="<%:Show on Overview%>">
-									<input type="checkbox" id="oix-show-info-page" onchange="OixCloud.toggleInfoPage()" <%= fs.uci_get_config('config', 'oix_show_info_page') == '1' and 'checked' or '' %>>
+									<input type="checkbox" id="oix-show-info-page" aria-label="<%:Show on Overview%>" onchange="OixCloud.toggleInfoPage()" <%= fs.uci_get_config('config', 'oix_show_info_page') == '1' and 'checked' or '' %>>
 									<span class="oix-toggle-slider"></span>
 								</label>
 							</div>
@@ -186,7 +191,7 @@ end
 							<div class="oix-toggle-row">
 								<span><%:Auto Checkin%></span>
 								<label class="oix-toggle" title="<%:Auto Checkin%>">
-									<input type="checkbox" id="oix-checkin-enable" onchange="OixCloud.toggleCheckin()" <%= checkin_enabled and 'checked' or '' %>>
+									<input type="checkbox" id="oix-checkin-enable" aria-label="<%:Auto Checkin%>" onchange="OixCloud.toggleCheckin()" <%= checkin_enabled and 'checked' or '' %>>
 									<span class="oix-toggle-slider"></span>
 								</label>
 							</div>
@@ -197,22 +202,22 @@ end
 						</div>
 						<div class="oix-setting-card">
 							<div class="oix-params-item">
-								<span><%:Checkin Interval%> (<%:Hours%>):</span>
-								<input type="text" id="oix-checkin-interval" size="3" value="<%= checkin_interval %>" onblur="OixCloud.saveCheckin()" class="oix-input-num oix-input-ok">
+								<label for="oix-checkin-interval"><%:Checkin Interval%> (<%:Hours%>):</label>
+								<input type="text" id="oix-checkin-interval" aria-describedby="oix-checkin-interval-help" size="3" value="<%= checkin_interval %>" onblur="OixCloud.saveCheckin()" class="oix-input-num oix-input-ok">
 							</div>
 							<div class="oix-card-help">
 								<svg class="oc-icon" width="10" height="10"><use href="#oc-icon-help"/></svg>
-								<span><%:Checkin interval must be between 1 and 720%></span>
+								<span id="oix-checkin-interval-help"><%:Checkin interval must be between 1 and 720%></span>
 							</div>
 						</div>
 						<div class="oix-setting-card">
 							<div class="oix-params-item">
-								<span><%:Checkin Multiple%>:</span>
-								<input type="text" id="oix-checkin-multiple" size="3" value="<%= checkin_multiple %>" onblur="OixCloud.saveCheckin()" oninput="OixCloud.validateMultiple(this)" class="oix-input-num oix-input-ok">
+								<label for="oix-checkin-multiple"><%:Checkin Multiple%>:</label>
+								<input type="text" id="oix-checkin-multiple" aria-describedby="oix-checkin-multiple-help" size="3" value="<%= checkin_multiple %>" onblur="OixCloud.saveCheckin()" oninput="OixCloud.validateMultiple(this)" class="oix-input-num oix-input-ok">
 							</div>
 							<div class="oix-card-help">
 								<svg class="oc-icon" width="10" height="10"><use href="#oc-icon-help"/></svg>
-								<span><%:Multiple Must Be a Positive Integer and No More Than 100%></span>
+								<span id="oix-checkin-multiple-help"><%:Multiple Must Be a Positive Integer and No More Than 100%></span>
 							</div>
 						</div>
 					</div>

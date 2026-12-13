@@ -5954,3 +5954,45 @@ msgstr "Actualiza el plugin o el núcleo desde esta ventana"
 
 msgid "Check toolbar"
 msgstr "Barra de comprobación"
+
+msgid "After you sign in, OpenClash sends oixCloud a randomly generated identifier for this router so the website can list it separately and let you sign it out on its own. It cannot be used to sign in."
+msgstr "Al iniciar sesión, OpenClash envía a oixCloud un identificador generado al azar para este router, de modo que el sitio web lo muestre por separado y permita cerrar su sesión de forma individual. El identificador no sirve para iniciar sesión."
+
+msgid "Switch plan"
+msgstr "Cambiar plan"
+
+msgid "Connection plan"
+msgstr "Plan de conexión"
+
+msgid "Activate the selected oixCloud configuration and restart OpenClash?"
+msgstr "¿Activar la configuración oixCloud seleccionada y reiniciar OpenClash?"
+
+msgid "Personal plan"
+msgstr "Plan personal"
+
+msgid "My usage"
+msgstr "Mi consumo"
+
+msgid "This month"
+msgstr "Este mes"
+
+msgid "Update the oixCloud core to use team plans"
+msgstr "Actualiza el núcleo de oixCloud para usar planes de equipo"
+
+msgid "Invalid connection plan"
+msgstr "Plan de conexión no válido"
+
+msgid "Shared data exhausted"
+msgstr "Datos compartidos agotados"
+
+msgid "Seat limit exceeded"
+msgstr "Límite de plazas superado"
+
+msgid "Team plan ended"
+msgstr "Plan de equipo finalizado"
+
+msgid "No available routes"
+msgstr "Sin rutas disponibles"
+
+msgid "Paused"
+msgstr "En pausa"
