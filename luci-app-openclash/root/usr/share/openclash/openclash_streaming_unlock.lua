@@ -1790,15 +1790,13 @@ function gemini_unlock_test()
 		return region
 	end
 
-	if string.find(data, "45631641,null,true", 1, true) then
-		local cc = string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
-		if cc and cc ~= "" then
-			region = cc
-		end
+	-- The region marker also appears on other Google pages; the feature id keeps the probe
+	-- tied to Gemini without depending on the obsolete value sequence.
+	local cc = string.find(data, "45631641", 1, true) and string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
+	if cc and cc ~= "" then
+		region = cc
 		status = 2
-		if region ~= "" then
-			finish_region_test(region, regex, old_region, old_regex)
-		end
+		finish_region_test(region, regex, old_region, old_regex)
 	else
 		status = 1
 	end
