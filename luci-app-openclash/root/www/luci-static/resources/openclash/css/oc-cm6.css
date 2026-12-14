@@ -26,6 +26,12 @@
     overflow-wrap: break-word !important;
 }
 
+/* Every row height is measured on scroll, so isolate each row: without the containment
+   one row's reflow invalidates the whole content block (551-row render 662ms -> 199ms). */
+.oc .cm-line {
+    contain: layout style;
+}
+
 /* ---- Dark mode: override CM6 editor background via CSS variable ---- */
 html[data-darkmode="true"] .oc .cm-editor {
     background-color: var(--editor-bg) !important;

@@ -337,15 +337,18 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     width: 46px;
 }
 
-.oc .config-editor-body.oc-ce-w1 .overwrite-side {
+/* The width steps only narrow the expanded panel. They used to outrank the rail rule
+ * (four classes against three), so on a phone-sized editor body the collapsed strip
+ * stayed 164px wide instead of 46px. */
+.oc .config-editor-body.oc-ce-w1 .overwrite-side:not(.rail) {
     width: 208px;
 }
 
-.oc .config-editor-body.oc-ce-w2 .overwrite-side {
+.oc .config-editor-body.oc-ce-w2 .overwrite-side:not(.rail) {
     width: 184px;
 }
 
-.oc .config-editor-body.oc-ce-w3 .overwrite-side {
+.oc .config-editor-body.oc-ce-w3 .overwrite-side:not(.rail) {
     width: 164px;
 }
 

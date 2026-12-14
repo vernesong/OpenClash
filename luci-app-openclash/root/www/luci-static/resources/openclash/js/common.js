@@ -81,14 +81,206 @@ function ocYamlEditorExtensions(isDark) {
 }
 
 // Drops stream markers, the leading log timestamp and blank lines (both log viewers).
-function ocCleanLogLines(text) {
+// the leading date column is what the line cursor and the dialog keep; only the 10-row
+// box drops it, so a log opened mid-run reads the same as one streamed from this page
+function ocStripLogTime(line) {
+    return String(line || '').replace(/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*/, '');
+}
+
+// Phrase translation moved to the browser: the router only sends raw log lines, so a
+// poll costs a read and the page does the catalog lookups. The catalog is the plugin's
+// compiled .lmo served by translate_lmo: a values block, a 16-byte index per phrase
+// (key hash, value hash, offset, length, big-endian) and the index start as the last
+// u32. Phrases are found with sfh_hash over their whitespace-collapsed form, the same
+// function tools/po2lmo and template_lmo.c use.
+var ocI18nMap = null;
+var ocI18nState = 0;
+var ocI18nWaiters = [];
+
+function ocUtf8Encode(text) {
+    if (window.TextEncoder) return new TextEncoder().encode(text);
+    var raw = unescape(encodeURIComponent(text));
+    var bytes = new Array(raw.length);
+    for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+}
+
+function ocUtf8Decode(bytes) {
+    if (window.TextDecoder) return new TextDecoder('utf-8').decode(bytes);
+    var raw = '';
+    for (var i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+    try { return decodeURIComponent(escape(raw)); } catch (e) { return raw; }
+}
+
+// Whitespace runs collapse to one space and a trailing space is dropped before hashing.
+function ocI18nCanon(bytes) {
+    var out = [];
+    var prevSpace = true;
+    for (var i = 0; i < bytes.length; i++) {
+        var b = bytes[i];
+        if (b === 32 || (b >= 9 && b <= 13)) {
+            if (!prevSpace) out.push(32);
+            prevSpace = true;
+        } else {
+            out.push(b);
+            prevSpace = false;
+        }
+    }
+    return out;
+}
+
+// Paul Hsieh's sfh_hash with little-endian 16-bit reads, kept bit-for-bit with the C one.
+function ocSfhHash(bytes) {
+    var len = bytes.length;
+    if (len <= 0) return 0;
+    var hash = len >>> 0;
+    var rem = len & 3;
+    var words = len >>> 2;
+    var off = 0;
+    function get16(at) {
+        return ((bytes[at] | (bytes[at + 1] << 8)) >>> 0);
+    }
+    for (var i = 0; i < words; i++) {
+        hash = (hash + get16(off)) >>> 0;
+        var tmp = (((get16(off + 2) << 11) >>> 0) ^ hash) >>> 0;
+        hash = ((((hash << 16) >>> 0) ^ tmp)) >>> 0;
+        off += 4;
+        hash = (hash + (hash >>> 11)) >>> 0;
+    }
+    if (rem === 3) {
+        hash = (hash + get16(off)) >>> 0;
+        hash = (hash ^ ((hash << 16) >>> 0)) >>> 0;
+        hash = (hash ^ ((bytes[off + 2] << 18) >>> 0)) >>> 0;
+        hash = (hash + (hash >>> 11)) >>> 0;
+    } else if (rem === 2) {
+        hash = (hash + get16(off)) >>> 0;
+        hash = (hash ^ ((hash << 11) >>> 0)) >>> 0;
+        hash = (hash + (hash >>> 17)) >>> 0;
+    } else if (rem === 1) {
+        hash = (hash + bytes[off]) >>> 0;
+        hash = (hash ^ ((hash << 10) >>> 0)) >>> 0;
+        hash = (hash + (hash >>> 1)) >>> 0;
+    }
+    hash = (hash ^ ((hash << 3) >>> 0)) >>> 0;
+    hash = (hash + (hash >>> 5)) >>> 0;
+    hash = (hash ^ ((hash << 4) >>> 0)) >>> 0;
+    hash = (hash + (hash >>> 17)) >>> 0;
+    hash = (hash ^ ((hash << 25) >>> 0)) >>> 0;
+    hash = (hash + (hash >>> 6)) >>> 0;
+    return hash;
+}
+
+function ocI18nParse(buffer) {
+    var bytes = new Uint8Array(buffer);
+    var view = new DataView(buffer);
+    var size = bytes.length;
+    var map = {};
+    if (size < 24) return map;
+    var indexOffset = view.getUint32(size - 4);
+    if (indexOffset >= size - 4) return map;
+    var count = (size - indexOffset - 4) / 16;
+    for (var i = 0; i < count; i++) {
+        var at = indexOffset + i * 16;
+        var offset = view.getUint32(at + 8);
+        var length = view.getUint32(at + 12);
+        if (offset + length > size) continue;
+        map[view.getUint32(at)] = ocUtf8Decode(bytes.subarray(offset, offset + length));
+    }
+    return map;
+}
+
+function ocI18nSettled() {
+    ocI18nState = 2;
+    var waiters = ocI18nWaiters;
+    ocI18nWaiters = [];
+    for (var i = 0; i < waiters.length; i++) {
+        try { waiters[i](); } catch (e) {}
+    }
+}
+
+// Log viewers call this before their first line; the catalog is cached per (version,
+// language) like the rendered bundles, so only a cold first open pays for the fetch.
+function ocI18nReady(cb) {
+    if (ocI18nState === 2) { if (cb) cb(); return; }
+    if (cb) ocI18nWaiters.push(cb);
+    if (ocI18nState === 1) return;
+    ocI18nState = 1;
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/translate_lmo?l=' +
+        encodeURIComponent((window.ocLang || '').toLowerCase()) + '&v=' + encodeURIComponent(window.ocPluginVer || ''), true);
+    xhr.responseType = 'arraybuffer';
+    xhr.onload = xhr.onerror = function() {
+        if (xhr.status === 200 && xhr.response) {
+            try { ocI18nMap = ocI18nParse(xhr.response); } catch (e) { ocI18nMap = {}; }
+        }
+        ocI18nSettled();
+    };
+    xhr.send();
+}
+
+function ocTranslate(text) {
+    if (!text || !ocI18nMap) return text;
+    var key = ocSfhHash(ocI18nCanon(ocUtf8Encode(text)));
+    return ocI18nMap[key] || text;
+}
+
+// Mirrors the server-side rule that used to live in trans_line(): keep the timestamp
+// column, translate the [Level] tag and every run of text outside 【】, keep 【】 verbatim.
+function ocTranslateLogLine(line) {
+    var text = String(line == null ? '' : line);
+    if (!text || !ocI18nMap) return text;
+    var out = '';
+    var rest = text;
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) {
+        out = text.slice(0, 20);
+        rest = text.slice(20);
+        var level = /^\[([^\]]+)\] /.exec(rest);
+        if (level) {
+            out += '[' + ocTranslate(level[1]) + '] ';
+            rest = rest.slice(level[0].length);
+        }
+    }
+    var i = 0;
+    while (true) {
+        var open = rest.indexOf('\u3010', i);
+        if (open < 0) {
+            out += ocTranslate(rest.slice(i));
+            break;
+        }
+        out += ocTranslate(rest.slice(i, open));
+        var close = rest.indexOf('\u3011', open + 1);
+        if (close < 0) {
+            out += rest.slice(open);
+            break;
+        }
+        out += rest.slice(open, close + 1);
+        i = close + 1;
+    }
+    return out;
+}
+
+function ocCleanLogLines(text, keepTime) {
     var lines = String(text || '').split('\n');
     var all = [];
     for (var i = 0; i < lines.length; i++) {
-        var t = lines[i].replace(/##FINISHED##|##CONTINUE##|##FINISH##/g, '').trim().replace(/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*/, '');
+        var t = lines[i].trim();
+        if (keepTime !== true) t = ocStripLogTime(t);
         if (t) all.push(t);
     }
     return all;
+}
+
+// The error note names the reason the script logged last; a generic sentence alone
+// leaves the user digging through the console for the actual cause. Levels are shown
+// translated, so every shipped wording is matched.
+function ocLastIssueLine(lines) {
+    var pat = /\[(Error|Warning|错误|警告|失败)\]|\b(failed|Failed)\b|失败/i;
+    var list = lines || [];
+    for (var i = list.length - 1; i >= 0; i--) {
+        var t = ocStripLogTime(String(list[i] || '')).trim();
+        if (t && pat.test(t)) return t;
+    }
+    return '';
 }
 
 // Key/value editor row shared by the subscribe headers and the overwrite parameters.
@@ -443,15 +635,21 @@ if (window.matchMedia && !window.ocThemeMediaBound) {
     });
 }
 
-// Level tag text shown in logs, used to colour whole lines by their [Info]/[Warning]/... tag
+// Level tag text shown in logs, used to colour whole lines by their [Info]/[Warning]/...
+// tag. Lines arrive raw and are translated in the browser, so both spellings match.
+function ocHasLogLevel(text, tag, raw) {
+    return text.indexOf('[' + tag + ']') >= 0 || text.indexOf('[' + raw + ']') >= 0;
+}
+
 function ocGetLogColor(log) {
-    if (log.indexOf('[<%:Info%>]') >= 0) return 'var(--primary-color)';
-    if (log.indexOf('[<%:Warning%>]') >= 0) return 'var(--warning-color)';
-    if (log.indexOf('[<%:Error%>]') >= 0) return 'var(--error-color)';
-    if (log.indexOf('[<%:Debug%>]') >= 0) return 'var(--debug-color)';
-    if (log.indexOf('[<%:Tip%>]') >= 0) return 'var(--tip-color)';
-    if (log.indexOf('[<%:Watchdog%>]') >= 0) return 'var(--watchdog-color)';
-    if (log.indexOf('[<%:Fatal%>]') >= 0) return 'var(--fatal-color)';
+    var text = String(log || '');
+    if (ocHasLogLevel(text, '<%:Info%>', 'Info')) return 'var(--primary-color)';
+    if (ocHasLogLevel(text, '<%:Warning%>', 'Warning')) return 'var(--warning-color)';
+    if (ocHasLogLevel(text, '<%:Error%>', 'Error')) return 'var(--error-color)';
+    if (ocHasLogLevel(text, '<%:Debug%>', 'Debug')) return 'var(--debug-color)';
+    if (ocHasLogLevel(text, '<%:Tip%>', 'Tip')) return 'var(--tip-color)';
+    if (ocHasLogLevel(text, '<%:Watchdog%>', 'Watchdog')) return 'var(--watchdog-color)';
+    if (ocHasLogLevel(text, '<%:Fatal%>', 'Fatal')) return 'var(--fatal-color)';
     return 'var(--primary-color)';
 }
 
@@ -1401,165 +1599,139 @@ function ocLazyScriptOnView(el, url, cssUrl) {
     io.observe(el);
 }
 
-// SSE-style log streamer shared by the status overview and the update page.
-// The server streams /tmp/openclash_start.log from the beginning and ends the
-// response with ##FINISHED## when the watched script exits (##CONTINUE## while
-// it is still running). A watch stream that ended without ##FINISHED## reconnects
-// after a second; the lines that were already shown are skipped by counting them
-// in skipLines / onSkipLines.
-// opts: { url, script, probe, initialMessage, skipLines, onSkipLines, maxWaitMs,
-//         display(text), onFinish(), onTimeout() }
+// Log stream over Server-Sent Events. The server sends the run as named events:
+// session (identity plus how old its first line is), line, end (duration) and done.
+// Every line carries "<session token>-<line index>"; a reconnect replays the file from
+// the top (uhttpd drops the Last-Event-ID header, nginx forwards it), so the index also
+// lets this side skip what was already shown.
+// opts: { url, script, probe, fresh, initialMessage, maxWaitMs, finishDelayMs,
+//         display(text), onSession(info), onEnd(duration), onFinish(), onTimeout() }
 function ocCreateLogStream(opts) {
-    var xhr = null;
-    var reconnectTimer = null;
-    var maxWaitTimer = null;
+    var source = null;
+    var started = false;
     var stopped = false;
-    var initialShown = false;
-    // when ##FINISHED## arrived: the watches notice the exit seconds later, the elapsed clocks must stop at it
     var endStamp = 0;
-    var lastLineCount = opts.skipLines != null ? opts.skipLines : null;
-    var watchMode = !!opts.script && opts.script !== 'view';
-    var params = [];
-    if (watchMode) params.push('script=' + encodeURIComponent(opts.script));
+    var doneTimer = null;
+    var maxWaitTimer = null;
+    var sessionSeen = false;
+    var sessionToken = null;
+    var sessionAge = 0;
+    var sessionOrigin = 0;
+    var sessionEnd = null;
+    var shownIndex = 0;
+    var params = ['sse=1'];
+    if (opts.script) params.push('script=' + encodeURIComponent(opts.script));
     if (opts.probe) params.push('probe=1');
-    var streamUrl = opts.url + (params.length ? '?' + params.join('&') : '');
+    if (opts.fresh) params.push('fresh=1');
+    var streamUrl = opts.url + '?' + params.join('&');
 
-    function openStream() {
-        if (stopped) return;
-        if (xhr) { xhr.abort(); xhr = null; }
-        var req = new XMLHttpRequest();
-        req.timeout = 0;
-        req.open('GET', streamUrl, true);
-        req.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-        var streamEnded = false;
-        var processedLength = 0;
-        var pendingLine = '';
-        var skipLeft = lastLineCount == null ? 0 : lastLineCount;
-        var finishTimer = null;
-
-        function consume(text, flush) {
-            if (text.length < processedLength) {
-                processedLength = 0;
-                pendingLine = '';
-                skipLeft = 0;
-            }
-            if (skipLeft > 0) {
-                while (skipLeft > 0) {
-                    var newlineIndex = text.indexOf('\n', processedLength);
-                    if (newlineIndex < 0) {
-                        processedLength = text.length;
-                        break;
-                    }
-                    processedLength = newlineIndex + 1;
-                    skipLeft--;
-                }
-                if (skipLeft > 0) return;
-            }
-            pendingLine += text.substring(processedLength);
-            processedLength = text.length;
-            var parts = pendingLine.split('\n');
-            if (flush) {
-                pendingLine = '';
-            } else {
-                pendingLine = parts.pop() || '';
-            }
-            var raw = parts.join('\n').replace(/##FINISHED##|##CONTINUE##|##FINISH##/g, '');
-            if (raw.trim()) opts.display(raw);
-        }
-
-        function rememberLines() {
-            var text = (req.responseText || '').replace(/##FINISHED##\s*$|##CONTINUE##\s*$/, '').replace(/\n+$/, '');
-            lastLineCount = text === '' ? 0 : text.split('\n').length;
-            if (opts.onSkipLines) opts.onSkipLines(lastLineCount);
-        }
-
-        function finishPermanent() {
-            xhr = null;
-            if (maxWaitTimer) { clearTimeout(maxWaitTimer); maxWaitTimer = null; }
-            // update the cursor before closing so a restart with skipLines resumes exactly here
-            rememberLines();
-            try { req.abort(); } catch (e) {}
-            if (opts.onFinish) opts.onFinish();
-        }
-
-        function scheduleFinish() {
-            if (finishTimer) return;
-            if (!endStamp) endStamp = Date.now();
-            finishTimer = setTimeout(function() {
-                streamEnded = true;
-                if (xhr !== req) return;
-                finishPermanent();
-            }, opts.finishDelayMs || 10000);
-        }
-
-        function reconnect() {
-            if (stopped || reconnectTimer) return;
-            reconnectTimer = setTimeout(function() {
-                reconnectTimer = null;
-                if (!xhr && !stopped) openStream();
-            }, 1000);
-        }
-
-        req.onprogress = function() {
-            if (xhr !== req || streamEnded) return;
-            var text = req.responseText || '';
-            consume(text, false);
-            if (/##FINISHED##\s*$/.test(text)) scheduleFinish();
-        };
-
-        req.onload = function() {
-            if (xhr !== req || streamEnded) return;
-            var text = req.responseText || '';
-            consume(text, true);
-            if (!watchMode || /##FINISHED##\s*$/.test(text)) {
-                scheduleFinish();
-                return;
-            }
-            if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
-            streamEnded = true;
-            rememberLines();
-            xhr = null;
-            reconnect();
-        };
-
-        req.onerror = function() {
-            if (xhr !== req) return;
-            if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
-            streamEnded = true;
-            rememberLines();
-            xhr = null;
-            if (watchMode) reconnect();
-        };
-
-        req.send();
-        xhr = req;
-        if (opts.initialMessage && !initialShown) {
-            initialShown = true;
-            opts.display(opts.initialMessage);
+    function teardown() {
+        if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
+        if (maxWaitTimer) { clearTimeout(maxWaitTimer); maxWaitTimer = null; }
+        if (source) {
+            try { source.close(); } catch (e) {}
+            source = null;
         }
     }
 
-    function abort() {
+    function finish() {
+        if (stopped) return;
         stopped = true;
-        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        if (maxWaitTimer) { clearTimeout(maxWaitTimer); maxWaitTimer = null; }
-        if (xhr) { xhr.abort(); xhr = null; }
+        teardown();
+        if (opts.onFinish) opts.onFinish();
+    }
+
+    function openStream() {
+        if (stopped) return;
+        if (!window.EventSource) { finish(); return; }
+        var src = new EventSource(streamUrl);
+        source = src;
+        src.addEventListener('session', function(e) {
+            if (stopped) return;
+            var info = {};
+            try { info = JSON.parse(e.data || '{}'); } catch (err) {}
+            var token = String(info.token || '');
+            var isNew = sessionToken !== token || !!info.reset;
+            sessionToken = token;
+            sessionAge = Number(info.age) || 0;
+            sessionOrigin = Date.now() - sessionAge * 1000;
+            sessionSeen = true;
+            if (isNew) {
+                sessionEnd = null;
+                shownIndex = 0;
+            }
+            if (opts.onSession) opts.onSession({ token: token, age: sessionAge, reset: isNew });
+        });
+        src.addEventListener('line', function(e) {
+            if (stopped) return;
+            // a replayed line repeats an id the viewer already has
+            var index = Number((String(e.lastEventId || '').match(/-(\d+)$/) || [])[1]) || 0;
+            if (index && index <= shownIndex) return;
+            if (index) shownIndex = index;
+            // the server streams the script output verbatim, phrases are looked up here
+            opts.display(ocTranslateLogLine(e.data));
+        });
+        src.addEventListener('end', function(e) {
+            var info = {};
+            try { info = JSON.parse(e.data || '{}'); } catch (err) {}
+            sessionEnd = Number(info.duration) || 0;
+            if (opts.onEnd) opts.onEnd(sessionEnd);
+        });
+        src.addEventListener('done', function() {
+            if (stopped) return;
+            if (!endStamp) endStamp = Date.now();
+            // close first: the browser would otherwise reconnect while the callers settle,
+            // and a finished run has nothing left to read
+            if (source) {
+                try { source.close(); } catch (e) {}
+                source = null;
+            }
+            if (!doneTimer) doneTimer = setTimeout(finish, opts.finishDelayMs || 10000);
+        });
+        src.onerror = function() {
+            if (stopped || source !== src) return;
+            // CLOSED means the server answered with an error status or a foreign content
+            // type; retrying that would hammer the device, so stop instead of looping
+            if (src.readyState === 2) finish();
+        };
     }
 
     return {
         start: function() {
+            if (stopped || started) return;
+            started = true;
             if (opts.maxWaitMs && !maxWaitTimer) {
                 maxWaitTimer = setTimeout(function() {
                     maxWaitTimer = null;
-                    abort();
+                    if (stopped) return;
+                    stopped = true;
+                    teardown();
                     if (opts.onTimeout) opts.onTimeout();
                 }, opts.maxWaitMs);
             }
-            openStream();
+            // the first lines must not show up in the source language and then switch, so
+            // the stream waits for the phrase catalog; a slow fetch only delays it briefly
+            var began = false;
+            function begin() {
+                if (began || stopped) return;
+                began = true;
+                openStream();
+                if (opts.initialMessage) opts.display(opts.initialMessage);
+            }
+            ocI18nReady(begin);
+            if (!began) setTimeout(begin, 2000);
         },
-        abort: abort,
-        isRunning: function() { return !!xhr; },
-        endTime: function() { return endStamp; }
+        abort: function() {
+            if (stopped) return;
+            stopped = true;
+            teardown();
+        },
+        isRunning: function() { return !stopped; },
+        endTime: function() { return endStamp; },
+        hasSession: function() { return sessionSeen; },
+        sessionStart: function() { return sessionOrigin; },
+        sessionAge: function() { return sessionAge; },
+        sessionEnd: function() { return sessionEnd; }
     };
 }
 
@@ -1820,6 +1992,119 @@ function ocConfirm(options) {
     });
 }
 
+// Touch screens cannot hover, so a title that is the only description of an icon is unreachable
+// there: the first tap shows it and swallows the action, the second one inside the window runs
+// it. Only an information icon takes that first tap; every control acts at once and keeps its
+// title for the desktop hover.
+var OC_TIP_ARM_MS = 5000;
+var ocTouchTip = { el: null, at: 0, box: null, timer: null, media: null };
+
+// A control cannot be recognised by tag alone: the myip unlock ribbon is a span that spends its
+// busy state with the default cursor, yet every tap on it acts. Recording the click binding at
+// registration catches those without a list; nodeType 1 keeps document-level listeners out.
+var OC_CLICKABLE = window.WeakSet ? new WeakSet() : null;
+(function() {
+    if (!OC_CLICKABLE || !window.EventTarget || window.ocClickTracked) return;
+    window.ocClickTracked = true;
+    var proto = EventTarget.prototype, add = proto.addEventListener;
+    proto.addEventListener = function(type, fn, opts) {
+        if (type === 'click' && this && this.nodeType === 1) OC_CLICKABLE.add(this);
+        return add.call(this, type, fn, opts);
+    };
+})();
+
+function ocTouchTipActive() {
+    if (!ocTouchTip.media) ocTouchTip.media = window.matchMedia ? window.matchMedia('(hover: none)') : null;
+    return !!(ocTouchTip.media && ocTouchTip.media.matches);
+}
+
+function ocTouchTipHide() {
+    clearTimeout(ocTouchTip.timer);
+    ocTouchTip.timer = null;
+    if (ocTouchTip.box) ocTouchTip.box.classList.remove('show');
+    if (ocTouchTip.el) ocTouchTip.el.classList.remove('oc-tip-armed');
+    ocTouchTip.el = null;
+}
+
+function ocTouchTipShow(target, text) {
+    var box = ocTouchTip.box;
+    if (!box) {
+        box = ocTouchTip.box = document.createElement('div');
+        box.className = 'oc-touch-tip';
+        document.body.appendChild(box);
+    }
+    box.textContent = text;
+    box.classList.add('show');
+    var rect = target.getBoundingClientRect();
+    var left = rect.left + rect.width / 2 - box.offsetWidth / 2;
+    var top = rect.top - box.offsetHeight - 8;
+    left = Math.max(6, Math.min(left, window.innerWidth - box.offsetWidth - 6));
+    if (top < 6) top = Math.min(rect.bottom + 8, window.innerHeight - box.offsetHeight - 6);
+    box.style.left = Math.round(left) + 'px';
+    box.style.top = Math.round(top) + 'px';
+    target.classList.add('oc-tip-armed');
+    ocTouchTip.timer = setTimeout(ocTouchTipHide, OC_TIP_ARM_MS);
+}
+
+// True when the element answers a tap itself: a control tag, a pointer cursor (inline handlers
+// such as the subscription arrows are not recorded), or a recorded click listener up the tree.
+function ocTouchTipIsControl(host) {
+    var up;
+    if (host.closest('button, label, [role="button"]')) return true;
+    if (window.getComputedStyle && window.getComputedStyle(host).cursor === 'pointer') return true;
+    if (!OC_CLICKABLE) return false;
+    for (up = host; up && up !== document.body; up = up.parentElement) {
+        if (OC_CLICKABLE.has(up)) return true;
+    }
+    return false;
+}
+
+// Answers the element to highlight plus the text to show, or null when this tap should act.
+// An information icon shows its wording only in the title and draws an SVG icon; a status dot,
+// a colour swatch or an image is an indicator and never takes the tap.
+function ocTouchTipLookup(node) {
+    var host = node && node.closest ? node.closest('[title]') : null;
+    if (!host) return null;
+    var text = (host.getAttribute('title') || '').trim();
+    if (!text) return null;
+    // innerText is what the eye sees, so a label hidden at this width still counts as an icon
+    var wording = host.innerText;
+    if (wording === undefined) wording = host.textContent;
+    if ((wording || '').trim()) return null;
+    if (host.tagName.toLowerCase() !== 'svg' && !host.querySelector('svg')) return null;
+    if (ocTouchTipIsControl(host)) return null;
+    return { host: host, text: text };
+}
+
+function ocTouchTipClick(e) {
+    if (!ocTouchTipActive()) return;
+    var hit = ocTouchTipLookup(e.target);
+    var target = hit && hit.host;
+    if (!target) {
+        ocTouchTipHide();
+        return;
+    }
+    if (ocTouchTip.el === target && Date.now() - ocTouchTip.at < OC_TIP_ARM_MS) {
+        ocTouchTipHide();
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    ocTouchTipHide();
+    ocTouchTip.el = target;
+    ocTouchTip.at = Date.now();
+    ocTouchTipShow(target, hit.text);
+}
+
+function ocInitTouchTips() {
+    // pages that embed a template with its own common.js include would bind a second listener
+    if (window.ocTouchTipsBound) return;
+    window.ocTouchTipsBound = true;
+    document.addEventListener('click', ocTouchTipClick, true);
+    window.addEventListener('scroll', ocTouchTipHide, true);
+    window.addEventListener('resize', ocTouchTipHide);
+}
+
 ocInitTheme();
 
 if (document.readyState === 'loading') {
@@ -1827,3 +2112,4 @@ if (document.readyState === 'loading') {
 } else {
     ocInitTabSections();
 }
+ocInitTouchTips();

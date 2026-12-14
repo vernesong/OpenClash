@@ -8,15 +8,6 @@
 
 # One global lock: an update runs Ruby checks, core validation and the firewall/DNS
 # fallback, concurrent runs would multiply peak memory.
-set_lock() {
-   mkdir -p /tmp/lock
-   exec 889>"/tmp/lock/openclash_subs.lock" 2>/dev/null
-   flock -x 889 2>/dev/null
-}
-
-del_lock() {
-   flock -u 889 2>/dev/null
-}
 
 update_interval=0
 [ "$2" = "loop" ] && update_interval="$3"
@@ -37,15 +28,18 @@ subscribe_update_due()
 if [ "$update_interval" -gt 0 ] && [ -n "$1" ]; then
    update_state="/tmp/openclash_cfg_update_$(printf '%s' "$1" | md5sum | cut -c1-8)"
    subscribe_update_due || exit 0
+   # the slot is taken before the lock so a queued job is visible to the restart decision
+   job_start
    # loop jobs queue so a scheduled refresh is not dropped when another one runs
-   set_lock
+   job_lock "/tmp/lock/openclash_subs.lock"
    # another job may have finished this subscription while this one was waiting
    if ! subscribe_update_due; then
-      del_lock
+      job_done 0
       exit 0
    fi
 else
-   set_lock
+   job_start
+   job_lock "/tmp/lock/openclash_subs.lock"
 fi
 
 LOGTIME=$(echo $(date "+%Y-%m-%d %H:%M:%S"))
@@ -61,8 +55,6 @@ only_download=0
 norestart=0
 exit_code=0
 [ "$2" = "norestart" ] && norestart=1
-
-inc_job_counter
 
 urlencode() {
    if [ "$#" -eq 1 ]; then
@@ -143,11 +135,12 @@ config_download_managed()
       fi
    fi
    LOG_INFO "Config File【$name】Downloading Through The Core..."
-   reply=$(printf '{"token":"%s","output":"%s"}' "$oix_token" "$CFG_FILE" | lua -e '
+   reply=$(printf '{"token":"%s","output":"%s"}' "$oix_token" "$CFG_FILE" | OIX_TEAM_MEMBER_ID="$oix_team_member_id" lua -e '
       local fs = require "luci.openclash"
       local json = require "luci.jsonc"
       local request = json.parse(io.read("*a"))
-      local reply = fs.oix_cli("managed-config", request)
+      request.team_member_id = os.getenv("OIX_TEAM_MEMBER_ID")
+      local reply = fs.oix_current_config(request)
       if not reply then
          print("error=The oixCloud core is not installed or too old; install it from the Core settings and try again")
          os.exit(1)
@@ -263,6 +256,37 @@ config_cus_up()
    fi
 }
 
+replace_subscription()
+{
+   if [ -z "$oix_token" ]; then
+      mv -f "$1" "$CONFIG_FILE"
+      return
+   fi
+   printf '%s\n' "$oix_token" | OIX_TEAM_MEMBER_ID="$oix_team_member_id" OIX_PENDING="$1" OIX_TARGET="$CONFIG_FILE" OIX_SECTION="$section" OIX_NAME="$name" lua -e '
+      local fs = require "luci.openclash"
+      local token = io.read("*l")
+      local saved = fs.oix_with_session_lock(function()
+         local uci = require "luci.model.uci".cursor()
+         local section, pending = os.getenv("OIX_SECTION"), os.getenv("OIX_PENDING")
+         if uci:get("openclash", "config", "oix_token") ~= token
+            or (uci:get("openclash", "config", "oix_team_member_id") or "") ~= os.getenv("OIX_TEAM_MEMBER_ID")
+            or uci:get("openclash", section, "name") ~= os.getenv("OIX_NAME") then return false end
+         if pending ~= "" and not os.rename(pending, os.getenv("OIX_TARGET")) then return false end
+         if uci:get("openclash", section, "address") ~= "oixcloud://managed" then
+            if not uci:set("openclash", section, "address", "oixcloud://managed")
+               or not uci:commit("openclash") then return "settings" end
+         end
+         return true
+      end)
+      os.exit(saved == "settings" and 2 or saved and 0 or 1)
+   '
+   case $? in
+      0) return 0 ;;
+      2) LOG_WARN "Configuration was saved, but settings could not be saved; check router storage and try again"; return 0 ;;
+      *) return 1 ;;
+   esac
+}
+
 config_su_check()
 {
    sed -i 's/!<str> /!!str /g' "$CFG_FILE" >/dev/null 2>&1
@@ -282,6 +306,10 @@ config_su_check()
       if [ "$?" -ne 0 ]; then
          LOG_OUT "Config File【$name】Are Updates, Start Replacing..."
       else
+         if [ -n "$oix_token" ] && ! replace_subscription ""; then
+            config_error
+            return
+         fi
          LOG_OUT "Config File【$name】No Change, Do Nothing!"
          [ -n "$NEW_ETAG" ] && SAVE_ETAG_TO_CACHE "$DOWNLOAD_URL" "$NEW_ETAG" "$CONFIG_FILE"
          rm -rf "$CFG_FILE"
@@ -292,7 +320,7 @@ config_su_check()
    fi
    # Same-directory temp keeps the replacement atomic and preserves the file mode
    local temporary="${CONFIG_FILE}.tmp.$$"
-   if ! cp "$CFG_FILE" "$temporary" || ! mv -f "$temporary" "$CONFIG_FILE"; then
+   if ! cp "$CFG_FILE" "$temporary" || ! replace_subscription "$temporary"; then
       rm -f "$temporary"
       LOG_ERROR "Unable to save subscription; existing configuration was kept"
       config_error
@@ -301,11 +329,16 @@ config_su_check()
    rm -f "$CFG_FILE"
    [ -n "$NEW_ETAG" ] && SAVE_ETAG_TO_CACHE "$DOWNLOAD_URL" "$NEW_ETAG" "$CONFIG_FILE"
    LOG_OUT "Config File【$name】Update Successful!"
-   if [ -z "$CONFIG_PATH" ]; then
+   if [ -z "$CONFIG_PATH" ] && [ -z "$oix_token" ]; then
       uci -q set openclash.config.config_path="$CONFIG_FILE"
       uci commit openclash
    fi
-   if [ "$CONFIG_FILE" = "$CONFIG_PATH" ] && [ "$norestart" -eq 0 ]; then
+   local current_path="$CONFIG_PATH"
+   if [ -n "$oix_token" ]; then
+      current_path=$(uci_get_config "config_path")
+      [ "$(uci_get_config "enable")" = 1 ] && pidof clash >/dev/null 2>&1 || return 0
+   fi
+   if [ "$CONFIG_FILE" = "$current_path" ] && [ "$norestart" -eq 0 ]; then
       restart=1
    fi
 }
@@ -440,7 +473,7 @@ $1"
 
 sub_info_get()
 {
-   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY DOWNLOAD_URL DOWNLOAD_PARAM oix_token
+   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id
    config_get "name" "$section" "name" "config"
    config_get "sub_convert" "$section" "sub_convert" "0"
    config_get "address" "$section" "address" ""
@@ -466,17 +499,20 @@ sub_info_get()
    CONFIG_FILE="/etc/openclash/config/$name.yaml"
    CFG_FILE="/tmp/$name.yaml"
 
-   # the account's entry follows the sign-in; an address it still holds is dropped
-   if [ "$name" = "oixCloud" ]; then
+   if [ -n "$2" ] && [ "$2" != "$CONFIG_FILE" ] && [ "$2" != "$name" ]; then
+      return
+   fi
+
+   # Older sign-ins used the smart suffix. Keep that file usable until the account page migrates it.
+   if [ "$name" = "oixCloud" ] || [ "$name" = "oixCloud - smart" ]; then
       oix_token=$(uci_get_config "oix_token")
+      oix_team_member_id=$(uci_get_config "oix_team_member_id")
       case "$oix_token" in
          *[!0-9a-f]*) oix_token="" ;;
       esac
-      if [ -n "$oix_token" ] && [ "$address" != "oixcloud://managed" ]; then
+      if [ -n "$oix_token" ]; then
          address="oixcloud://managed"
-         uci -q set openclash."$section".address="$address"
-         uci -q commit openclash
-      elif [ -z "$oix_token" ] && { [ -z "$address" ] || [ "$address" = "oixcloud://managed" ]; }; then
+      elif [ -z "$address" ] || [ "$address" = "oixcloud://managed" ]; then
          if [ "$2" = "$name" ] || [ "$2" = "$CONFIG_FILE" ]; then
             LOG_ERROR "Config File【$name】Needs An oixCloud Sign-In, Nothing Was Updated"
             exit_code=1
@@ -511,10 +547,6 @@ sub_info_get()
       tls13="&tls13=true"
    else
       tls13=""
-   fi
-
-   if [ -n "$2" ] && [ "$2" != "$CONFIG_FILE" ] && [ "$2" != "$name" ]; then
-      return
    fi
 
    if [ "$keyword_option" -eq 1 ]; then
@@ -583,10 +615,10 @@ EOF
 #分别获取订阅信息进行处理
 config_load "openclash"
 config_foreach sub_info_get "config_subscribe" "$1"
-dec_job_counter_and_restart "$restart"
-# the interval counts from the end of this update
+# the interval counts from the end of this update and must be written before the
+# work lock is dropped, otherwise a queued loop job can read a stale state
 [ "$update_interval" -gt 0 ] && [ -n "$1" ] && date +%s > "$update_state"
-del_lock
+job_done "$restart"
 
 # the caller (luci) judges the update result by this exit code
 exit "$exit_code"

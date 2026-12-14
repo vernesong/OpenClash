@@ -203,7 +203,7 @@ sniffer:
   # parse-pure-ip: false
   # 是否使用嗅探结果作为实际访问，默认 true
   # 全局配置，优先级低于 sniffer.sniff 实际配置
-  override-destination: false
+  override-destination: true
   sniff: # TLS 和 QUIC 默认如果不配置 ports 默认嗅探 443
     QUIC:
     #  ports: [ 443 ]
@@ -214,7 +214,7 @@ sniffer:
     HTTP: # 需要嗅探的端口
       ports: [80, 8080-8880]
       # 可覆盖 sniffer.override-destination
-      override-destination: false
+      override-destination: true
   force-domain:
     - +.v2ex.com
   # skip-src-address: # 对于来源ip跳过嗅探

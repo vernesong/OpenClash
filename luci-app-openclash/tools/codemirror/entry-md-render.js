@@ -1,7 +1,7 @@
 // ============================================================
 // OpenClash markdown preview renderer — marked + highlight.js
 // Lazy-loaded by CM6.ensureMarkdown(); exposes window.OCMarkdown.
-// Build: npx esbuild tools/codemirror/entry-md-render.js --bundle --format=iife --global-name=OCMarkdown --minify --target=es2019 --outfile=root/www/luci-static/resources/openclash/js/md-render.min.js --legal-comments=none --loader:.css=text
+// Build: node build.mjs (see build.mjs; the raw esbuild command skips the viewport patch)
 // ============================================================
 
 import { Marked, marked } from "marked"

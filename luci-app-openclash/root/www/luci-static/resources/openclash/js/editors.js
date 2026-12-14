@@ -116,6 +116,10 @@ function log_editor(id, name, readOnly, wid, height, onReady) {
         exts.push(CM6.logLanguage);
         exts.push(CM6.syntaxHighlighting(CM6.logHighlightStyle));
         exts.push(CM6.parseAheadExtension());
+        // A log runs to tens of thousands of lines, where a wide range costs more in layout on
+        // every scroll step than the viewport swap it avoids; four screens keeps both small.
+        // Its range is too small to freeze the measure, so the rows keep being redrawn.
+        if (CM6.scrollHoldFix) exts.push(CM6.scrollHoldFix(100, false));
         return exts;
     }, function(view, isDark) {
         ocBindEditorBasics(view, id, name, isDark);
@@ -148,6 +152,7 @@ function markdown_editor(id, name, readOnly, wid, height, onReady) {
         var exts = [CM6.lineNumbers(), CM6.EditorView.lineWrapping, CM6.themeExtension(isDark), CM6.markdown()];
         if (readOnly) exts.push(CM6.EditorState.readOnly.of(true));
         exts.push(CM6.parseAheadExtension());
+        if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
         return exts;
     }, function(view, isDark) {
         ocBindEditorBasics(view, id, name, isDark);

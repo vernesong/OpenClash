@@ -179,6 +179,15 @@ add_subscribe_cron()
    fi
 }
 
+add_config_cron()
+{
+   local enable_opt="$1" day_opt="$2" week_opt="$3" cmd="$4" day week
+   [ "$(uci_get_config "$enable_opt")" = "1" ] || return 0
+   day=$(uci_get_config "$day_opt")
+   week=$(uci_get_config "$week_opt")
+   cron_append "0 ${day:-1} * * ${week:-0} $cmd #openclash-cron-task"
+}
+
 add_cron()
 {
    touch "$CRON_FILE"
@@ -189,12 +198,12 @@ add_cron()
    config_load "openclash"
    config_foreach add_subscribe_cron "config_subscribe"
 
-   [ "$(uci_get_config "geo_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geo_update_day_time" || 1) * * $(uci_get_config "geo_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh ipdb #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geosite_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geosite_update_day_time" || 1) * * $(uci_get_config "geosite_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geosite #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geoip_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoip_update_day_time" || 1) * * $(uci_get_config "geoip_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoip #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geoasn_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoasn_update_day_time" || 1) * * $(uci_get_config "geoasn_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoasn #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "chnr_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "chnr_update_day_time" || 1) * * $(uci_get_config "chnr_update_week_time" || 0) /usr/share/openclash/openclash_chnroute.sh #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "auto_restart")" -eq 1 ] && echo "0 $(uci_get_config "auto_restart_day_time" || 1) * * $(uci_get_config "auto_restart_week_time" || 0) /etc/init.d/openclash restart #openclash-cron-task" >> "$CRON_FILE"
+   add_config_cron "geo_auto_update" "geo_update_day_time" "geo_update_week_time" "/usr/share/openclash/openclash_geo.sh ipdb"
+   add_config_cron "geosite_auto_update" "geosite_update_day_time" "geosite_update_week_time" "/usr/share/openclash/openclash_geo.sh geosite"
+   add_config_cron "geoip_auto_update" "geoip_update_day_time" "geoip_update_week_time" "/usr/share/openclash/openclash_geo.sh geoip"
+   add_config_cron "geoasn_auto_update" "geoasn_update_day_time" "geoasn_update_week_time" "/usr/share/openclash/openclash_geo.sh geoasn"
+   add_config_cron "chnr_auto_update" "chnr_update_day_time" "chnr_update_week_time" "/usr/share/openclash/openclash_chnroute.sh"
+   add_config_cron "auto_restart" "auto_restart_day_time" "auto_restart_week_time" "/etc/init.d/openclash restart"
 
    config_foreach add_overwrite_cron "config_overwrite"
 
@@ -1013,10 +1022,22 @@ start_run_core()
       rm -rf "$TMP_CONFIG_FILE"
    fi
    chown root:root "$CLASH"
+   if [ -n "$OIX_TEAM_MEMBER_ID" ]; then
+      # A core without the oix dispatcher treats the subcommand as a config path and starts a server
+      case "$("$CLASH" -v 2>/dev/null)" in
+         *oix*) ;;
+         *) LOG_ERROR "Team plans require an updated oixCloud core"; start_fail ;;
+      esac
+      if ! "$CLASH" oix team --check >/dev/null 2>&1; then
+         LOG_ERROR "Team plans require an updated oixCloud core"
+         start_fail
+      fi
+   fi
    procd_open_instance "openclash"
    procd_set_param env SAFE_PATHS=/usr/share/openclash:/etc/ssl
    procd_append_param env CLASH_AGE_SECRET_KEY="$SECRET_KEY"
    procd_append_param env OIX_TOKEN="$OIX_TOKEN"
+   procd_append_param env OIX_TEAM_MEMBER_ID="$OIX_TEAM_MEMBER_ID"
    procd_append_param env OIX_DEVICE_KEY_DIR=/etc/openclash
    procd_set_param command /bin/sh -c 'exec "$0" -d "$1" -f "$2" >> "$3" 2>&1' "$CLASH" "$CLASH_CONFIG" "$CONFIG_FILE" "$LOG_FILE"
    procd_set_param user "root"
@@ -4078,6 +4099,8 @@ get_config()
    CFG_NO_EXT_NAME="${CFG_NAME%.*}"
    SECRET_KEY=$(uci_get_age_secret_keys "$CFG_NO_EXT_NAME")
    OIX_TOKEN=$(uci_get_config "oix_token")
+   OIX_TEAM_MEMBER_ID=""
+   [ -z "$OIX_TOKEN" ] || OIX_TEAM_MEMBER_ID=$(uci_get_config "oix_team_member_id")
    enable=$(uci_get_config "enable")
    enable_custom_clash_rules=$(uci_get_config "enable_custom_clash_rules")
    da_password=$(uci_get_config "dashboard_password")
@@ -4365,7 +4388,7 @@ stop_service()
 
       del_cron
       clear_overwrite_set
-      rm -rf /tmp/openclash_jobs
+      rm -rf /tmp/openclash_jobs /tmp/openclash_jobs.d
       rm -rf /tmp/yaml_*
    } >/dev/null 2>&1
 

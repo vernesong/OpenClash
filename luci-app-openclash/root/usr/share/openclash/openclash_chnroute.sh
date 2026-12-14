@@ -4,18 +4,8 @@
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/uci.sh
 
-set_lock() {
-   exec 879>"/tmp/lock/openclash_chn.lock" 2>/dev/null
-   flock -x 879 2>/dev/null
-}
-
-del_lock() {
-   flock -u 879 2>/dev/null
-   rm -rf "/tmp/lock/openclash_chn.lock" 2>/dev/null
-}
-
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_chn.lock"
 
 FW4=$(command -v fw4)
 china_ip_route=$(uci_get_config "china_ip_route")
@@ -121,5 +111,4 @@ fi
 
 rm -rf /tmp/china_ip*_route* >/dev/null 2>&1
 
-dec_job_counter_and_restart "$restart"
-del_lock
+job_done "$restart"

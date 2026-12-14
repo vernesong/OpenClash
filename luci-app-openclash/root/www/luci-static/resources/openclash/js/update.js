@@ -22,7 +22,7 @@
     var hintTimer = null;
     var defaultTipTimer = null;
     var logStream = null;
-    var lastLogLineCount = null;
+    var lastIssue = '';
     var logLines = [];
     var fetchedBranch = null;
     var isOix = false;
@@ -60,7 +60,11 @@
         }, duration || 5000);
     }
 
+    // the note re-arms itself every five seconds and would replace a running log each
+    // time the operation stays quiet (a download prints nothing for minutes), so the log
+    // owns the box until its stream finishes
     function showDefaultNote() {
+        if (logStream && logStream.isRunning()) return;
         var hint = document.getElementById('version-hint');
         if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
         if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
@@ -1306,7 +1310,7 @@
             }
         }
         if (initialMessage) {
-            lastLogLineCount = null;
+            lastIssue = '';
             logLines = [];
             var initialHint = document.getElementById('version-hint');
             if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
@@ -1336,23 +1340,28 @@
         var stream = ocCreateLogStream({
             url: '<%=url("admin", "services", "openclash", "startlog")%>',
             script: scriptName,
+            fresh: !!initialMessage,
             initialMessage: initialMessage ? '<b style="color:var(--primary-color)">' + initialMessage + '</b>' : '',
-            skipLines: lastLogLineCount,
-            onSkipLines: function(n) { lastLogLineCount = n; },
             maxWaitMs: initialMessage ? 600000 : 0,
             display: displayLog,
-            onFinish: function() { logStream = null; resetHint(); },
+            onSession: function(info) {
+                if (!info.reset) return;
+                logLines = [];
+                lastIssue = '';
+                var hint = document.getElementById('version-hint');
+                if (hint) hint.innerHTML = '';
+            },
+            // a run that logged a failure keeps its output on screen: the reason sits in the
+            // log itself, and the default note would replace it five seconds later
+            onFinish: function() {
+                logStream = null;
+                if (lastIssue) return;
+                resetHint();
+            },
             onTimeout: function() { logStream = null; resetHint(); }
         });
         logStream = stream;
-
-        if (skipClearLog) {
-            stream.start();
-        } else {
-            XHR.get('<%=url("admin", "services", "openclash", "del_start_log")%>', null, function() {
-                stream.start();
-            });
-        }
+        stream.start();
     }
 
     function renderUpdateLog() {
@@ -1365,10 +1374,14 @@
         var keepOffset = hint.scrollTop;
         hint.innerHTML = '';
         for (var j = 0; j < merged.length; j++) {
-            var color = ocGetLogColor(merged[j]);
             var div = document.createElement('div');
             div.style.whiteSpace = 'nowrap';
-            div.innerHTML = '<b style="color:' + color + '">' + merged[j] + '</b>';
+            // textContent, not markup: a subscription name or URL in a log line must not
+            // be parsed as HTML; the <b> wrapper is what the hint CSS styles
+            var b = document.createElement('b');
+            b.style.color = ocGetLogColor(merged[j]);
+            b.textContent = merged[j];
+            div.appendChild(b);
             hint.appendChild(div);
         }
         while (hint.children.length < maxLines) {
@@ -1386,9 +1399,14 @@
         var hint = document.getElementById('version-hint');
         if (!hint) return;
 
+        // a queued tip or showHint revert must not flip the box back after lines arrive
+        if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
+        if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
+
         var allLines = ocCleanLogLines(logContent);
         if (allLines.length === 0) return;
 
+        lastIssue = ocLastIssueLine(allLines) || lastIssue;
         var newRows = Math.min(10, allLines.length);
         logLines = logLines.concat(allLines);
         renderUpdateLog();

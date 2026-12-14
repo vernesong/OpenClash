@@ -3284,7 +3284,7 @@ msgstr "保存订阅"
 msgid "Config enabled"
 msgstr "配置已启用"
 
-msgid "Kernel service is not running"
+msgid "Core service is not running"
 msgstr "内核服务未运行"
 
 msgid "Program starting..."
@@ -3508,9 +3508,6 @@ msgstr "选择的配置文件无效"
 
 msgid "Failed to load the interface, please refresh the page and try again"
 msgstr "界面加载失败，请刷新页面后重试"
-
-msgid "New version available"
-msgstr "发现新版本"
 
 msgid "RAW"
 msgstr "直链"
@@ -3902,7 +3899,7 @@ msgstr "登录中..."
 msgid "Logout..."
 msgstr "退出中..."
 
-msgid "Checkin..."
+msgid "Check-in..."
 msgstr "签到中..."
 
 msgid "oixCloud Login Failed"
@@ -3923,8 +3920,8 @@ msgstr "退出账号"
 msgid "Account Login"
 msgstr "账号登录"
 
-msgid "Simple & trustworthy"
-msgstr "简单 & 值得信赖"
+msgid "Simple and trustworthy"
+msgstr "简单可靠"
 
 msgid "Cross-platform Support"
 msgstr "丰富的第三方应用兼容性"
@@ -3974,26 +3971,20 @@ msgstr "登录失败"
 msgid "email or passwd is wrong"
 msgstr "邮箱或密码错误"
 
-msgid "oixCloud Checkin Failed! Please Check And Try Again..."
-msgstr "oixCloud 签到失败，请稍后再试！"
+msgid "oixCloud check-in failed, please try again later"
+msgstr "oixCloud 签到失败，请稍后再试"
 
-msgid "Account Email Address"
-msgstr "账号地址"
+msgid "Account email"
+msgstr "账号邮箱"
 
 msgid "Account Password"
 msgstr "账号密码"
-
-msgid "Checkin Multiple"
-msgstr "签到倍数"
 
 msgid "Node Filter"
 msgstr "节点筛选"
 
 msgid "Review the recommended nodes for your plan on the oixCloud website"
 msgstr "在 oixCloud 网站查看套餐的智能优选节点"
-
-msgid "Open the oixCloud website to choose the nodes delivered to OpenClash"
-msgstr "前往 oixCloud 网站选择下发给 OpenClash 的节点"
 
 msgid "Loading managed nodes..."
 msgstr "正在加载托管节点..."
@@ -4046,6 +4037,15 @@ msgstr "订阅更新失败，已保留原配置"
 msgid "Installing oixCloud core and restarting..."
 msgstr "正在安装 oixCloud 内核并重启..."
 
+msgid "Starting the oixCloud core (%d s)"
+msgstr "正在启动 oixCloud 内核（%d 秒）"
+
+msgid "Waiting for Google sign-in..."
+msgstr "等待 Google 登录..."
+
+msgid "Signed in; the oixCloud core is still starting, please wait"
+msgstr "已登录，oixCloud 内核仍在启动，请稍候"
+
 msgid "Usage Help"
 msgstr "使用帮助"
 
@@ -4082,11 +4082,20 @@ msgstr "我的问题是："
 msgid "Copied!"
 msgstr "已复制！"
 
+msgid "oixCloud check-in succeeded:"
+msgstr "oixCloud 签到成功："
+
+msgid "oixCloud check-in failed:"
+msgstr "oixCloud 签到失败："
+
 msgid "oixCloud Checkin Successful, Result:"
 msgstr "oixCloud 签到成功，结果："
 
 msgid "oixCloud Checkin Failed, Result:"
 msgstr "oixCloud 签到失败，结果："
+
+msgid "oixCloud Checkin Failed! Please Check And Try Again..."
+msgstr "oixCloud 签到失败，请稍后再试！"
 
 msgid "Checking backend version..."
 msgstr "正在检测后端版本..."
@@ -4110,7 +4119,7 @@ msgid "Token Login"
 msgstr "Token 登录"
 
 msgid "Please enter your oixCloud token"
-msgstr "请输入您的 oixCloud Token"
+msgstr "请输入 oixCloud Token"
 
 msgid "Show Password"
 msgstr "显示密码"
@@ -4139,31 +4148,31 @@ msgstr "请输入密码"
 msgid "Please enter a valid token"
 msgstr "请输入有效的 Token"
 
-msgid "Checkin"
+msgid "Check-in"
 msgstr "试试手气"
 
-msgid "Auto Checkin"
+msgid "Auto check-in"
 msgstr "自动签到"
 
-msgid "Auto check-in for traffic rewards and penalties"
-msgstr "自动签到来获取流量奖励（惩罚）"
+msgid "Auto check-in for traffic rewards"
+msgstr "自动签到，领取流量奖励"
 
-msgid "Multiple Must Be a Positive Integer and No More Than 100"
-msgstr "倍数必须是正整数且不大于 100"
+msgid "Check-in multiple must be a whole number up to 100"
+msgstr "签到倍数需为不超过 100 的整数"
 
-msgid "Checkin Interval"
-msgstr "签到间隔"
+msgid "Check-in interval must be between 1 and 720 hours"
+msgstr "签到间隔需在 1–720 小时之间"
 
-msgid "Hours"
-msgstr "小时"
+msgid "Check-in interval (hours):"
+msgstr "签到间隔（小时）："
 
-msgid "Checkin interval must be between 1 and 720"
-msgstr "签到间隔必须为 1 到 720 小时之间的整数"
+msgid "Check-in multiple:"
+msgstr "签到倍数："
 
-msgid "Checkin settings saved"
+msgid "Check-in settings saved"
 msgstr "签到设置已保存"
 
-msgid "Failed to save checkin settings, please try again"
+msgid "Failed to save check-in settings, please try again"
 msgstr "签到设置保存失败，请重试"
 
 msgid "Network request failed, please check your connection and try again"
@@ -4190,7 +4199,7 @@ msgstr "oixCloud 登录失败："
 msgid "oixCloud Logout Failed:"
 msgstr "oixCloud 退出失败："
 
-msgid "Checkin Failed:"
+msgid "Check-in failed:"
 msgstr "签到失败："
 
 msgid "Fetching data..."
@@ -5126,8 +5135,8 @@ msgstr "添加配置后，此处显示订阅信息栏：名称、修改时间、
 msgid "Prev / Next"
 msgstr "上一个 / 下一个"
 
-msgid "Covers the OpenClash setup first, then the other sections of this page"
-msgstr "先介绍 OpenClash 的启用步骤，再说明本页其它区域"
+msgid "Three steps get OpenClash running; the rest of this page is optional"
+msgstr "三步即可启用，页面其余部分按需查看"
 
 msgid "installs or updates the core"
 msgstr "安装或更新内核"
@@ -5582,9 +5591,6 @@ msgstr "已恢复自动识别"
 msgid "Camera"
 msgstr "摄像头"
 
-msgid "Click to set name and icon"
-msgstr "点击设置名称与图标"
-
 msgid "Connections"
 msgstr "连接数"
 
@@ -5735,18 +5741,6 @@ msgstr "新设备默认继承的策略"
 msgid "Saved; applies at the next start"
 msgstr "已保存，下次启动后生效"
 
-msgid "All devices default to proxy"
-msgstr "所有设备默认代理"
-
-msgid "All devices default to direct"
-msgstr "所有设备默认直连"
-
-msgid "Current default is proxy mode"
-msgstr "当前为默认代理模式"
-
-msgid "Current default is direct mode"
-msgstr "当前为默认直连模式"
-
 msgid "Note: routing switches close existing connections"
 msgstr "注意：分流切换时会关闭旧连接"
 
@@ -5783,9 +5777,6 @@ msgstr "使用手动创建的 Access Token 时，请先到网页「Access Token 
 msgid "Sign in with Google"
 msgstr "使用 Google 登录"
 
-msgid "Only accounts already registered with oixCloud can sign in with Google"
-msgstr "仅限已注册 oixCloud 的账号使用 Google 登录"
-
 msgid "Complete Google sign-in in the pop-up window"
 msgstr "请在弹出窗口中完成 Google 登录"
 
@@ -5797,6 +5788,30 @@ msgstr "当前浏览器不支持 Google 登录"
 
 msgid "Unable to start Google sign-in"
 msgstr "无法发起 Google 登录"
+
+msgid "Only oixCloud accounts can sign in with Google"
+msgstr "仅支持已注册 oixCloud 的账号"
+
+msgid "Open the oixCloud website to choose the nodes delivered to OpenClash"
+msgstr "前往 oixCloud 网站选择下发给 OpenClash 的节点"
+
+msgid "Click to set name and icon"
+msgstr "点击设置名称与图标"
+
+msgid "Current default is proxy mode"
+msgstr "当前默认是代理模式"
+
+msgid "All devices default to proxy"
+msgstr "所有设备默认走代理"
+
+msgid "Current default is direct mode"
+msgstr "当前默认是直连模式"
+
+msgid "All devices default to direct"
+msgstr "所有设备默认走直连"
+
+msgid "New version available"
+msgstr "发现新版本"
 
 msgid "Google sign-in is only available when OpenClash is opened from a local network address"
 msgstr "仅在通过局域网地址访问 OpenClash 时可使用 Google 登录"
@@ -5823,7 +5838,7 @@ msgid "Allow pop-up windows for this page"
 msgstr "请允许本页面打开弹出窗口"
 
 msgid "The oixCloud core is not installed or too old; install it from the Core settings and try again"
-msgstr "oixCloud 内核未安装或版本过旧，请先在内核设置中安装后再试"
+msgstr "oixCloud 内核未安装或版本过旧，请在内核设置中安装"
 
 msgid "Sign-in token is invalid or expired, please sign in again"
 msgstr "登录令牌无效或已过期，请重新登录"
@@ -5858,8 +5873,8 @@ msgstr "br_netfilter：已将 bridge-nf-call-ip6tables 置为 0 以保证 IPv6 T
 msgid "br_netfilter: Can't Set bridge-nf-call-ip6tables To 0, IPv6 TPROXY For Bridge Traffic May Fail, Run: sysctl -w net.bridge.bridge-nf-call-ip6tables=0 And Restart The Plugin"
 msgstr "br_netfilter：无法将 bridge-nf-call-ip6tables 置为 0，网桥流量的 IPv6 TPROXY 可能失效，请执行 sysctl -w net.bridge.bridge-nf-call-ip6tables=0 后重启插件"
 
-msgid "oixCloud configuration is active and a node passed the connectivity check"
-msgstr "oixCloud 配置已启用，已有节点通过连通性检查"
+msgid "oixCloud configuration is active and nodes are reachable"
+msgstr "oixCloud 配置已启用，节点连通正常"
 
 msgid "Checking node connectivity..."
 msgstr "正在检查节点连通性..."
@@ -5934,10 +5949,73 @@ msgid "After you sign in, OpenClash sends oixCloud a randomly generated identity
 msgstr "登录后，OpenClash 会向 oixCloud 发送为这台设备随机生成的身份标识，用于在网站上单独列出这台设备并进行管理。"
 
 msgid "the oixCloud panel did not accept this device for this sign-in; sign in again"
-msgstr "oixCloud 没有接受这台路由器的本次登录，请重新登录"
+msgstr "oixCloud 未接受这台路由器的本次登录，请重新登录"
 
 msgid "the oixCloud panel did not accept this device; try again later"
-msgstr "oixCloud 没有接受这台路由器，请稍后重试"
+msgstr "oixCloud 未接受这台路由器，请稍后重试"
 
 msgid "the device enrollment was refused; update the client and try again"
 msgstr "设备登记被拒绝，请更新插件和内核后重试"
+
+msgid "Pin to top"
+msgstr "置顶"
+
+msgid "Unpin"
+msgstr "取消置顶"
+
+msgid "Installs or updates the plugin and the core"
+msgstr "安装或更新插件与内核"
+
+msgid "The mode decides how domains are resolved, pick one of the two"
+msgstr "决定域名如何解析，两种模式任选其一"
+
+msgid "The mode decides how traffic enters the core, pick one of the three"
+msgstr "决定流量如何进入内核，三种方式任选其一"
+
+msgid "Update the plugin or the core from this window"
+msgstr "在这个窗口里更新插件或内核"
+
+msgid "Check toolbar"
+msgstr "检查工具栏"
+
+msgid "After you sign in, OpenClash generates a random device identifier and sends it to oixCloud so the site can list and manage your subscribed devices"
+msgstr "登录后，OpenClash 会生成并向 oixCloud 发送设备的随机标识，用于在网站上列出订阅设备并进行管理"
+
+msgid "Switch plan"
+msgstr "切换套餐"
+
+msgid "Connection plan"
+msgstr "连接套餐"
+
+msgid "Activate the selected oixCloud configuration and restart OpenClash?"
+msgstr "启用所选套餐的 oixCloud 配置并重启 OpenClash？"
+
+msgid "Personal plan"
+msgstr "个人套餐"
+
+msgid "My usage"
+msgstr "我的用量"
+
+msgid "This month"
+msgstr "本月"
+
+msgid "Update the oixCloud core to use team plans"
+msgstr "使用团队套餐请先更新 oixCloud 内核"
+
+msgid "Invalid connection plan"
+msgstr "连接套餐无效"
+
+msgid "Shared data exhausted"
+msgstr "共享流量已用尽"
+
+msgid "Seat limit exceeded"
+msgstr "超出席位上限"
+
+msgid "Team plan ended"
+msgstr "团队套餐已结束"
+
+msgid "No available routes"
+msgstr "无可用线路"
+
+msgid "Paused"
+msgstr "已暂停"

@@ -2,6 +2,8 @@
 // <%:Message%> markers and <%=...%> islands are compiled server-side by the "openclash/translate_js" controller action.
 
 function ocStreamTest(btn, kind, type, idName) {
+    // the probe now streams the script output verbatim, so the catalog comes first
+    ocI18nReady();
     var legend = document.getElementById(kind + '-' + idName + '-test-state');
     var output = document.getElementById(kind + '-' + idName + '-test-output');
     ocConfirm({
@@ -31,7 +33,7 @@ function ocStreamTest(btn, kind, type, idName) {
         var editor = null, editorReady = false;
         function updateStreamOutput() {
             if (!editor || !editor.setValue) return;
-            editor.setValue(xhr.responseText.split('\n').map(function(l) { return l.trim(); }).filter(function(l) { return l !== ''; }).join('\n'));
+            editor.setValue(xhr.responseText.split('\n').map(function(l) { return ocTranslateLogLine(l.trim()); }).filter(function(l) { return l !== ''; }).join('\n'));
             editor.dispatch({ selection: { anchor: editor.state.doc.length } });
             if (editor.scrollDOM) editor.scrollDOM.scrollTop = editor.scrollDOM.scrollHeight;
         }

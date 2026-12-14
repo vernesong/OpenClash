@@ -1433,9 +1433,9 @@ o:depends("type", "wireguard")
 
 o = s:option(ListValue, "ip_stack", translate("ip-stack"))
 o.rmempty = true
-o:value("system")
+o:value("auto")
+o:value("mips")
 o:value("gvisor")
-o:value("mixed")
 o:depends("type", "wireguard")
 o:depends("type", "masque")
 

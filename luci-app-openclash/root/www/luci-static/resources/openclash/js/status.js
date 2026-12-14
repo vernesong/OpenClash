@@ -1153,11 +1153,13 @@ var ocLang = window.ocLang || '';
                 }
 
                 element.addEventListener('mousedown', function(e) {
+                    if (element.scrollWidth <= element.clientWidth + 1) return;
                     isDragging = true;
                     startX = e.pageX - element.getBoundingClientRect().left;
                     startScrollLeft = element.scrollLeft;
                     element.classList.add('dragging');
                     e.preventDefault();
+                    e.stopPropagation();
                 });
 
                 element.addEventListener('mousemove', function(e) {
@@ -1178,6 +1180,7 @@ var ocLang = window.ocLang || '';
 
                 element.addEventListener('touchstart', function(e) {
                     if (!e.touches || e.touches.length !== 1) return;
+                    if (element.scrollWidth <= element.clientWidth + 1) return;
 
                     var touch = e.touches[0];
                     isDragging = true;
@@ -1185,6 +1188,7 @@ var ocLang = window.ocLang || '';
                     startX = touch.pageX - element.getBoundingClientRect().left;
                     startScrollLeft = element.scrollLeft;
                     element.classList.add('dragging');
+                    e.stopPropagation();
                 }, { passive: true });
 
                 element.addEventListener('touchmove', function(e) {
@@ -1465,6 +1469,10 @@ var ocLang = window.ocLang || '';
         },
 
         initDragScroll: function(element) {
+            // the container is reused across refreshes, so repeated calls would stack listeners and run several handlers per drag
+            if (element.dragScrollBound) return;
+            element.dragScrollBound = true;
+
             var isDragging = false;
             var startX;
             var scrollLeft;
@@ -1952,10 +1960,11 @@ var ocLang = window.ocLang || '';
 
     var LogManager = {
         stream: null,
-        lastLogLineCount: null,
         logLines: [],
         scriptDone: true,
         endAt: 0,
+        sessionStart: 0,
+        sessionEnd: 0,
         listeners: [],
 
         // marks a restart so a later-opened log dialog resumes the session with a live clock
@@ -1984,11 +1993,12 @@ var ocLang = window.ocLang || '';
             // otherwise a finished run would keep the dialog clock and the old lines alive
             this.scriptDone = !initialMessage && scriptName === 'view';
             if (initialMessage) {
-                // _oclog serves every operation, so each new run stamps its own start
+                // _oclog serves every operation; the stream marker provides the real start time
                 this.markCoreStart();
-                this.lastLogLineCount = null;
                 this.logLines = [];
                 this.endAt = 0;
+                this.sessionStart = 0;
+                this.sessionEnd = 0;
                 this.notifyLog([], true);
                 if (DOMCache.oclog && DOMCache.oclog.ocScrollAnimId) {
                     cancelAnimationFrame(DOMCache.oclog.ocScrollAnimId);
@@ -2001,7 +2011,6 @@ var ocLang = window.ocLang || '';
                 // a probe that finds a live script must not mix its lines with the old ones
                 if (typeof CoreStartFlow === 'undefined' || !CoreStartFlow.isShown()) {
                     this.logLines = [];
-                    this.lastLogLineCount = null;
                 }
             }
 
@@ -2011,9 +2020,8 @@ var ocLang = window.ocLang || '';
                 url: '<%=url("admin", "services", "openclash", "startlog")%>',
                 script: scriptName,
                 probe: probe,
+                fresh: !!initialMessage,
                 initialMessage: initialMessage,
-                skipLines: this.lastLogLineCount,
-                onSkipLines: function(n) { self.lastLogLineCount = n; },
                 maxWaitMs: initialMessage ? 600000 : 0,
                 // same grace as the dialog flow: both streams must settle alike
                 finishDelayMs: 3000,
@@ -2021,10 +2029,26 @@ var ocLang = window.ocLang || '';
                     self.scriptDone = false;
                     self.displayLog(text);
                 },
+                // listeners read the session through ocStatusSessionStart, so the stamp must
+                // land before the reset notify or the dialog re-anchors on the previous run
+                onSession: function(info) {
+                    var reset = !!info.reset;
+                    if (reset) {
+                        self.logLines = [];
+                        self.endAt = 0;
+                        self.sessionEnd = 0;
+                    }
+                    self.sessionStart = Date.now() - info.age * 1000;
+                    self.scriptDone = false;
+                    if (reset) self.notifyLog([], true);
+                },
+                onEnd: function(duration) {
+                    self.sessionEnd = self.sessionStart + duration * 1000;
+                },
                 onFinish: function() {
                     self.stream = null;
                     self.scriptDone = true;
-                    self.endAt = stream.endTime ? stream.endTime() : Date.now();
+                    self.endAt = self.sessionEnd || (stream.endTime ? stream.endTime() : Date.now());
                     setTimeout(function() {
                         if (!DOMCache.oclog) return;
                         if (!self.stream || !self.stream.isRunning()) {
@@ -2035,14 +2059,28 @@ var ocLang = window.ocLang || '';
                 }
             });
             this.stream = stream;
+            stream.start();
+        },
 
-            if (skipClearLog) {
-                stream.start();
-            } else {
-                XHR.get('<%=url("admin", "services", "openclash", "del_start_log")%>', null, function() {
-                    stream.start();
-                });
-            }
+        // A settings change restarts only a core that is already running; with the plugin
+        // stopped the backend just writes uci, so no line ever reaches the start log and the
+        // caller's "saving" wording would wait for the fallback timeout. Skip the box then.
+        startSettingLog: function(initialMessage, scriptName) {
+            var status = StateManager.current_status || {};
+            if (!status.running) return;
+            this.startLogDisplay(initialMessage, false, scriptName);
+            if (this.stream) this.stream.settingLog = true;
+        },
+
+        // The action answered and the stream saw no line at all: nothing more will be written,
+        // so retire the box instead of leaving the caller's line until the fallback fires. The
+        // check waits a moment because a restart can cut the event stream and its replay lands
+        // on the reconnected one, not on this already-open page.
+        endSettingLog: function() {
+            var self = this;
+            setTimeout(function() {
+                if (self.stream && self.stream.settingLog && !self.stream.hasSession()) self.stopLogDisplay();
+            }, 3000);
         },
 
         stopLogDisplay: function() {
@@ -2067,13 +2105,19 @@ var ocLang = window.ocLang || '';
 
         displayLog: function(logContent) {
             if (!this.stream || !this.stream.isRunning() || !DOMCache.oclog) return;
-            var allLines = ocCleanLogLines(logContent);
+            // the buffer feeds the dialog too, so it keeps the date column; the box strips it
+            var allLines = ocCleanLogLines(logContent, true);
             if (allLines.length === 0) return;
             this.logLines = this.logLines.concat(allLines);
             this.notifyLog(allLines, false);
+            this.renderLogBox(allLines.length);
+        },
 
+        // the 10-row box is rebuilt from the buffer; addedRows only drives the glide distance
+        renderLogBox: function(addedRows) {
             var maxLines = 10;
             var el = DOMCache.oclog;
+            if (!el) return;
 
             if (!el.wheelBlocked) {
                 el.addEventListener('wheel', function(e) { e.preventDefault(); }, { passive: false });
@@ -2087,10 +2131,15 @@ var ocLang = window.ocLang || '';
             var keepOffset = el.scrollTop;
             el.innerHTML = '';
             for (var j = 0; j < merged.length; j++) {
-                var color = ocGetLogColor(merged[j]);
+                var text = ocStripLogTime(merged[j]);
                 var div = document.createElement('div');
                 div.style.whiteSpace = 'nowrap';
-                div.innerHTML = '<b style="color:' + color + '">' + merged[j] + '</b>';
+                // textContent, not markup: a subscription name or URL in a log line must not
+                // be parsed as HTML; the <b> wrapper is what the box CSS styles
+                var b = document.createElement('b');
+                b.style.color = ocGetLogColor(text);
+                b.textContent = text;
+                div.appendChild(b);
                 el.appendChild(div);
             }
             while (el.children.length < maxLines) {
@@ -2105,14 +2154,25 @@ var ocLang = window.ocLang || '';
             el.classList.remove('oc-hidden');
             el.scrollTop = keepOffset;
             el.style.willChange = 'scroll-position';
-            ocAnimateScroll(el, Math.min(maxLines, allLines.length));
+            ocAnimateScroll(el, Math.min(maxLines, addedRows || 1));
+        },
+
+        // the failure keeps the console history: replacing the box with a single red line
+        // throws away what led there, so the reason is appended like a log line
+        pushIssue: function(message) {
+            if (!message) return;
+            var line = '[<%:Error%>] ' + message;
+            this.logLines = this.logLines.concat([line]);
+            this.notifyLog([line], false);
+            this.renderLogBox(1);
         },
 
         // drops the mirrored lines of a finished run so no later dialog can replay them
         resetLogBox: function() {
             this.logLines = [];
-            this.lastLogLineCount = null;
             this.endAt = 0;
+            this.sessionStart = 0;
+            this.sessionEnd = 0;
             this.notifyLog([], true);
             if (DOMCache.oclog) {
                 DOMCache.oclog.classList.add('oc-hidden');
@@ -2126,10 +2186,12 @@ var ocLang = window.ocLang || '';
     window.ocStatusScriptDone = function() { return !!LogManager.scriptDone; };
     window.ocStatusLogLive = function() {
         var stream = LogManager.stream;
-        // ##FINISHED## is final even while the delayed onFinish is still pending
+        // the stream's end event is final even while the delayed onFinish is still pending
         return !LogManager.scriptDone && !(stream && stream.endTime && stream.endTime());
     };
     window.ocStatusCoreEndAt = function() { return LogManager.endAt || 0; };
+    window.ocStatusSessionStart = function() { return LogManager.sessionStart || 0; };
+    window.ocStatusSessionEnd = function() { return LogManager.sessionEnd || 0; };
     window.ocStatusResetLog = function() { LogManager.resetLogBox(); };
     window.ocStatusWatchLog = function(fn) {
         if (typeof fn === 'function' && LogManager.listeners.indexOf(fn) < 0) LogManager.listeners.push(fn);
@@ -2470,6 +2532,7 @@ var ocLang = window.ocLang || '';
 
             XHR.get(endpoint, params, function(x, status) {
                 setTimeout(function() {
+                    LogManager.endSettingLog();
                     self.pendingOperations.delete(operationKey);
                     self.pendingSettings.delete(setting);
                     self.pausedPolls.delete(pollName);
@@ -2634,6 +2697,7 @@ var ocLang = window.ocLang || '';
                     var container = document.getElementById('usage-help-editor');
                     var isDark = isDarkBackground(document.body);
                     var exts = [CM6.lineNumbers(), CM6.EditorView.lineWrapping, CM6.themeExtension(isDark), CM6.markdown()];
+                    if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
                     var view = new CM6.EditorView({
                         state: CM6.EditorState.create({ doc: prompt, extensions: exts })
                     });
@@ -3414,6 +3478,7 @@ var ocLang = window.ocLang || '';
         histLen: 20,
         sortKey: null,
         sortDir: 0,
+        pinHold: {},
         statsIdle: 0,
         lastSig: null,
         lastStruct: null,
@@ -3575,6 +3640,46 @@ var ocLang = window.ocLang || '';
                 if (!this.sortKey || !this.sortDir) localStorage.removeItem(AC_SORT_KEY);
                 else localStorage.setItem(AC_SORT_KEY, JSON.stringify({ key: this.sortKey, dir: this.sortDir }));
             } catch (e) { }
+        },
+
+        // pinned devices stay above the rest whichever column is sorted
+        pinRank: function(a, b) {
+            return (b.pin ? 1 : 0) - (a.pin ? 1 : 0);
+        },
+
+        // the flag lives in the router's device meta file so every browser sees the same order
+        togglePin: function(d, btn) {
+            if (!d || !d.mac) return;
+            var self = this;
+            var next = !d.pin;
+            var paint = function(on) {
+                if (!btn) return;
+                btn.classList.toggle('on', on);
+                btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                btn.setAttribute('title', on ? '<%:Unpin%>' : '<%:Pin to top%>');
+            };
+            d.pin = next;
+            self.pinHold[d.key] = { v: next, t: Date.now() };
+            paint(next);
+            if (btn) btn.focus({ preventScroll: true });
+            // the list reorders once the glyph swap has played, otherwise the row jumps out from under the pointer
+            setTimeout(function() {
+                self.lastStruct = null;
+                self.renderList();
+                var moved = document.querySelector('#ac-list .ac-row[data-dev="' + d.key + '"] .ac-pin');
+                if (moved) moved.focus({ preventScroll: true });
+            }, 260);
+            XHR.get(this.endpoints.meta, { mac: d.mac, pin: next ? '1' : '0' }, function(x, data) {
+                if (!(x && x.status == 200 && data && data.ok)) {
+                    d.pin = !next;
+                    delete self.pinHold[d.key];
+                    self.lastStruct = null;
+                    self.renderList();
+                    self.acErrorToast(x, data);
+                    return;
+                }
+                self.refreshEnv();
+            });
         },
 
         bindBrandIcons: function() {
@@ -3862,6 +3967,13 @@ var ocLang = window.ocLang || '';
                 d.hostname = s.hostname || '';
                 d.name = s.name || '';
                 d.icon = s.icon || '';
+                d.pin = !!s.pin;
+                // a poll that started before the write can still carry the old flag
+                var hold = this.pinHold[key];
+                if (hold) {
+                    if (hold.v === d.pin || Date.now() - hold.t > 8000) delete this.pinHold[key];
+                    else d.pin = hold.v;
+                }
                 d.online = !!s.online;
                 d.dir = s.dir === 'direct' ? 'direct' : 'proxy';
                 d.listed = !!s.listed;
@@ -4165,10 +4277,12 @@ var ocLang = window.ocLang || '';
             }
             var self = this;
             if (!key || !dir) {
-                arr.sort(function(a, b) { return self.liveOrder(a, b); });
+                arr.sort(function(a, b) { return self.pinRank(a, b) || self.liveOrder(a, b); });
                 return arr;
             }
             arr.sort(function(a, b) {
+                var pin = self.pinRank(a, b);
+                if (pin) return pin;
                 if (key === 'name') {
                     return self.displayName(a).localeCompare(self.displayName(b)) * dir;
                 }
@@ -4214,7 +4328,7 @@ var ocLang = window.ocLang || '';
             var parts = [];
             for (var i = 0; i < arr.length; i++) {
                 var d = arr[i];
-                parts.push([d.key, d.name, d.hostname, d.ip, d.ip6, d.mac, d.vendor, d.autoType, d.dir, d.icon, d.online ? 1 : 0].join('~'));
+                parts.push([d.key, d.name, d.hostname, d.ip, d.ip6, d.mac, d.vendor, d.autoType, d.dir, d.icon, d.online ? 1 : 0, d.pin ? 1 : 0].join('~'));
             }
             return parts.join('|') + '#' + ((this.env && this.env.need_fix) ? 1 : 0) + '#' + this.query;
         },
@@ -4394,6 +4508,16 @@ var ocLang = window.ocLang || '';
                 avatarInner = '<span class="ac-brand-mark">' + acEscape(d.vendor.charAt(0).toUpperCase()) + '</span>';
             } else {
                 avatarInner = '<svg><use href="#' + this.deviceIcon(d) + '"/></svg>';
+            }
+            var isPinned = !!d.pin;
+            if (d.mac) {
+                out += '<button type="button" class="ac-pin' + (isPinned ? ' on' : '') + '" aria-pressed="' + (isPinned ? 'true' : 'false') + '" title="' + (isPinned ? '<%:Unpin%>' : '<%:Pin to top%>') + '">'
+                    + '<svg class="ac-pin-a" width="13" height="13" aria-hidden="true"><use href="#oc-icon-pin"/></svg>'
+                    + '<svg class="ac-pin-b" width="13" height="13" aria-hidden="true"><use href="#oc-icon-pinned"/></svg>'
+                    + '</button>';
+            } else {
+                // ip-only rows cannot store meta on the router, keep their width aligned
+                out += '<span class="ac-pin ac-pin-empty" aria-hidden="true"></span>';
             }
             out += '<span class="ac-avatar' + (brandWordmark ? ' wordmark' : '') + '">' + avatarInner + '<span class="ac-status"></span></span>';
             out += '<div class="ac-id"><span class="ac-name" title="<%:Click to set name and icon%>"><span class="ac-name-text">' + acEscape(name) + '</span>';
@@ -4654,6 +4778,12 @@ var ocLang = window.ocLang || '';
             if (listEl) {
                 listEl.addEventListener('click', function(e) {
                     var t = e.target;
+                    var pinBtn = t.closest ? t.closest('.ac-pin') : null;
+                    if (pinBtn) {
+                        var pinRow = pinBtn.closest('.ac-row');
+                        if (pinRow) self.togglePin(self.deviceByKey(pinRow.getAttribute('data-dev')), pinBtn);
+                        return;
+                    }
                     var hit = t.closest ? t.closest('.ac-name, .ac-avatar') : null;
                     if (hit) {
                         var row = hit.closest('.ac-row');
@@ -5388,7 +5518,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_run_mode(value) {
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'init');
+        LogManager.startSettingLog('<%:Saving...%>', 'init');
         return SettingsManager.switchSetting(
             'run_mode',
             value,
@@ -5426,7 +5556,7 @@ var ocLang = window.ocLang || '';
 
         var previous = currentDnsMode;
 
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'init');
+        LogManager.startSettingLog('<%:Saving...%>', 'init');
         setDnsModeUI(value);
         if (DOMCache.dns_fakeip) DOMCache.dns_fakeip.disabled = true;
         if (DOMCache.dns_redirhost) DOMCache.dns_redirhost.disabled = true;
@@ -5444,6 +5574,7 @@ var ocLang = window.ocLang || '';
         }
 
         function finish(success) {
+            LogManager.endSettingLog();
             SettingsManager.pendingOperations.delete(opKey);
             SettingsManager.pendingSettings.delete('dns_mode');
             if (DOMCache.dns_fakeip) DOMCache.dns_fakeip.disabled = false;
@@ -5883,7 +6014,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_oc_setting_oversea(value) {
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'view');
+        LogManager.startSettingLog('<%:Saving...%>', 'view');
         return SettingsManager.switchSetting(
             'oversea',
             value,
@@ -6050,19 +6181,17 @@ var ocLang = window.ocLang || '';
         XHR.get('<%=url("admin", "services", "openclash", "switch_config")%>', {
             config_file: currentConfig
         }, function(x, status) {
-            if (x && x.status == 200 && status.status === 'success') {
+            var ok = x && x.status == 200 && status && status.status === 'success';
+            if (ok) {
                 ConfigFileManager.refreshConfigList();
                 setTimeout(function() {
                     pluginToggleUserAction = false;
-                    updatePluginToggleState(StateManager.current_status.clash || false);
+                    updatePluginToggleState((StateManager.current_status && StateManager.current_status.clash) || false);
                 }, 2000);
             } else {
-                ocAlert('<%:Failed to switch config file:%> ' + (status.message || '<%:Unknown error%>'));
-
-                if (DOMCache.oclog) {
-                    DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Switch Failed%></b>';
-                }
-
+                var reason = (status && status.message) || '<%:Unknown error%>';
+                ocAlert('<%:Failed to switch config file:%> ' + reason);
+                LogManager.pushIssue('<%:Switch Failed%> · ' + reason);
                 pluginToggleUserAction = false;
             }
         });
@@ -6091,7 +6220,7 @@ var ocLang = window.ocLang || '';
             filename: filename
         }, function(x, status) {
             if (x && x.status == 200) {
-                if (status.status === 'success') {
+                if (status && status.status === 'success') {
                     setTimeout(function() {
 
                         refreshSubscriptionInfo();
@@ -6104,18 +6233,14 @@ var ocLang = window.ocLang || '';
                 } else {
                     pluginToggleUserAction = false;
 
-                    if (DOMCache.oclog) {
-                        DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Update Failed%></b>';
-                    }
-
-                    ocAlert('<%:Failed to update config file:%> ' + (status.message || status.error || '<%:Unknown error%>'));
+                    var reason = (status && (status.message || status.error)) || '<%:Unknown error%>';
+                    LogManager.pushIssue('<%:Update Failed%> · ' + reason);
+                    ocAlert('<%:Failed to update config file:%> ' + reason);
                 }
             } else {
                 pluginToggleUserAction = false;
 
-                if (DOMCache.oclog) {
-                    DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Update Failed%></b>';
-                }
+                LogManager.pushIssue('<%:Update Failed%>');
 
                 ocAlert('<%:Failed to update config file, please try again later%>');
             }
@@ -6160,7 +6285,7 @@ var ocLang = window.ocLang || '';
             if (x && x.status == 200 && status && status.status === 'success') {
                 setTimeout(function() {
                     pluginToggleUserAction = false;
-                    updatePluginToggleState(StateManager.current_status.clash || false);
+                    updatePluginToggleState((StateManager.current_status && StateManager.current_status.clash) || false);
                 }, 2000);
                 ConfigFileManager.refreshConfigList();
             } else {

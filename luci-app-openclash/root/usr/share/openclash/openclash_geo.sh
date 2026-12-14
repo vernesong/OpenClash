@@ -4,18 +4,8 @@
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/uci.sh
 
-set_lock() {
-   exec 888>"/tmp/lock/openclash_update_databases.lock" 2>/dev/null
-   flock -x 888 2>/dev/null
-}
-
-del_lock() {
-   flock -u 888 2>/dev/null
-   rm -rf "/tmp/lock/openclash_update_databases.lock" 2>/dev/null
-}
-
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_update_databases.lock"
 
 small_flash_memory=$(uci_get_config "small_flash_memory")
 github_address_mod=$(uci_get_config "github_address_mod" || echo 0)
@@ -188,11 +178,9 @@ case "$1" in
       ;;
    *)
       echo "Usage: $0 {all|geoip|geosite|geoasn|ipdb}"
-      del_lock
-      dec_job_counter_and_restart "$restart"
+      job_done 0
       exit 1
       ;;
 esac
 
-dec_job_counter_and_restart "$restart"
-del_lock
+job_done "$restart"

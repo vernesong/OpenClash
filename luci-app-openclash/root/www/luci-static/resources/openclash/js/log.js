@@ -3,7 +3,7 @@
 
 var r;
 var s;
-var log_len = 0;
+var log_pos = 0;
 var lv = document.getElementById('cbid.openclash.config.clog');
 var cl = document.getElementById('core_log');
 var dl = document.getElementById('debug_log');
@@ -26,13 +26,54 @@ var coreLogAccumulator = '';
 var coreLogLines = [];
 var logMaxLines = 5000;
 var pollInterval = 1000;
+// A refresh_log request only reads new bytes now, so a fixed short interval burns very
+// little; poll quickly only while output is arriving.
+var pollFastInterval = 400;
+var pollIdleInterval = 1000;
+var pollFastLeft = 0;
 var logCascade = null;
+var wsFlushTimer = 0;
 var debugRenderToken = 0;
 // LF-normalized copy of the source the debug view currently shows (textarea values drop CR)
 var debugRenderedSrc = '';
 var tabPanes = document.getElementsByClassName('dom');
 var activeTabPane = -1;
 activateTabPane(0);
+// the first poll already has OC lines to translate, so start the catalog fetch now
+ocI18nReady();
+
+// WebSocket lines used to wait for the next poll (5s on the core tab) before they were drawn.
+// They are batched here instead, so a burst still costs one render but the delay is ~80ms.
+function scheduleCoreFlush() {
+    if (wsFlushTimer) return;
+    wsFlushTimer = setTimeout(function() {
+        wsFlushTimer = 0;
+        if (!coreLogBuffer.length) return;
+        var pending = line_tolocal(coreLogBuffer);
+        coreLogBuffer = [];
+        if (editor_core && activeTabPane === 1) {
+            smoothlyDisplayLogs(pending, editor_core, true, '', true);
+        } else {
+            accumulateCoreLog(pending);
+        }
+    }, 80);
+}
+
+// Keeps the request rate at 400ms while output is arriving and 1s once it stops, so a
+// burst is still picked up quickly without polling the device for nothing.
+function adjustPollInterval(hasUpdate) {
+    if (hasUpdate) {
+        pollFastLeft = 5;
+        pollInterval = pollFastInterval;
+        return;
+    }
+    if (pollFastLeft > 0) {
+        pollFastLeft--;
+        pollInterval = pollFastInterval;
+        return;
+    }
+    pollInterval = pollIdleInterval;
+}
 
 function accumulateCoreLog(linesArr) {
     var reversed = linesArr.slice().reverse();
@@ -187,6 +228,7 @@ function restoreDebugEditor() {
     debugRenderedSrc = '';
     dl.value = "";
     if (typeof editor_debug !== 'undefined' && editor_debug) {
+        dropPendingLog(editor_debug);
         editor_debug.setValue("");
         if (editor_debug.dom) {
             editor_debug.dom.style.setProperty('display', '', 'important');
@@ -217,11 +259,13 @@ function del_log() {
             coreLogBuffer = [];
             coreLogAccumulator = '';
             coreLogLines = [];
-            log_len = 0;
+            log_pos = 0;
             if (typeof editor_oc !== 'undefined' && editor_oc) {
+                dropPendingLog(editor_oc);
                 editor_oc.setValue(lv.value);
             }
             if (typeof editor_core !== 'undefined' && editor_core) {
+                dropPendingLog(editor_core);
                 editor_core.setValue(cl.value);
             }
         });
@@ -303,6 +347,7 @@ function coreLogWebSocket() {
                             var type = msgData.type || 'info';
                             var translatedType = ocLogLevelText(type);
                             coreLogBuffer.push(timestamp + " [" + translatedType + "] " + msgData.payload);
+                            scheduleCoreFlush();
                         }
                     } catch (e) {
                         coreLogWebSocketRetry();
@@ -531,10 +576,39 @@ function prependEditorLog(view, text) {
     view.dispatch({ changes: changes });
 }
 
+function dropPendingLog(target) {
+    if (!target) return;
+    clearTimeout(target.__flushTimer);
+    target.__flushTimer = 0;
+    target.__pendingLines = [];
+}
+
 function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiveTab) {
     if (logCascade && logCascade.target === target) {
         for (var qi = 0; qi < newLines.length; qi++) logCascade.lines.push(newLines[qi]);
         return;
+    }
+
+    if (isEditor && isActiveTab && target && target.scrollDOM) {
+        if (!target.__scrollHooked) {
+            target.__scrollHooked = true;
+            target.scrollDOM.addEventListener('scroll', function() {
+                target.__lastScrollAt = performance.now();
+            }, { passive: true });
+        }
+        // Prepending while the reader scrolls fights the scroll anchor and costs a layout
+        // per batch, so the lines wait for the scroll to settle and then replay as usual.
+        if (performance.now() - (target.__lastScrollAt || 0) < 250) {
+            target.__pendingLines = (target.__pendingLines || []).concat(newLines);
+            clearTimeout(target.__flushTimer);
+            target.__flushTimer = setTimeout(function() {
+                var pending = target.__pendingLines || [];
+                target.__pendingLines = [];
+                target.__lastScrollAt = 0;
+                if (pending.length) smoothlyDisplayLogs(pending, target, true, '', true);
+            }, 400);
+            return;
+        }
     }
 
     var scrollPosition = null;
@@ -740,11 +814,39 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
     displayNextBatch();
 }
 
+// The router sends the new bytes verbatim, so the tab split, the mihomo header noise
+// and the phrase translation are done here: a poll costs it one file read instead of a
+// Lua pass over every line (measured 98ms translation + 4ms scan on a 500 KB log).
+var ocLogExcludes = [/UDP-Receive-Buffer-Size/, /^Sec-Fetch-Mode/, /^User-Agent/,
+    /^Access-Control/, /^Accept/, /^Origin/, /^Referer/, /^Connection/, /^Pragma/, /^Cache-/];
+
+// skipCoreFromFile: the websocket already delivered the timestamped core lines
+function ocSplitLogBatch(text, skipCoreFromFile) {
+    var out = { oc: [], core: [] };
+    var lines = String(text || '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (!line) continue;
+        var skip = false;
+        for (var j = 0; j < ocLogExcludes.length; j++) {
+            if (ocLogExcludes[j].test(line)) { skip = true; break; }
+        }
+        if (skip) continue;
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(line)) {
+            out.oc.push(ocTranslateLogLine(line));
+        } else if (skipCoreFromFile && (line.indexOf('level=') >= 0 || line.indexOf('time=') === 0)) {
+            continue;
+        } else {
+            out.core.push(line);
+        }
+    }
+    return out;
+}
+
 function poll_log(){
     var activeTabId = 0;
     var titles = document.getElementsByName('tab-header');
     var core_logs = [];
-    var oc_logs = [];
     var currentContent = "";
     var bufferToProcess = [];
 
@@ -782,52 +884,50 @@ function poll_log(){
         return;
     }
 
+    // the first request carries the whole existing file, so it waits for the phrase
+    // catalog instead of painting that batch in the source language
+    if (log_pos === 0 && window.ocI18nState !== 2) {
+        ocI18nReady(function() { poll_log(); });
+        return;
+    }
+
     isPolling = true;
 
     XHR.get('<%=url("admin", "services", "openclash", "refresh_log")%>',
         {
-            log_len: log_len, core_refresh: core_refresh
+            pos: log_pos
         },
         function(x, status) {
-            if (x && x.status == 200) {
-                if (status) {
-                    if (!status.update) {
-                        isPolling = false;
-                        r = setTimeout("poll_log()", pollInterval);
-                        return;
-                    }
+            isPolling = false;
+            var fresh = false;
+            if (x && x.status == 200 && status) {
+                if (typeof status.pos === 'number') {
+                    log_pos = status.pos;
+                }
+                if (status.log) {
+                    var batch = ocSplitLogBatch(status.log, !core_refresh);
+                    fresh = batch.oc.length > 0 || batch.core.length > 0;
 
-                    if (status.len) {
-                        log_len = status.len;
-                    }
-
-                    if (status.oc_log && status.oc_log !== "") {
-                        oc_logs = line_tolocal(status.oc_log);
-
-                        if (oc_logs.length > 0) {
-                            if (editor_oc) {
-                                smoothlyDisplayLogs(oc_logs, editor_oc, true, '', activeTabId === 0);
-                            } else if (lv) {
-                                currentContent = lv.value;
-                                smoothlyDisplayLogs(oc_logs, lv, false, currentContent, activeTabId === 0);
-                            }
+                    if (batch.oc.length > 0) {
+                        if (editor_oc) {
+                            smoothlyDisplayLogs(batch.oc, editor_oc, true, '', activeTabId === 0);
+                        } else if (lv) {
+                            currentContent = lv.value;
+                            smoothlyDisplayLogs(batch.oc, lv, false, currentContent, activeTabId === 0);
                         }
                     }
 
-                    if (status.core_log && status.core_log !== "") {
-                        core_logs = line_tolocal(status.core_log);
-
-                        if (core_logs.length > 0) {
-                            if (editor_core && activeTabId === 1) {
-                                smoothlyDisplayLogs(core_logs, editor_core, true, '', true);
-                            } else {
-                                accumulateCoreLog(core_logs);
-                            }
+                    if (batch.core.length > 0) {
+                        core_logs = line_tolocal(batch.core);
+                        if (editor_core && activeTabId === 1) {
+                            smoothlyDisplayLogs(core_logs, editor_core, true, '', true);
+                        } else {
+                            accumulateCoreLog(core_logs);
                         }
                     }
                 }
             }
-            isPolling = false;
+            adjustPollInterval(fresh);
             r = setTimeout("poll_log()", pollInterval);
         }
     );
@@ -910,7 +1010,10 @@ window.onload = function(){
                     }
                 }
 
-                pollInterval = (tab.id == 1) ? 5000 : 1000;
+                // Switching tabs restarts the cycle at the idle rate; adjustPollInterval raises it
+                // as soon as the new tab has output to show.
+                pollFastLeft = 0;
+                pollInterval = pollIdleInterval;
                 clearTimeout(r);
                 poll_log();
             };
