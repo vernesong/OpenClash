@@ -1790,9 +1790,9 @@ function gemini_unlock_test()
 		return region
 	end
 
-	-- Google changed the Gemini bootstrap data; detect the region marker
-	-- directly instead of relying on the obsolete feature ID sequence.
-	local cc = string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
+	-- The region marker also appears on other Google pages; the feature id keeps the probe
+	-- tied to Gemini without depending on the obsolete value sequence.
+	local cc = string.find(data, "45631641", 1, true) and string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
 	if cc and cc ~= "" then
 		region = cc
 		status = 2
