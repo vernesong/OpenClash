@@ -34,7 +34,7 @@ end
 
 					<div id="oix-panel-account">
 						<div class="oix-field-group-sm">
-							<input type="text" id="oix-email" aria-label="<%:Account Email Address%>" aria-describedby="oix-email-hint" class="oix-input oix-input-ok" placeholder="<%:Account Email Address%>" autocomplete="email" inputmode="email" value="">
+							<input type="text" id="oix-email" aria-label="<%:Account email%>" aria-describedby="oix-email-hint" class="oix-input oix-input-ok" placeholder="<%:Account email%>" autocomplete="email" inputmode="email" value="">
 							<span id="oix-email-hint" class="oix-field-hint oix-field-help"></span>
 						</div>
 					<div class="oix-field-group">
@@ -54,7 +54,7 @@ end
 						</button>
 
 					<div class="oix-btn-row">
-						<button type="button" class="oix-btn oix-btn-google oix-btn-block" onclick="OixCloud.googleLogin()" title="<%:Only accounts already registered with oixCloud can sign in with Google%>">
+						<button type="button" class="oix-btn oix-btn-google oix-btn-block" onclick="OixCloud.googleLogin()" title="<%:Only oixCloud accounts can sign in with Google%>">
 							<svg class="oc-icon" width="14" height="14"><use href="#oc-icon-google"/></svg>
 							<span><%:Sign in with Google%></span>
 						</button>
@@ -80,7 +80,7 @@ end
 						</button>
 
 					</div>
-					<p class="oix-login-notice"><svg class="oc-icon" width="11" height="11"><use href="#oc-icon-alert-circle"/></svg><span><%:After you sign in, OpenClash sends oixCloud a randomly generated identifier for this router so the website can list it separately and let you sign it out on its own. It cannot be used to sign in.%></span></p>
+					<p class="oix-login-notice"><svg class="oc-icon" width="11" height="11"><use href="#oc-icon-alert-circle"/></svg><span><%:After you sign in, OpenClash generates a random device identifier and sends it to oixCloud so the site can list and manage your subscribed devices%></span></p>
 					<div class="oix-footer">
 						<span>Powered by <a href="javascript:void(0);" onclick="OixCloud.openWebsite();return false;">oixcloud.com</a></span>
 					</div>
@@ -106,7 +106,7 @@ end
 						</button>
 						<button type="button" class="oix-btn oix-btn-soft-plain oix-btn-sm" onclick="OixCloud.doCheckin(this);return false;">
 							<svg class="oc-icon" width="12" height="12"><use href="#oc-icon-gift"/></svg>
-							<span><%:Checkin%></span>
+							<span><%:Check-in%></span>
 						</button>
 						<button type="button" class="oix-btn oix-btn-soft-plain oix-btn-sm" onclick="OixCloud.openWebsite();return false;">
 							<img class="oix-img-inline" src="<%= oix_logo_src %>" width="14" height="14" alt="oixCloud">
@@ -189,35 +189,35 @@ end
 						</div>
 						<div class="oix-setting-card">
 							<div class="oix-toggle-row">
-								<span><%:Auto Checkin%></span>
-								<label class="oix-toggle" title="<%:Auto Checkin%>">
-									<input type="checkbox" id="oix-checkin-enable" aria-label="<%:Auto Checkin%>" onchange="OixCloud.toggleCheckin()" <%= checkin_enabled and 'checked' or '' %>>
+								<span><%:Auto check-in%></span>
+								<label class="oix-toggle" title="<%:Auto check-in%>">
+									<input type="checkbox" id="oix-checkin-enable" aria-label="<%:Auto check-in%>" onchange="OixCloud.toggleCheckin()" <%= checkin_enabled and 'checked' or '' %>>
 									<span class="oix-toggle-slider"></span>
 								</label>
 							</div>
 							<div class="oix-card-help">
 								<svg class="oc-icon" width="10" height="10"><use href="#oc-icon-help"/></svg>
-								<span><%:Auto check-in for traffic rewards and penalties%></span>
+								<span><%:Auto check-in for traffic rewards%></span>
 							</div>
 						</div>
 						<div class="oix-setting-card">
 							<div class="oix-params-item">
-								<label for="oix-checkin-interval"><%:Checkin Interval%> (<%:Hours%>):</label>
+								<label for="oix-checkin-interval"><%:Check-in interval (hours):%></label>
 								<input type="text" id="oix-checkin-interval" aria-describedby="oix-checkin-interval-help" size="3" value="<%= checkin_interval %>" onblur="OixCloud.saveCheckin()" class="oix-input-num oix-input-ok">
 							</div>
 							<div class="oix-card-help">
 								<svg class="oc-icon" width="10" height="10"><use href="#oc-icon-help"/></svg>
-								<span id="oix-checkin-interval-help"><%:Checkin interval must be between 1 and 720%></span>
+								<span id="oix-checkin-interval-help"><%:Check-in interval must be between 1 and 720 hours%></span>
 							</div>
 						</div>
 						<div class="oix-setting-card">
 							<div class="oix-params-item">
-								<label for="oix-checkin-multiple"><%:Checkin Multiple%>:</label>
+								<label for="oix-checkin-multiple"><%:Check-in multiple:%></label>
 								<input type="text" id="oix-checkin-multiple" aria-describedby="oix-checkin-multiple-help" size="3" value="<%= checkin_multiple %>" onblur="OixCloud.saveCheckin()" oninput="OixCloud.validateMultiple(this)" class="oix-input-num oix-input-ok">
 							</div>
 							<div class="oix-card-help">
 								<svg class="oc-icon" width="10" height="10"><use href="#oc-icon-help"/></svg>
-								<span id="oix-checkin-multiple-help"><%:Multiple Must Be a Positive Integer and No More Than 100%></span>
+								<span id="oix-checkin-multiple-help"><%:Check-in multiple must be a whole number up to 100%></span>
 							</div>
 						</div>
 					</div>

@@ -1992,6 +1992,119 @@ function ocConfirm(options) {
     });
 }
 
+// Touch screens cannot hover, so a title that is the only description of an icon is unreachable
+// there: the first tap shows it and swallows the action, the second one inside the window runs
+// it. Only an information icon takes that first tap; every control acts at once and keeps its
+// title for the desktop hover.
+var OC_TIP_ARM_MS = 5000;
+var ocTouchTip = { el: null, at: 0, box: null, timer: null, media: null };
+
+// A control cannot be recognised by tag alone: the myip unlock ribbon is a span that spends its
+// busy state with the default cursor, yet every tap on it acts. Recording the click binding at
+// registration catches those without a list; nodeType 1 keeps document-level listeners out.
+var OC_CLICKABLE = window.WeakSet ? new WeakSet() : null;
+(function() {
+    if (!OC_CLICKABLE || !window.EventTarget || window.ocClickTracked) return;
+    window.ocClickTracked = true;
+    var proto = EventTarget.prototype, add = proto.addEventListener;
+    proto.addEventListener = function(type, fn, opts) {
+        if (type === 'click' && this && this.nodeType === 1) OC_CLICKABLE.add(this);
+        return add.call(this, type, fn, opts);
+    };
+})();
+
+function ocTouchTipActive() {
+    if (!ocTouchTip.media) ocTouchTip.media = window.matchMedia ? window.matchMedia('(hover: none)') : null;
+    return !!(ocTouchTip.media && ocTouchTip.media.matches);
+}
+
+function ocTouchTipHide() {
+    clearTimeout(ocTouchTip.timer);
+    ocTouchTip.timer = null;
+    if (ocTouchTip.box) ocTouchTip.box.classList.remove('show');
+    if (ocTouchTip.el) ocTouchTip.el.classList.remove('oc-tip-armed');
+    ocTouchTip.el = null;
+}
+
+function ocTouchTipShow(target, text) {
+    var box = ocTouchTip.box;
+    if (!box) {
+        box = ocTouchTip.box = document.createElement('div');
+        box.className = 'oc-touch-tip';
+        document.body.appendChild(box);
+    }
+    box.textContent = text;
+    box.classList.add('show');
+    var rect = target.getBoundingClientRect();
+    var left = rect.left + rect.width / 2 - box.offsetWidth / 2;
+    var top = rect.top - box.offsetHeight - 8;
+    left = Math.max(6, Math.min(left, window.innerWidth - box.offsetWidth - 6));
+    if (top < 6) top = Math.min(rect.bottom + 8, window.innerHeight - box.offsetHeight - 6);
+    box.style.left = Math.round(left) + 'px';
+    box.style.top = Math.round(top) + 'px';
+    target.classList.add('oc-tip-armed');
+    ocTouchTip.timer = setTimeout(ocTouchTipHide, OC_TIP_ARM_MS);
+}
+
+// True when the element answers a tap itself: a control tag, a pointer cursor (inline handlers
+// such as the subscription arrows are not recorded), or a recorded click listener up the tree.
+function ocTouchTipIsControl(host) {
+    var up;
+    if (host.closest('button, label, [role="button"]')) return true;
+    if (window.getComputedStyle && window.getComputedStyle(host).cursor === 'pointer') return true;
+    if (!OC_CLICKABLE) return false;
+    for (up = host; up && up !== document.body; up = up.parentElement) {
+        if (OC_CLICKABLE.has(up)) return true;
+    }
+    return false;
+}
+
+// Answers the element to highlight plus the text to show, or null when this tap should act.
+// An information icon shows its wording only in the title and draws an SVG icon; a status dot,
+// a colour swatch or an image is an indicator and never takes the tap.
+function ocTouchTipLookup(node) {
+    var host = node && node.closest ? node.closest('[title]') : null;
+    if (!host) return null;
+    var text = (host.getAttribute('title') || '').trim();
+    if (!text) return null;
+    // innerText is what the eye sees, so a label hidden at this width still counts as an icon
+    var wording = host.innerText;
+    if (wording === undefined) wording = host.textContent;
+    if ((wording || '').trim()) return null;
+    if (host.tagName.toLowerCase() !== 'svg' && !host.querySelector('svg')) return null;
+    if (ocTouchTipIsControl(host)) return null;
+    return { host: host, text: text };
+}
+
+function ocTouchTipClick(e) {
+    if (!ocTouchTipActive()) return;
+    var hit = ocTouchTipLookup(e.target);
+    var target = hit && hit.host;
+    if (!target) {
+        ocTouchTipHide();
+        return;
+    }
+    if (ocTouchTip.el === target && Date.now() - ocTouchTip.at < OC_TIP_ARM_MS) {
+        ocTouchTipHide();
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    ocTouchTipHide();
+    ocTouchTip.el = target;
+    ocTouchTip.at = Date.now();
+    ocTouchTipShow(target, hit.text);
+}
+
+function ocInitTouchTips() {
+    // pages that embed a template with its own common.js include would bind a second listener
+    if (window.ocTouchTipsBound) return;
+    window.ocTouchTipsBound = true;
+    document.addEventListener('click', ocTouchTipClick, true);
+    window.addEventListener('scroll', ocTouchTipHide, true);
+    window.addEventListener('resize', ocTouchTipHide);
+}
+
 ocInitTheme();
 
 if (document.readyState === 'loading') {
@@ -1999,3 +2112,4 @@ if (document.readyState === 'loading') {
 } else {
     ocInitTabSections();
 }
+ocInitTouchTips();

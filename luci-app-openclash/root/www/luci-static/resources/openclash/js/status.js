@@ -2062,6 +2062,27 @@ var ocLang = window.ocLang || '';
             stream.start();
         },
 
+        // A settings change restarts only a core that is already running; with the plugin
+        // stopped the backend just writes uci, so no line ever reaches the start log and the
+        // caller's "saving" wording would wait for the fallback timeout. Skip the box then.
+        startSettingLog: function(initialMessage, scriptName) {
+            var status = StateManager.current_status || {};
+            if (!status.running) return;
+            this.startLogDisplay(initialMessage, false, scriptName);
+            if (this.stream) this.stream.settingLog = true;
+        },
+
+        // The action answered and the stream saw no line at all: nothing more will be written,
+        // so retire the box instead of leaving the caller's line until the fallback fires. The
+        // check waits a moment because a restart can cut the event stream and its replay lands
+        // on the reconnected one, not on this already-open page.
+        endSettingLog: function() {
+            var self = this;
+            setTimeout(function() {
+                if (self.stream && self.stream.settingLog && !self.stream.hasSession()) self.stopLogDisplay();
+            }, 3000);
+        },
+
         stopLogDisplay: function() {
             if (this.stream) {
                 this.stream.abort();
@@ -2511,6 +2532,7 @@ var ocLang = window.ocLang || '';
 
             XHR.get(endpoint, params, function(x, status) {
                 setTimeout(function() {
+                    LogManager.endSettingLog();
                     self.pendingOperations.delete(operationKey);
                     self.pendingSettings.delete(setting);
                     self.pausedPolls.delete(pollName);
@@ -5496,7 +5518,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_run_mode(value) {
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'init');
+        LogManager.startSettingLog('<%:Saving...%>', 'init');
         return SettingsManager.switchSetting(
             'run_mode',
             value,
@@ -5534,7 +5556,7 @@ var ocLang = window.ocLang || '';
 
         var previous = currentDnsMode;
 
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'init');
+        LogManager.startSettingLog('<%:Saving...%>', 'init');
         setDnsModeUI(value);
         if (DOMCache.dns_fakeip) DOMCache.dns_fakeip.disabled = true;
         if (DOMCache.dns_redirhost) DOMCache.dns_redirhost.disabled = true;
@@ -5552,6 +5574,7 @@ var ocLang = window.ocLang || '';
         }
 
         function finish(success) {
+            LogManager.endSettingLog();
             SettingsManager.pendingOperations.delete(opKey);
             SettingsManager.pendingSettings.delete('dns_mode');
             if (DOMCache.dns_fakeip) DOMCache.dns_fakeip.disabled = false;
@@ -5991,7 +6014,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_oc_setting_oversea(value) {
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'view');
+        LogManager.startSettingLog('<%:Saving...%>', 'view');
         return SettingsManager.switchSetting(
             'oversea',
             value,

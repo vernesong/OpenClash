@@ -146,19 +146,19 @@
       if (btn) btn.disabled = false;
       if (x && x.status === 200 && status && status.result && typeof status.result === 'object') {
         if (status.result.ret == 200 && status.result.data) {
-          ocToast("<%:oixCloud Checkin Successful, Result:%> " + status.result.data.checkin, 'success');
+          ocToast("<%:oixCloud check-in succeeded:%> " + status.result.data.checkin, 'success');
           oixPollRefresh();
         }
         else if (status.result.msg) {
-          ocToast("<%:oixCloud Checkin Failed, Result:%> " + status.result.msg, 'error');
+          ocToast("<%:oixCloud check-in failed:%> " + status.result.msg, 'error');
           if (status.code === 'auth') oixPollRefresh();
         }
         else {
-          ocToast("<%:oixCloud Checkin Failed! Please Check And Try Again...%>", 'error');
+          ocToast("<%:oixCloud check-in failed, please try again later%>", 'error');
         }
       }
       else {
-        ocToast("<%:oixCloud Checkin Failed! Please Check And Try Again...%>", 'error');
+        ocToast("<%:oixCloud check-in failed, please try again later%>", 'error');
       }
     });
   }
@@ -189,7 +189,7 @@
   {
     var rdmdl = Math.floor(Math.random() * 6) + 1;
     if (rdmdl == 1) {
-      oix_it.innerHTML = '<%:Simple & trustworthy%>';
+      oix_it.innerHTML = '<%:Simple and trustworthy%>';
     }
     if (rdmdl == 2) {
       oix_it.innerHTML = '<%:Cross-platform Support%>';

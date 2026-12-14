@@ -1704,6 +1704,7 @@ function action_status()
 	local result = {
 		-- status fields
 		clash = status_data.clash,
+		running = is_running(),
 		daip = status_data.daip,
 		dase = status_data.dase,
 		db_foward_port = status_data.db_foward_port,
@@ -7193,6 +7194,26 @@ local function oix_begin_login(code, state)
 	end)
 end
 
+local function oix_b64url(bytes)
+	return (nixio.bin.b64encode(bytes):gsub("=+$", ""):gsub("%+", "-"):gsub("/", "_"))
+end
+
+-- The panel only wants a PKCE pair and a state in the URL, and the browser brings the code back
+-- on its own, so the sign-in can start without a core. The verifier stays on the router; the
+-- challenge is its SHA-256, which reaches the panel as the base64url of the raw digest.
+local function oix_google_pkce()
+	local handle = io.open("/dev/urandom", "rb")
+	if not handle then return nil end
+	local random = handle:read(64)
+	handle:close()
+	if type(random) ~= "string" or #random ~= 64 then return nil end
+	local verifier = oix_b64url(random:sub(1, 32))
+	local digest = (SYS.exec("printf '%s' " .. UTIL.shellquote(verifier) .. " | sha256sum 2>/dev/null") or ""):match("^(%x+)")
+	if not digest or #digest ~= 64 then return nil end
+	local raw = digest:gsub("%x%x", function(byte) return string.char(tonumber(byte, 16)) end)
+	return oix_b64url(random:sub(33, 64)), verifier, oix_b64url(raw)
+end
+
 local function oix_owns_login(attempt)
 	local flow = json.parse(fs.readfile(OIX_GOOGLE_FLOW) or "")
 	uci:load("openclash")
@@ -7298,17 +7319,49 @@ local function oix_core_get(path, timeout)
 	return response, tonumber(status)
 end
 
-local function oix_wait_loaded()
-	oix_progress("loading", "Loading managed nodes...")
-	local ready = false
-	for _ = 1, 15 do
+-- A slow start is not a failure: geodata and big rule sets keep the core loading well past the
+-- fifteen seconds the old loop allowed. Wait while the unit or a start job is still alive, tick
+-- the elapsed time into the stream (the caller shows it on the button), and answer "did not
+-- start" only once nothing runs any more or the deadline passes.
+local OIX_WAIT_LOADED = 120
+
+local function oix_core_starting()
+	return is_running() or start_log_op_running()
+end
+
+local function oix_wait_core_start()
+	local started = os.time()
+	local reported = -1
+	while os.time() - started < OIX_WAIT_LOADED do
 		local _, status = oix_core_get("/version", 2)
-		if status == 200 then ready = true; break end
+		if status == 200 then return true end
+		if not oix_core_starting() then return false end
+		local elapsed = os.time() - started
+		if elapsed - reported >= 2 then
+			reported = elapsed
+			oix_progress("loading", string.format(luci.i18n.translate("Starting the oixCloud core (%d s)"), elapsed))
+		end
 		nixio.nanosleep(1, 0)
 	end
-	if not ready then return nil, "The oixCloud core did not start" end
-	local body, status = oix_core_get("/providers/proxies/oixCloud", 5)
-	if status ~= 200 then return nil, "Unable to load managed nodes" end
+	return false
+end
+
+-- A sign-in that already succeeded must not turn into "login failed" because the core is
+-- still loading: the caller passes nil, nil, "wait" for both the start timeout and the
+-- node-load timeout so the page can show the signed-in view with a please-wait hint.
+local function oix_wait_loaded()
+	oix_progress("loading", string.format(luci.i18n.translate("Starting the oixCloud core (%d s)"), 0))
+	if not oix_wait_core_start() then return nil, nil, "wait" end
+	oix_progress("loading", "Loading managed nodes...")
+	local body, status
+	local deadline = os.time() + OIX_WAIT_LOADED
+	repeat
+		body, status = oix_core_get("/providers/proxies/oixCloud", 5)
+		if status == 200 then break end
+		if not oix_core_starting() then break end
+		nixio.nanosleep(2, 0)
+	until os.time() >= deadline
+	if status ~= 200 then return nil, nil, "wait" end
 	local ok, provider = pcall(json.parse, body or "")
 	if not ok or type(provider) ~= "table" or type(provider.proxies) ~= "table" or #provider.proxies == 0 then
 		return nil, "No managed nodes were loaded"
@@ -7492,12 +7545,22 @@ local function fetch_oix_sub(token, select_profile, requested)
 	if not saved then return nil, "Unable to save subscription; existing configuration was kept" end
 	if saved.error then return nil, saved.error, saved.code end
 	if not saved.activate then return true, saved.warning end
+	-- The commit above writes the cursor's whole view of the config, so an enable=0 read before
+	-- another page toggled it lands in the file and the restart below answers "now disabled".
+	uci:load("openclash")
+	if uci:get("openclash", "config", "enable") ~= "1" then
+		uci:set("openclash", "config", "enable", "1")
+		if not uci:commit("openclash") then return true, "Configuration was saved, but OpenClash could not start" end
+	end
 	oix_progress("restarting", "Restarting...")
 	if SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1") ~= 0 then
 		return true, "Configuration was saved, but OpenClash could not start"
 	end
-	local loaded, warning = oix_wait_loaded()
+	local loaded, warning, waiting = oix_wait_loaded()
 	if not loaded then
+		if waiting then
+			return true, "Signed in; the oixCloud core is still starting, please wait", "waiting"
+		end
 		return true, string.format(luci.i18n.translate("Configuration was saved, but activation failed: %s"), luci.i18n.translate(warning))
 	end
 	return true, warning
@@ -7620,7 +7683,7 @@ function oix_login()
 	elseif warning then
 		warning = luci.i18n.translate(warning)
 	end
-	stream_line(json.stringify({stage = "done", result = 200, suggest_node_filter = suggest_node_filter, warning = warning}))
+	stream_line(json.stringify({stage = "done", result = 200, suggest_node_filter = suggest_node_filter, waiting = code == "waiting" or nil, warning = warning}))
 end
 
 function oix_google_begin()
@@ -7631,28 +7694,17 @@ function oix_google_begin()
 		HTTP.write_json({error = luci.i18n.translate("Google sign-in is only available when OpenClash is opened from a local network address")})
 		return
 	end
-	local attempt = oix_begin_login()
-	if not attempt then
+	local state, verifier, challenge = oix_google_pkce()
+	local attempt = state and oix_begin_login()
+	if not attempt or not oix_with_google_flow(function()
+		return oix_owns_login(attempt) and oix_write_private(OIX_GOOGLE_FLOW, {state = state, verifier = verifier, expires = os.time() + 600})
+	end) then
 		HTTP.write_json({error = luci.i18n.translate("Unable to start Google sign-in")})
 		return
 	end
-	local ready, core_err = oix_ensure_core()
-	if not ready then
-		HTTP.write_json({error = luci.i18n.translate(core_err)})
-		return
-	end
-	-- the verifier stays on the router; the browser only carries its challenge
-	local grant = fs.oix_cli("google-start", {
-		redirect_uri = origin .. "/luci-static/resources/openclash/oix_google_callback.html"
-	})
-	if not grant or type(grant.url) ~= "string" or type(grant.state) ~= "string" or type(grant.code_verifier) ~= "string"
-		or not oix_with_google_flow(function()
-			return oix_owns_login(attempt) and oix_write_private(OIX_GOOGLE_FLOW, {state = grant.state, verifier = grant.code_verifier, expires = os.time() + 600})
-		end) then
-		HTTP.write_json({error = luci.i18n.translate("Unable to start Google sign-in")})
-		return
-	end
-	HTTP.write_json({state = grant.state, url = grant.url})
+	HTTP.write_json({state = state, url = string.format(
+		"https://oixcloud.com/auth/client/google?client_id=openclash&code_challenge=%s&code_challenge_method=S256&redirect_uri=%s&state=%s",
+		challenge, HTTP.urlencode(origin .. "/luci-static/resources/openclash/oix_google_callback.html"), state)})
 end
 
 -- website pages the plugin links to; the core knows their addresses
@@ -7831,7 +7883,7 @@ function oix_checkin()
 			fs.writefile(path, json.stringify(info))
 			fs.append_log(string.format("%s [Info] oixCloud Checkin Successful, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), tostring(reply.checkin)))
 		elseif reply then
-			info = {msg = oix_cli_error(reply, "oixCloud Checkin Failed! Please Check And Try Again...")}
+			info = {msg = oix_cli_error(reply, "oixCloud check-in failed, please try again later")}
 			fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), tostring(reply.error)))
 		else
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")

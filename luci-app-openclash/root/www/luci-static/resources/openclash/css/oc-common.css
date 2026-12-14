@@ -1204,6 +1204,9 @@ html[data-darkmode="true"] .oc svg {
     transition: opacity var(--transition-fast);
     margin-bottom: 2px;
     border-radius: var(--radius-sm);
+    /* help marks are tapped for their title on touch screens, where only pointer-like
+     * cursors make the tap reach a delegated click listener */
+    cursor: help;
 }
 
 .oc .help-link:hover {
@@ -2676,4 +2679,39 @@ table.cbi-section-table > tbody > tr > td::before {
 /* the runtime-config column of the config merge table is a hidden data source, not a pane */
 tr.oc-merge-td > td.cbi-value:not(.oc-merge-value) {
     display: none !important;
+}
+
+/* Touch tip, driven by ocTouchTipClick() in common.js: a hover-less screen shows the tapped
+ * control's title here instead of running the action. The node lives on <body>, outside .oc,
+ * so the colours are literal and the outline is not scoped either. */
+.oc-touch-tip {
+    position: fixed;
+    z-index: 1000001;
+    max-width: 260px;
+    padding: 6px 9px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #fff;
+    background: rgba(24, 24, 27, 0.94);
+    border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    white-space: pre-line;
+    overflow-wrap: break-word;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.oc-touch-tip.show {
+    opacity: 1;
+}
+
+.oc-tip-armed {
+    outline: 2px solid var(--primary-color, #4a90d9);
+    outline-offset: 1px;
+}
+
+/* the tooltip costs a tap, so the double-tap zoom gesture must not swallow the second one */
+.oc [title] {
+    touch-action: manipulation;
 }

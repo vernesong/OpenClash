@@ -3498,9 +3498,6 @@ msgstr "Archivo de configuración no válido"
 msgid "Failed to load the interface, please refresh the page and try again"
 msgstr "Error al cargar la interfaz, actualiza la página e inténtalo de nuevo"
 
-msgid "New version available"
-msgstr "Nueva versión disponible"
-
 msgid "RAW"
 msgstr "Enlace directo"
 
@@ -3891,7 +3888,7 @@ msgstr "Iniciando sesión..."
 msgid "Logout..."
 msgstr "Cerrando sesión..."
 
-msgid "Checkin..."
+msgid "Check-in..."
 msgstr "Registrando..."
 
 msgid "oixCloud Login Failed"
@@ -3912,7 +3909,7 @@ msgstr "Cerrar sesión en la cuenta"
 msgid "Account Login"
 msgstr "Inicio de sesión de cuenta"
 
-msgid "Simple & trustworthy"
+msgid "Simple and trustworthy"
 msgstr "Simple y confiable"
 
 msgid "Cross-platform Support"
@@ -3963,26 +3960,20 @@ msgstr "inicio de sesión fallido"
 msgid "email or passwd is wrong"
 msgstr "correo electrónico o contraseña incorrectos"
 
-msgid "oixCloud Checkin Failed! Please Check And Try Again..."
-msgstr "¡Fallo al registrar en oixCloud! Inténtalo de nuevo más tarde."
+msgid "oixCloud check-in failed, please try again later"
+msgstr "No se pudo registrar en oixCloud, inténtalo de nuevo más tarde"
 
-msgid "Account Email Address"
+msgid "Account email"
 msgstr "Correo electrónico de la cuenta"
 
 msgid "Account Password"
 msgstr "Contraseña de la cuenta"
-
-msgid "Checkin Multiple"
-msgstr "Multiplicador de registro"
 
 msgid "Node Filter"
 msgstr "Filtro de nodos"
 
 msgid "Review the recommended nodes for your plan on the oixCloud website"
 msgstr "Consulta los nodos recomendados para tu plan en el sitio web de oixCloud"
-
-msgid "Open the oixCloud website to choose the nodes delivered to OpenClash"
-msgstr "Abrir el sitio web de oixCloud para elegir los nodos que recibe OpenClash"
 
 msgid "Loading managed nodes..."
 msgstr "Cargando los nodos administrados..."
@@ -4035,6 +4026,15 @@ msgstr "La actualización de la suscripción falló; se conservó la configuraci
 msgid "Installing oixCloud core and restarting..."
 msgstr "Instalando el núcleo de oixCloud y reiniciando..."
 
+msgid "Starting the oixCloud core (%d s)"
+msgstr "Iniciando el núcleo de oixCloud (%d s)"
+
+msgid "Waiting for Google sign-in..."
+msgstr "Esperando el inicio de sesión con Google..."
+
+msgid "Signed in; the oixCloud core is still starting, please wait"
+msgstr "Sesión iniciada; el núcleo de oixCloud todavía se está iniciando, espere un momento"
+
 msgid "Usage Help"
 msgstr "Ayuda de uso"
 
@@ -4068,11 +4068,20 @@ msgstr "Mi pregunta es:"
 msgid "Copied!"
 msgstr "¡Copiado!"
 
+msgid "oixCloud check-in succeeded:"
+msgstr "Registro en oixCloud correcto:"
+
+msgid "oixCloud check-in failed:"
+msgstr "No se pudo registrar en oixCloud:"
+
 msgid "oixCloud Checkin Successful, Result:"
 msgstr "Registro en oixCloud exitoso, resultado:"
 
 msgid "oixCloud Checkin Failed, Result:"
 msgstr "Fallo al registrar en oixCloud, resultado:"
+
+msgid "oixCloud Checkin Failed! Please Check And Try Again..."
+msgstr "¡Fallo al registrar en oixCloud! Inténtalo de nuevo más tarde."
 
 msgid "Checking backend version..."
 msgstr "Comprobando la versión del backend..."
@@ -4125,31 +4134,31 @@ msgstr "Ingresa la contraseña"
 msgid "Please enter a valid token"
 msgstr "Ingresa un token válido"
 
-msgid "Checkin"
+msgid "Check-in"
 msgstr "Registro"
 
-msgid "Auto Checkin"
+msgid "Auto check-in"
 msgstr "Registro automático"
 
-msgid "Auto check-in for traffic rewards and penalties"
-msgstr "Registro automático para recompensas y penalizaciones de tráfico"
+msgid "Auto check-in for traffic rewards"
+msgstr "Registro automático para obtener recompensas de tráfico"
 
-msgid "Multiple Must Be a Positive Integer and No More Than 100"
-msgstr "Múltiplo: entero positivo, máximo 100"
+msgid "Check-in multiple must be a whole number up to 100"
+msgstr "El múltiplo debe ser un número entero de hasta 100"
 
-msgid "Checkin Interval"
-msgstr "Intervalo de registro"
+msgid "Check-in interval must be between 1 and 720 hours"
+msgstr "El intervalo de registro debe estar entre 1 y 720 horas"
 
-msgid "Hours"
-msgstr "Horas"
+msgid "Check-in interval (hours):"
+msgstr "Intervalo de registro (horas):"
 
-msgid "Checkin interval must be between 1 and 720"
-msgstr "Intervalo de registro: entre 1 y 720"
+msgid "Check-in multiple:"
+msgstr "Multiplicador de registro:"
 
-msgid "Checkin settings saved"
+msgid "Check-in settings saved"
 msgstr "Configuración de registro guardada"
 
-msgid "Failed to save checkin settings, please try again"
+msgid "Failed to save check-in settings, please try again"
 msgstr "Error al guardar, inténtalo de nuevo"
 
 msgid "Network request failed, please check your connection and try again"
@@ -4176,7 +4185,7 @@ msgstr "Error de inicio de sesión en oixCloud:"
 msgid "oixCloud Logout Failed:"
 msgstr "Error de cierre de sesión en oixCloud:"
 
-msgid "Checkin Failed:"
+msgid "Check-in failed:"
 msgstr "Error en el registro:"
 
 msgid "Fetching data..."
@@ -5583,9 +5592,6 @@ msgstr "Detección automática restaurada"
 msgid "Camera"
 msgstr "Cámara"
 
-msgid "Click to set name and icon"
-msgstr "Haga clic para definir nombre e icono"
-
 msgid "Connections"
 msgstr "Conexiones"
 
@@ -5736,18 +5742,6 @@ msgstr "política predeterminada de los dispositivos nuevos"
 msgid "Saved; applies at the next start"
 msgstr "Guardado; se aplica en el próximo inicio"
 
-msgid "All devices default to proxy"
-msgstr "Todos los dispositivos van por el proxy por defecto"
-
-msgid "All devices default to direct"
-msgstr "Todos los dispositivos van directo por defecto"
-
-msgid "Current default is proxy mode"
-msgstr "El modo predeterminado actual es proxy"
-
-msgid "Current default is direct mode"
-msgstr "El modo predeterminado actual es conexión directa"
-
 msgid "Note: routing switches close existing connections"
 msgstr "Nota: al cambiar de ruta se cierran las conexiones existentes"
 
@@ -5784,9 +5778,6 @@ msgstr "Si usa un Access Token creado manualmente, vincule el token actual a una
 msgid "Sign in with Google"
 msgstr "Iniciar sesión con Google"
 
-msgid "Only accounts already registered with oixCloud can sign in with Google"
-msgstr "Solo las cuentas ya registradas en oixCloud pueden iniciar sesión con Google"
-
 msgid "Complete Google sign-in in the pop-up window"
 msgstr "Completa el inicio de sesión con Google en la ventana emergente"
 
@@ -5798,6 +5789,30 @@ msgstr "Este navegador no admite el inicio de sesión con Google"
 
 msgid "Unable to start Google sign-in"
 msgstr "No se pudo iniciar el inicio de sesión con Google"
+
+msgid "Only oixCloud accounts can sign in with Google"
+msgstr "Solo las cuentas de oixCloud pueden usar Google"
+
+msgid "Open the oixCloud website to choose the nodes delivered to OpenClash"
+msgstr "Abre el sitio de oixCloud para elegir los nodos que recibe OpenClash"
+
+msgid "Click to set name and icon"
+msgstr "Haz clic para definir el nombre y el icono"
+
+msgid "Current default is proxy mode"
+msgstr "El modo predeterminado actual es proxy"
+
+msgid "All devices default to proxy"
+msgstr "Todos los dispositivos usan proxy por defecto"
+
+msgid "Current default is direct mode"
+msgstr "El modo predeterminado actual es directo"
+
+msgid "All devices default to direct"
+msgstr "Todos los dispositivos usan conexión directa por defecto"
+
+msgid "New version available"
+msgstr "Nueva versión disponible"
 
 msgid "Google sign-in is only available when OpenClash is opened from a local network address"
 msgstr "El inicio de sesión con Google solo está disponible al abrir OpenClash desde una dirección de red local"
@@ -5850,8 +5865,8 @@ msgstr "br_netfilter: bridge-nf-call-ip6tables se ha puesto en 0 para que TPROXY
 msgid "br_netfilter: Can't Set bridge-nf-call-ip6tables To 0, IPv6 TPROXY For Bridge Traffic May Fail, Run: sysctl -w net.bridge.bridge-nf-call-ip6tables=0 And Restart The Plugin"
 msgstr "br_netfilter: no se puede poner bridge-nf-call-ip6tables en 0; el TPROXY IPv6 del tráfico de puente puede fallar; ejecuta sysctl -w net.bridge.bridge-nf-call-ip6tables=0 y reinicia el plugin"
 
-msgid "oixCloud configuration is active and a node passed the connectivity check"
-msgstr "La configuración de oixCloud está activa y un nodo superó la prueba de conectividad"
+msgid "oixCloud configuration is active and nodes are reachable"
+msgstr "La configuración de oixCloud está activa y los nodos responden"
 
 msgid "Checking node connectivity..."
 msgstr "Comprobando la conectividad de los nodos..."
@@ -5955,8 +5970,8 @@ msgstr "Actualiza el plugin o el núcleo desde esta ventana"
 msgid "Check toolbar"
 msgstr "Barra de comprobación"
 
-msgid "After you sign in, OpenClash sends oixCloud a randomly generated identifier for this router so the website can list it separately and let you sign it out on its own. It cannot be used to sign in."
-msgstr "Al iniciar sesión, OpenClash envía a oixCloud un identificador generado al azar para este router, de modo que el sitio web lo muestre por separado y permita cerrar su sesión de forma individual. El identificador no sirve para iniciar sesión."
+msgid "After you sign in, OpenClash generates a random device identifier and sends it to oixCloud so the site can list and manage your subscribed devices"
+msgstr "Después de iniciar sesión, OpenClash genera un identificador aleatorio del dispositivo y lo envía a oixCloud para que el sitio pueda listar y gestionar los dispositivos de tu suscripción"
 
 msgid "Switch plan"
 msgstr "Cambiar plan"
