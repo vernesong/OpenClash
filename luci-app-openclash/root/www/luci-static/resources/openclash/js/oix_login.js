@@ -21,11 +21,19 @@ var OixCloud = {
     googlePopup: null,
     googleChannel: null,
     googleTimer: null,
+    googleCloseTimer: null,
     origCheckinInterval: window.ocOixBoot.checkinInterval,
     origCheckinMultiple: window.ocOixBoot.checkinMultiple,
 
     init: function() {
         if (this.loggedIn) { this.loadAccountInfo(); this.startPolling(); }
+        var self = this;
+        document.addEventListener('visibilitychange', function() {
+            if (!document.hidden && self.loggedIn) {
+                self.loadAccountInfo();
+                self.startPolling();
+            }
+        });
     },
 
     switchTab: function(tab) {
@@ -69,9 +77,24 @@ var OixCloud = {
         // The opener is kept: without it this page could not close the window once it shows oixcloud.com
         var popup = this.googlePopup = window.open('', '_blank', 'width=520,height=680');
         if (!popup) { OixMsg.show('<%:Allow pop-up windows for this page to sign in with Google%>', 'error'); return; }
-        var self = this;
+        var self = this, session = this.accountSession;
+        self.googleButtons().forEach(function(b) { ocSetBtnBusy(b, true, '<%:Waiting for Google sign-in...%>'); });
+        // A cross-origin navigation can detach the window even while sign-in continues.
+        // Release the UI, but leave the state-checked callback available until expiry.
+        this.googleCloseTimer = setInterval(function() {
+            if (popup !== self.googlePopup) return;
+            try { if (!popup.closed) return; } catch (e) {}
+            self.stopGoogleWait(!!self.googleChannel);
+            OixMsg.hide();
+        }, 500);
+        this.googleTimer = setTimeout(function() {
+            var waiting = self.googlePopup === popup;
+            self.stopGoogleWait();
+            if (waiting && session === self.accountSession) OixMsg.show('<%:Google sign-in timed out, please try again%>', 'error');
+        }, 600000);
         XHR.get(OIX_URLS.googleBegin, {origin: window.location.origin}, function(x, flow) {
             if (popup !== self.googlePopup) return;
+            if (session !== self.accountSession) { self.stopGoogleWait(); return; }
             if (!x || x.status != 200 || !flow || !flow.url || !flow.state) {
                 self.stopGoogleWait();
                 OixMsg.show('<%:oixCloud Login Failed:%> ' + ((flow && flow.error) || '<%:Unable to start Google sign-in%>'), 'error');
@@ -86,19 +109,14 @@ var OixCloud = {
                 return;
             }
             // The callback page on this router relays the one-time code back over this channel
-            self.googleChannel = new BroadcastChannel('openclash-oix-google');
-            self.googleChannel.onmessage = function(event) {
+            var channel = self.googleChannel = new BroadcastChannel('openclash-oix-google');
+            channel.onmessage = function(event) {
+                if (channel !== self.googleChannel || session !== self.accountSession) return;
                 var data = event.data || {};
                 if (data.state !== flow.state || typeof data.code !== 'string') return;
                 self.stopGoogleWait();
                 self.streamLogin({google_code: data.code, google_state: data.state}, self.googleButtons());
             };
-            self.googleTimer = setTimeout(function() {
-                self.stopGoogleWait();
-                OixMsg.show('<%:Google sign-in timed out, please try again%>', 'error');
-            }, 600000);
-            // the button says what the page is waiting for, exactly like the account sign-in does
-            self.googleButtons().forEach(function(b) { ocSetBtnBusy(b, true, '<%:Waiting for Google sign-in...%>'); });
             OixMsg.show('<%:Complete Google sign-in in the pop-up window%>', 'info', 0);
         });
     },
@@ -107,11 +125,16 @@ var OixCloud = {
         return document.querySelectorAll('#oix-login-section .oix-btn-google');
     },
 
-    stopGoogleWait: function() {
-        if (this.googleChannel) { this.googleChannel.close(); this.googleChannel = null; }
-        if (this.googlePopup) { this.googlePopup.close(); this.googlePopup = null; }
-        clearTimeout(this.googleTimer);
-        this.googleTimer = null;
+    stopGoogleWait: function(keepCallback) {
+        clearInterval(this.googleCloseTimer);
+        this.googleCloseTimer = null;
+        if (!keepCallback) {
+            clearTimeout(this.googleTimer);
+            this.googleTimer = null;
+            if (this.googleChannel) { this.googleChannel.close(); this.googleChannel = null; }
+            if (this.googlePopup) { try { this.googlePopup.close(); } catch (e) {} }
+        }
+        this.googlePopup = null;
         this.googleButtons().forEach(function(b) { ocSetBtnBusy(b, false); });
     },
 
@@ -171,57 +194,98 @@ var OixCloud = {
             xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
             var lastIndex = 0, pending = '', finished = false, stage = '';
 
-            // The router restarts OpenClash inside this request, and the restart can cut the
-            // stream before the closing line arrives: the response is then either ended early or
-            // silently blackholed by the firewall window. Neither is a failure — keep the button
-            // on the elapsed time and poll the account until the token answers, which is the real
-            // "the core is up" signal.
-            var settle = function() {
-                if (finished) return;
+            var lastLineAt = Date.now(), recoveryStarted = null, retry;
+            var finish = function() {
                 finished = true;
-                var started = Date.now();
-                var timer = setInterval(function() {
-                    updateBtnText('<%:Starting the oixCloud core (%d s)%>'.replace('%d', Math.round((Date.now() - started) / 1000)));
-                }, 1000);
-                var stop = function() { clearInterval(timer); };
-                var poll = function() {
-                    XHR.get(OIX_URLS.info, null, function(x, status) {
-                        if (session !== self.accountSession) { stop(); return; }
-                        if (x && x.status == 200 && status && status.result && typeof status.result === 'object') {
-                            stop();
-                            onLoginSuccess(false);
-                            return;
-                        }
-                        if (status && status.code === 'auth') {
-                            stop();
-                            onLoginError(status.error || '<%:Sign-in token is invalid or expired, please sign in again%>', 'auth');
-                            return;
-                        }
-                        if (Date.now() - started > 180000) {
-                            stop();
-                            // The sign-in itself succeeded; only the wait for the core ran out. The
-                            // account page is the honest state, and the follow-up poll fills it in
-                            // once the core answers instead of reporting a sign-in failure.
-                            onLoginSuccess(false, '<%:Signed in; the oixCloud core is still starting, please wait%>');
-                            self.pollAccountUntilReady();
-                            return;
-                        }
-                        setTimeout(poll, 2000);
+                clearInterval(watchdog);
+                clearTimeout(retry);
+            };
+            // A fresh login commits the token before downloading. A refresh can
+            // still return the previous plan until the configuration is committed.
+            var signedInOnly = function() {
+                return !loginData.refresh && stage === 'downloading_config';
+            };
+            var signInWarning = '<%:Signed in. Subscription update and node connectivity have not been confirmed%>';
+            var canRecover = function() {
+                return signedInOnly() || stage === 'restarting' || stage === 'loading' || stage === 'checking_connection';
+            };
+            var matchesPlan = function(account) {
+                var plan = loginData.connection_plan;
+                if (!plan) return true;
+                if (account.team_token) return false;
+                if (plan === 'personal') return account.selected_team_member_id === '';
+                return account.selected_team_member_id === plan && Array.isArray(account.teams) &&
+                    account.teams.some(function(team) {
+                        return team && String(team.team_member_id) === plan && team.status === 'active';
                     });
-                };
+            };
+            var unconfirmed = function() {
+                finish();
+                onLoginError('<%:Could not confirm the selected plan. Refresh the page and check your plan%>');
+            };
+            // A silent stream can still deliver a final warning or error. Hold the
+            // account result until EOF, a network error or the recovery deadline.
+            var streamEnded = false, accountStatus;
+            var useAccount = function() {
+                if (accountStatus.code) {
+                    finish();
+                    onLoginError(accountStatus.error || '<%:Server response error, please try again later%>', accountStatus.code);
+                } else if (!matchesPlan(accountStatus.result)) {
+                    unconfirmed();
+                } else {
+                    // Account data can come from disk. Only the final stream line checks connectivity.
+                    finish();
+                    onLoginSuccess(false, signedInOnly() ? signInWarning : '<%:Configuration saved. Node connectivity has not been confirmed%>');
+                }
+            };
+            var poll = function() {
+                XHR.get(OIX_URLS.info, null, function(x, status) {
+                    if (finished || session !== self.accountSession) return;
+                    if (status && (status.code || (x && x.status == 200 && status.result && typeof status.result === 'object'))) {
+                        accountStatus = status;
+                        if (streamEnded) useAccount();
+                    } else {
+                        retry = setTimeout(poll, 2000);
+                    }
+                });
+            };
+            var recover = function(message) {
+                if (finished) return;
+                if (message) streamEnded = true;
+                if (accountStatus) { useAccount(); return; }
+                if (recoveryStarted !== null) return;
+                if (!canRecover()) {
+                    finish();
+                    onLoginError(message);
+                    return;
+                }
+                recoveryStarted = Date.now();
                 poll();
             };
 
-            var lastLineAt = Date.now();
-            // silence during the install phase is normal (a core download prints nothing for a
-            // minute), so the watchdog only arms once the restart stage has been reported
+            // Keep accepting final stream events while polling. The deadline also
+            // releases the button when the account request itself never returns.
             var watchdog = setInterval(function() {
-                if (finished) { clearInterval(watchdog); return; }
-                if (stage !== 'restarting' && stage !== 'loading') return;
-                if (Date.now() - lastLineAt < 10000) return;
-                clearInterval(watchdog);
-                settle();
-            }, 2000);
+                if (session !== self.accountSession) {
+                    finish();
+                    btns.forEach(function(b) { ocSetBtnBusy(b, false); });
+                    return;
+                }
+                if (recoveryStarted === null) {
+                    if (canRecover() && Date.now() - lastLineAt >= 10000) recover();
+                    return;
+                }
+                var elapsed = Date.now() - recoveryStarted;
+                if (elapsed >= 180000 && (streamEnded || Date.now() - lastLineAt >= 180000)) {
+                    if (accountStatus) { useAccount(); return; }
+                    if (loginData.connection_plan) { unconfirmed(); return; }
+                    finish();
+                    onLoginSuccess(false, signedInOnly() ? signInWarning : '<%:Signed in; the oixCloud core is still starting, please wait%>');
+                    self.pollAccountUntilReady();
+                    return;
+                }
+                if (!signedInOnly()) updateBtnText('<%:Starting the oixCloud core (%d s)%>'.replace('%d', Math.round(elapsed / 1000)));
+            }, 1000);
 
             var parseLines = function(text, complete) {
                 pending += text;
@@ -233,11 +297,11 @@ var OixCloud = {
                     try {
                         var obj = JSON.parse(line);
                         if (obj.stage === 'done' && obj.result === 200) {
-                            finished = true;
+                            finish();
                             onLoginSuccess(obj.suggest_node_filter === true, obj.warning);
-                            if (obj.waiting) self.pollAccountUntilReady();
+                            if (obj.waiting && session === self.accountSession) self.pollAccountUntilReady();
                         } else if (obj.stage === 'error') {
-                            finished = true;
+                            finish();
                             onLoginError(obj.result || '<%:oixCloud Login Failed%>', obj.code);
                         } else {
                             stage = obj.stage || stage;
@@ -256,22 +320,12 @@ var OixCloud = {
             };
             xhr.onload = function() {
                 if (finished) return;
-                if (xhr.status !== 200) {
-                    finished = true;
-                    onLoginError('<%:Network request failed, please check your connection and try again%>');
-                    return;
-                }
+                if (xhr.status !== 200) { xhr.onerror(); return; }
                 parseLines(xhr.responseText.substring(lastIndex), true);
-                if (finished) return;
-                if (stage) { settle(); return; }
-                finished = true;
-                onLoginError('<%:Server response error, please try again later%>');
+                recover('<%:Server response error, please try again later%>');
             };
             xhr.onerror = function() {
-                if (finished) return;
-                if (stage) { settle(); return; }
-                finished = true;
-                onLoginError('<%:Network request failed, please check your connection and try again%>');
+                recover('<%:Network request failed, please check your connection and try again%>');
             };
             xhr.send(body);
         };
@@ -337,12 +391,31 @@ var OixCloud = {
         document.getElementById('oix-passwd').value = '';
         document.getElementById('oix-token').value = '';
         document.getElementById('oix-checkin-enable').checked = false;
-        document.getElementById('oix-checkin-interval').value = '1';
-        document.getElementById('oix-checkin-multiple').value = '1';
+        document.getElementById('oix-show-info-page').checked = false;
+        this.origCheckinInterval = document.getElementById('oix-checkin-interval').value = '1';
+        this.origCheckinMultiple = document.getElementById('oix-checkin-multiple').value = '1';
+    },
+
+    usageNow: function() { return Date.now() + (this.usageOffset || 0); },
+    accountDay: function() { return Math.floor((this.usageNow() + 28800000) / 86400000); },
+
+    expireUsage: function() {
+        clearTimeout(this.usageTimer);
+        var now = this.usageNow(), start = this.usageUpdated * 1000;
+        var end = Math.min(start + 900000, (this.usageDay + 1) * 86400000 - 28800000);
+        if (this.usageDay === this.accountDay() && start > 0 && start <= now && now < end) {
+            this.usageTimer = setTimeout(this.expireUsage.bind(this), end - now);
+            return;
+        }
+        ['oix-today-used', 'oix-used', 'oix-unused'].forEach(function(id) {
+            document.getElementById(id).textContent = '--';
+        });
+        if (!this.showUpgrade) document.getElementById('oix-member-usage').textContent = '';
     },
 
     loadAccountInfo: function() {
         var self = this;
+        this.expireUsage();
         var request = ++this.infoRequest;
         XHR.get(OIX_URLS.info, null, function(x, status) {
             if (!self.loggedIn || request !== self.infoRequest) return;
@@ -354,6 +427,7 @@ var OixCloud = {
             } else if (x && x.status == 200 && status && status.result && typeof status.result === 'object') {
                 document.getElementById('oix-cards').classList.remove('oc-hidden');
                 self.renderAccountInfo(status.result);
+                self.startPolling();
                 self.renderAnnouncement(status.result);
             } else {
                 self.clearAccountInfo();
@@ -362,6 +436,8 @@ var OixCloud = {
     },
 
     clearAccountInfo: function() {
+        this.appliedPlan = null;
+        this.announcementKey = null;
         this.showNodeFilter(null);
         document.getElementById('oix-header-plan').textContent = '--';
         document.getElementById('oix-connection-plan').options.length = 0;
@@ -374,6 +450,8 @@ var OixCloud = {
 
     renderAnnouncement: function(result) {
         var announcement = result.announcement;
+        var key = announcement && JSON.stringify([announcement.content_format, announcement.content, announcement.date]);
+        if (key && key === this.announcementKey) return;
         var content = window.OCMarkdown && OCMarkdown.announcementContent &&
             OCMarkdown.announcementContent(announcement);
         if (content) {
@@ -381,6 +459,7 @@ var OixCloud = {
             var body = document.getElementById('oix-announce-body');
             var arrow = document.getElementById('oix-announce-arrow');
             if (el && body) {
+                this.announcementKey = key;
                 el.classList.remove('oc-hidden');
                 body.textContent = '';
                 if (announcement.date) {
@@ -430,6 +509,7 @@ var OixCloud = {
                 }
             }
         } else {
+            this.announcementKey = null;
             var el2 = document.getElementById('oix-announce');
             if (el2) el2.classList.add('oc-hidden');
         }
@@ -448,17 +528,27 @@ var OixCloud = {
                 {label: '<%:Switch plan%>', value: true, kind: 'primary'}
             ]
         }).then(function(ok) {
-            if (ok && self.loggedIn && session === self.accountSession && plan === select.value) {
+            if (ok && self.loggedIn && session === self.accountSession && plan === select.value &&
+                !select.disabled && !select.options[select.selectedIndex].disabled && self.appliedPlan) {
                 self.streamLogin({refresh: '1', connection_plan: plan}, [button]);
             }
         });
     },
 
     renderAccountInfo: function(d) {
+        function display(value) { return value == null || value === '' ? '--' : String(value); }
+        this.usageOffset = typeof d.usage_now === 'number' ? d.usage_now * 1000 - Date.now() : 0;
         var selected = String(d.selected_team_member_id || '');
         var teams = Array.isArray(d.teams) ? d.teams : [];
         var select = document.getElementById('oix-connection-plan');
-        document.getElementById('oix-plans').classList.toggle('oc-hidden', !selected && !teams.length);
+        document.getElementById('oix-plans').classList.toggle('oc-hidden', !selected && !teams.length && !d.team_token);
+        ['oix-connection-label', 'oix-connection-plan', 'oix-switch-plan'].forEach(function(id) {
+            document.getElementById(id).classList.toggle('oc-hidden', !!d.team_token);
+        });
+        // A background refresh can finish while the plan confirmation is open.
+        var applied = d.team_token ? null : selected || 'personal';
+        var pending = applied && applied === this.appliedPlan ? select.value : '';
+        this.appliedPlan = applied;
         select.options.length = 0;
         select.add(new Option('<%:Personal plan%>', 'personal'));
         var current;
@@ -482,24 +572,33 @@ var OixCloud = {
             missing.disabled = true;
             select.add(missing);
         }
-        select.value = selected || 'personal';
+        var available = pending && Array.prototype.some.call(select.options, function(option) {
+            return option.value === pending && !option.disabled;
+        });
+        select.value = available ? pending : selected || 'personal';
         var usage = document.getElementById('oix-member-usage');
         usage.textContent = '';
-        if (selected) {
-            var team = current && current.status === 'active' ? current : {};
+        if (selected || d.team_token) {
+            var team = d.team_token ? d : current && current.status === 'active' ? current : {};
             var member = team.member_usage || {};
-            usage.textContent = '<%:My usage%>: ' + (member.used || '--') + ' · <%:This month%>: ' + (member.month_used || '--');
+            var month = function(day) { return new Date(day * 86400000).toISOString().slice(0, 7); };
+            var currentMonth = typeof d.usage_day === 'number' && month(d.usage_day) === month(this.accountDay());
+            usage.textContent = '<%:My usage%>: ' + display(member.used) + ' · <%:This month%>: ' + (currentMonth ? display(member.month_used) : '--');
         }
-        if (!d.team_supported) usage.textContent = '<%:Update the oixCloud core to use team plans%>';
+        this.showUpgrade = !d.team_token && !d.team_supported && (selected || teams.length);
+        if (this.showUpgrade) usage.textContent = '<%:Update the oixCloud core to use team plans%>';
         document.getElementById('oix-header-plan').textContent = d.plan || '--';
-        document.getElementById('oix-affmoney').textContent = d.aff_money || '--';
+        document.getElementById('oix-affmoney').textContent = display(d.aff_money);
         document.getElementById('oix-plantime').textContent = d.plan_time || '--';
-        document.getElementById('oix-money').textContent = d.money || '--';
-        document.getElementById('oix-integral').textContent = d.integral || '--';
-        document.getElementById('oix-traffic').textContent = d.traffic || '--';
-        document.getElementById('oix-used').textContent = d.used || '--';
-        document.getElementById('oix-unused').textContent = d.unused || '--';
-        document.getElementById('oix-today-used').textContent = d.today_used || '--';
+        document.getElementById('oix-money').textContent = display(d.money);
+        document.getElementById('oix-integral').textContent = display(d.integral);
+        document.getElementById('oix-traffic').textContent = display(d.traffic);
+        document.getElementById('oix-used').textContent = display(d.used);
+        document.getElementById('oix-unused').textContent = display(d.unused);
+        this.usageDay = d.usage_day;
+        this.usageUpdated = d.usage_updated;
+        document.getElementById('oix-today-used').textContent = display(d.today_used);
+        this.expireUsage();
         this.showNodeFilter(d.plan_rank);
     },
 
@@ -532,7 +631,9 @@ var OixCloud = {
 
     toggleInfoPage: function() {
         var on = document.getElementById('oix-show-info-page').checked;
+        var self = this, session = this.accountSession;
         XHR.get(OIX_URLS.save, {show_info_page: on?'1':'0'}, function(x, status) {
+            if (session !== self.accountSession) return;
             if (x && x.status == 200 && status && status.status === 'success') { OixMsg.show('<%:Setting saved%>', 'success', 2000); }
             else {
                 document.getElementById('oix-show-info-page').checked = !on;
@@ -541,9 +642,19 @@ var OixCloud = {
         });
     },
 
-    startPolling: function() { this.stopPolling(); var s=this; this.pollTimer=setInterval(function(){s.loadAccountInfo();},600000); },
+    startPolling: function() {
+        clearTimeout(this.pollTimer);
+        var self = this;
+        var remaining = 86400000 - (this.usageNow() + 28800000) % 86400000;
+        var untilExpiry = (Number(this.usageUpdated) + 900) * 1000 - this.usageNow();
+        this.pollTimer = setTimeout(function() {
+            if (!self.loggedIn) return;
+            if (!document.hidden) self.loadAccountInfo();
+            self.startPolling();
+        }, Math.min(600000, remaining, untilExpiry > 0 ? untilExpiry : 600000));
+    },
     stopPolling: function() {
-        if(this.pollTimer){clearInterval(this.pollTimer);this.pollTimer=null;}
+        if(this.pollTimer){clearTimeout(this.pollTimer);this.pollTimer=null;}
         if(this.readyTimer){clearInterval(this.readyTimer);this.readyTimer=null;}
     },
 
@@ -595,7 +706,9 @@ var OixCloud = {
 
     toggleCheckin: function() {
         var on = document.getElementById('oix-checkin-enable').checked;
+        var self = this, session = this.accountSession;
         XHR.get(OIX_URLS.save, {checkin: on?'1':'0'}, function(x, status) {
+            if (session !== self.accountSession) return;
             if (x && x.status == 200 && status && status.status === 'success') { OixMsg.show('<%:Setting saved%>', 'success', 2000); }
             else {
                 document.getElementById('oix-checkin-enable').checked = !on;
@@ -616,8 +729,9 @@ var OixCloud = {
         var newInterval = String(interval);
         var newMultiple = String(multiple);
         if (newInterval === this.origCheckinInterval && newMultiple === this.origCheckinMultiple) return;
-        var self = this;
+        var self = this, session = this.accountSession;
         XHR.get(OIX_URLS.save, {checkin: on?'1':'0', interval: newInterval, multiple: newMultiple}, function(x, status) {
+            if (session !== self.accountSession) return;
             if (x && x.status == 200 && status && status.status === 'success') {
                 self.origCheckinInterval = newInterval;
                 self.origCheckinMultiple = newMultiple;

@@ -6047,6 +6047,15 @@ msgstr "团队套餐已结束"
 msgid "No available routes"
 msgstr "无可用线路"
 
+msgid "Could not confirm the selected plan. Refresh the page and check your plan"
+msgstr "无法确认所选套餐，请刷新页面并核对当前套餐"
+
+msgid "Signed in. Subscription update and node connectivity have not been confirmed"
+msgstr "已登录，尚未确认订阅更新结果和节点连通性"
+
+msgid "Configuration saved. Node connectivity has not been confirmed"
+msgstr "配置已保存，尚未确认节点连通性"
+
 msgid "Paused"
 msgstr "已暂停"
 

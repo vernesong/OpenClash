@@ -4,29 +4,47 @@
 . /usr/share/openclash/uci.sh
 
 set_lock() {
-   exec 885>"/tmp/lock/openclash_debug.lock" 2>/dev/null
-   flock -x 885 2>/dev/null
-}
-
-del_lock() {
-   flock -u 885 2>/dev/null
-   rm -rf "/tmp/lock/openclash_debug.lock" 2>/dev/null
+   exec 9>"/tmp/lock/openclash_debug.lock" 2>/dev/null
+   flock -n 9 2>/dev/null
 }
 
 ipk_v()
 {
    if [ -x "/bin/opkg" ]; then
-      echo $(rm -f /var/lock/opkg.lock && opkg status "$1" 2>/dev/null |grep 'Version' |awk -F ': ' '{print $2}' 2>/dev/null)
+      echo $(opkg status "$1" 2>/dev/null |grep 'Version' |awk -F ': ' '{print $2}' 2>/dev/null)
    elif [ -x "/usr/bin/apk" ]; then
-      echo $(rm -f /lib/apk/db/lock && apk list "$1" 2>/dev/null |grep 'installed' | grep -oE '\d+(\.\d+)*' | head -1)
+      echo $(apk list "$1" 2>/dev/null |grep 'installed' | grep -oE '\d+(\.\d+)*' | head -1)
    fi
 }
 
-set_lock
+diagnostic_log_summary() {
+   awk '{
+      line = tolower($0)
+      if (line ~ /level=(fatal|panic|error)|\[(fatal|panic|error)\]/) errors++
+      else if (line ~ /level=warn|\[warn(ing)?\]/) warnings++
+      else if (line ~ /level=debug|\[debug\]/) debug++
+      else if (line ~ /level=info|\[info\]/) info++
+      else other++
+   } END {
+      printf "Total=%d Error=%d Warning=%d Info=%d Debug=%d Other=%d\n", NR, errors, warnings, info, debug, other
+   }'
+}
 
-DEBUG_LOG="/tmp/openclash_debug.log"
+diagnostic_file_summary() {
+   if [ -f "$1" ]; then
+      awk 'NF && $1 !~ /^#/ { n++ } END { printf "有效行数 %d\n", n }' "$1"
+   else
+      echo "文件不存在"
+   fi
+}
+
+set_lock || exit 1
+
+umask 077
+DEBUG_LOG=$(mktemp /tmp/openclash_debug.XXXXXX) || exit 1
+trap 'rm -f "$DEBUG_LOG"' EXIT
+trap 'exit 1' HUP INT TERM
 LOGTIME=$(echo $(date "+%Y-%m-%d %H:%M:%S"))
-log_level=$(uci_get_config "log_level")
 enable_custom_dns=$(uci_get_config "enable_custom_dns")
 enable_custom_clash_rules=$(uci_get_config "enable_custom_clash_rules")
 ipv6_enable=$(uci_get_config "ipv6_enable")
@@ -42,9 +60,9 @@ RAW_CONFIG_FILE=$(uci_get_config "config_path")
 CONFIG_FILE="/etc/openclash/$(uci_get_config "config_path" |awk -F '/' '{print $5}' 2>/dev/null)"
 core_model=$(uci_get_config "core_version")
 if [ -x "/bin/opkg" ]; then
-   cpu_model=$(rm -f /var/lock/opkg.lock && opkg status libc 2>/dev/null |grep 'Architecture' |awk -F ': ' '{print $2}' 2>/dev/null)
+   cpu_model=$(opkg status libc 2>/dev/null |grep 'Architecture' |awk -F ': ' '{print $2}' 2>/dev/null)
 elif [ -x "/usr/bin/apk" ]; then
-   cpu_model=$(rm -f /lib/apk/db/lock && apk list libc 2>/dev/null|awk '{print $2}')
+   cpu_model=$(apk list libc 2>/dev/null|awk '{print $2}')
 fi
 core_meta_version=$(/etc/openclash/core/clash_meta -v 2>/dev/null |awk -F ' ' '{print $3}' |head -1 2>/dev/null)
 op_version=$(ipk_v "luci-app-openclash")
@@ -73,12 +91,6 @@ disable_udp_quic=$(uci_get_config "disable_udp_quic")
 lan_ac_mode=$(uci_get_config "lan_ac_mode")
 ipv6_mode=$(uci_get_config "ipv6_mode")
 china_ip6_route=$(uci_get_config "china_ip6_route")
-lan_interface_name=$(uci_get_config "lan_interface_name" || echo "0")
-if [ "$lan_interface_name" = "0" ]; then
-   lan_ip=$(uci -q get network.lan.ipaddr |awk -F '/' '{print $1}' 2>/dev/null || ip address show $(uci -q -p /tmp/state get network.lan.ifname || uci -q -p /tmp/state get network.lan.device) | grep -w "inet"  2>/dev/null |grep -Eo 'inet [0-9\.]+' | awk '{print $2}' |head -1 || ip addr show 2>/dev/null | grep -w 'inet' | grep 'global' | grep 'brd' | grep -Eo 'inet [0-9\.]+' | awk '{print $2}' | head -n 1)
-else
-   lan_ip=$(ip address show $lan_interface_name | grep -w "inet"  2>/dev/null |grep -Eo 'inet [0-9\.]+' | awk '{print $2}' |head -1)
-fi
 dnsmasq_default_resolvfile=$(uci_get_config "default_resolvfile")
 
 if [ -z "$RAW_CONFIG_FILE" ] || [ ! -f "$RAW_CONFIG_FILE" ]; then
@@ -175,8 +187,12 @@ $(cat /proc/meminfo 2>/dev/null | grep -E '^(MemTotal|MemAvailable|SwapTotal|Swa
 ### Dnsmasq 配置
 
 \`\`\`bash
-# uci show dhcp.@dnsmasq[0]
-$(uci show dhcp.@dnsmasq[0] 2>/dev/null)
+# Dnsmasq 数值设置
+$(for opt in noresolv localservice rebind_protection filter_aaaa cachesize port; do
+   value=$(uci -q get "dhcp.@dnsmasq[0].$opt")
+   case "$value" in ''|*[!0-9]*) continue ;; esac
+   printf '%s=%s\n' "$opt" "$value"
+done)
 \`\`\`
 EOF
 
@@ -293,8 +309,9 @@ $(ls -lh /etc/openclash/Country.mmdb /etc/openclash/GeoIP.dat /etc/openclash/Geo
 ## 冲突插件检测
 
 \`\`\`bash
-# ps | grep -E 'passwall|ssr-plus|bypass|helloworld'
-$(ps | grep -E 'passwall|ssr-plus|bypass|helloworld' | grep -v grep 2>/dev/null || echo "未检测到冲突插件")
+# 仅显示匹配到的插件名
+$(ps | awk '!/awk/ {for (i=1;i<=NF;i++) if (match($i,/passwall|ssr-plus|bypass|helloworld/)) seen[substr($i,RSTART,RLENGTH)]=1}
+   END {for (plugin in seen) {print plugin; found=1} if (!found) print "未检测到冲突插件"}')
 \`\`\`
 EOF
 
@@ -304,8 +321,8 @@ cat >> "$DEBUG_LOG" <<-EOF
 
 | 设置项 | 值 |
 |--------|----|
-| 当前配置文件 | $RAW_CONFIG_FILE |
-| 启动配置文件 | $CONFIG_FILE |
+| 当前配置文件 | $([ -f "$RAW_CONFIG_FILE" ] && echo 存在 || echo 不存在) |
+| 启动配置文件 | $([ -f "$CONFIG_FILE" ] && echo 存在 || echo 不存在) |
 | 运行模式 | $en_mode |
 | TUN/混合标记 | $(case "$en_mode_tun" in 1) echo "全TUN";; 2) echo "混合";; *) echo "未启用";; esac) |
 | 默认代理模式 | $proxy_mode |
@@ -346,14 +363,14 @@ cat >> "$DEBUG_LOG" <<-EOF
 
 \`\`\`bash
 # crontab -l | grep -i openclash
-$(crontab -l 2>/dev/null | grep -i openclash || echo "无 OpenClash 相关 cron 任务")
+$(crontab -l 2>/dev/null | awk 'tolower($0) ~ /openclash/ && $1 !~ /^#/ {n++} END {print "任务数量", n+0}')
 \`\`\`
 
 ## 覆写模块设置
 
 \`\`\`bash
-# uci show openclash.@overwrite[0]
-$(uci -q show openclash.@overwrite[0])
+# 覆写选项数量
+$(uci -q show 'openclash.@overwrite[0]' | awk '/^openclash\.@overwrite\[0\]\./ {n++} END {print "选项数量", n+0}')
 \`\`\`
 
 EOF
@@ -364,9 +381,9 @@ cat >> "$DEBUG_LOG" <<-EOF
 ## 自定义规则 一 （优先匹配）
 
 \`\`\`bash
-# cat /etc/openclash/custom/openclash_custom_rules.list
+# diagnostic_file_summary /etc/openclash/custom/openclash_custom_rules.list
 EOF
-cat /etc/openclash/custom/openclash_custom_rules.list >> "$DEBUG_LOG"
+diagnostic_file_summary /etc/openclash/custom/openclash_custom_rules.list >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -374,9 +391,9 @@ cat >> "$DEBUG_LOG" <<-EOF
 ## 自定义规则 二 （扩展匹配）
 
 \`\`\`bash
-# cat /etc/openclash/custom/openclash_custom_rules_2.list
+# diagnostic_file_summary /etc/openclash/custom/openclash_custom_rules_2.list
 EOF
-cat /etc/openclash/custom/openclash_custom_rules_2.list >> "$DEBUG_LOG"
+diagnostic_file_summary /etc/openclash/custom/openclash_custom_rules_2.list >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -388,19 +405,23 @@ cat >> "$DEBUG_LOG" <<-EOF
 ## 配置文件
 
 \`\`\`yaml
-# ruby_read [config] (filtered: without proxies/proxy-providers)
+# 配置摘要，仅保留开关、端口与项目数量
 EOF
-if [ -f "$CONFIG_FILE" ]; then
-   ruby_read "$CONFIG_FILE" ".select {|x| 'proxies' != x and 'proxy-providers' != x }.to_yaml" 2>/dev/null >> "$DEBUG_LOG"
-else
-   ruby_read "$RAW_CONFIG_FILE" ".select {|x| 'proxies' != x and 'proxy-providers' != x }.to_yaml" 2>/dev/null >> "$DEBUG_LOG"
-fi
+summary_config="$CONFIG_FILE"
+[ -f "$summary_config" ] || summary_config="$RAW_CONFIG_FILE"
+ruby_read "$summary_config" ".each_with_object({}) { |(k,v),out|
+  if %w[ipv6 allow-lan unified-delay tcp-concurrent].include?(k) && [true,false].include?(v)
+    out[k] = v
+  elsif %w[port socks-port mixed-port tproxy-port redir-port].include?(k) && Integer === v
+    out[k] = v
+  elsif %w[proxies proxy-groups proxy-providers rules rule-providers listeners].include?(k) && (Array === v || Hash === v)
+    out[k + '-count'] = v.size
+  end
+}.to_yaml" 2>/dev/null >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
 EOF
-
-sed -i '/^ \{0,\}secret:/d' "$DEBUG_LOG" 2>/dev/null
 
 #custom overwrite
 cat >> "$DEBUG_LOG" <<-EOF
@@ -408,9 +429,9 @@ cat >> "$DEBUG_LOG" <<-EOF
 ## 自定义覆写设置
 
 \`\`\`bash
-# cat /etc/openclash/custom/openclash_custom_overwrite.sh
+# diagnostic_file_summary /etc/openclash/custom/openclash_custom_overwrite.sh
 EOF
-cat /etc/openclash/custom/openclash_custom_overwrite.sh >> "$DEBUG_LOG" 2>/dev/null
+diagnostic_file_summary /etc/openclash/custom/openclash_custom_overwrite.sh >> "$DEBUG_LOG" 2>/dev/null
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -422,9 +443,9 @@ cat >> "$DEBUG_LOG" <<-EOF
 ## 自定义防火墙设置
 
 \`\`\`bash
-# cat /etc/openclash/custom/openclash_custom_firewall_rules.sh
+# diagnostic_file_summary /etc/openclash/custom/openclash_custom_firewall_rules.sh
 EOF
-cat /etc/openclash/custom/openclash_custom_firewall_rules.sh >> "$DEBUG_LOG" 2>/dev/null
+diagnostic_file_summary /etc/openclash/custom/openclash_custom_firewall_rules.sh >> "$DEBUG_LOG" 2>/dev/null
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -727,10 +748,10 @@ cat >> "$DEBUG_LOG" <<-EOF
 ## 网络接口状态
 
 \`\`\`bash
-# ip link show && ip addr show | grep -E 'inet |utun'
+# 接口和地址数量
 EOF
-ip link show >> "$DEBUG_LOG" 2>/dev/null
-ip addr show | grep -E 'inet |utun' >> "$DEBUG_LOG" 2>/dev/null
+ip link show 2>/dev/null | awk '/^[0-9]+:/ {n++; if (/state UP/) up++} END {printf "Interfaces=%d Up=%d\n", n, up}' >> "$DEBUG_LOG"
+ip addr show 2>/dev/null | awk '$1=="inet" {v4++} $1=="inet6" {v6++} END {printf "IPv4=%d IPv6=%d\n", v4, v6}' >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -767,7 +788,7 @@ cat >> "$DEBUG_LOG" <<-EOF
 
 \`\`\`bash
 EOF
-echo $dnsmasq_default_resolvfile >> "$DEBUG_LOG"
+if [ -s "$dnsmasq_default_resolvfile" ]; then echo "已配置"; else echo "无有效文件"; fi >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -779,9 +800,9 @@ cat >> "$DEBUG_LOG" <<-EOF
 ### /tmp/resolv.conf.auto
 
 \`\`\`bash
-# cat /tmp/resolv.conf.auto
+# DNS 服务器数量
 EOF
-cat /tmp/resolv.conf.auto >> "$DEBUG_LOG"
+awk '$1=="nameserver" {n++} END {print "nameservers", n+0}' /tmp/resolv.conf.auto >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -794,9 +815,9 @@ cat >> "$DEBUG_LOG" <<-EOF
 ### /tmp/resolv.conf.d/resolv.conf.auto
 
 \`\`\`bash
-# cat /tmp/resolv.conf.d/resolv.conf.auto
+# DNS 服务器数量
 EOF
-cat /tmp/resolv.conf.d/resolv.conf.auto >> "$DEBUG_LOG"
+awk '$1=="nameserver" {n++} END {print "nameservers", n+0}' /tmp/resolv.conf.d/resolv.conf.auto >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -810,7 +831,7 @@ cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`bash
 # curl -SsI -m 5 www.baidu.com
 EOF
-curl -SsI -m 5 www.baidu.com >> "$DEBUG_LOG" 2>/dev/null
+curl -SsI -m 5 www.baidu.com -o /dev/null -w 'HTTP %{http_code} (%{time_total}s)\n' >> "$DEBUG_LOG" 2>/dev/null
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -824,7 +845,7 @@ cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`bash
 # curl -SsIL -m 3 --retry 2 $LICENSE_URL
 EOF
-curl -SsIL -m 3 --retry 2 "$LICENSE_URL" >> "$DEBUG_LOG" 2>/dev/null
+curl -SsIL -m 3 --retry 2 "$LICENSE_URL" -o /dev/null -w 'HTTP %{http_code} (%{time_total}s)\n' >> "$DEBUG_LOG" 2>/dev/null
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -835,10 +856,10 @@ cat >> "$DEBUG_LOG" <<-EOF
 
 ## Mihomo API 健康检查
 
-\`\`\`json
+\`\`\`text
 # curl -Ss -m 3 -H "Authorization: Bearer [password]" http://127.0.0.1:[cn_port]/version
 EOF
-curl -Ss -m 3 -H "Authorization: Bearer ${da_password}" http://127.0.0.1:${cn_port}/version >> "$DEBUG_LOG" 2>/dev/null
+curl -Ss -m 3 -H "Authorization: Bearer ${da_password}" http://127.0.0.1:${cn_port}/version -o /dev/null -w 'HTTP %{http_code} (%{time_total}s)\n' >> "$DEBUG_LOG" 2>/dev/null
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
@@ -847,46 +868,38 @@ fi
 
 cat >> "$DEBUG_LOG" <<-EOF
 
-## 最近运行日志 (切换为Debug模式)
+## 最近 100 行运行日志统计
 
 \`\`\`bash
-# tail -n 100 /tmp/openclash.log
+# 按日志级别统计
 EOF
 
-if pidof clash >/dev/null && [ "$log_level" != "debug" ]; then
-   curl -SsL -m 3 --retry 2 -H "Content-Type: application/json" -H "Authorization: Bearer ${da_password}" -XPATCH http://${lan_ip}:${cn_port}/configs -d '{"log-level": "debug"}' >/dev/null
-   sleep 10
-fi
-
-tail -n 100 "/tmp/openclash.log" >> "$DEBUG_LOG" 2>/dev/null
+tail -n 100 "/tmp/openclash.log" 2>/dev/null | diagnostic_log_summary >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
 
 EOF
-if pidof clash >/dev/null && [ "$log_level" != "debug" ]; then
-   curl -SsL -m 3 --retry 2 -H "Content-Type: application/json" -H "Authorization: Bearer ${da_password}" -XPATCH http://${lan_ip}:${cn_port}/configs -d '{"log-level": "'"$log_level"'"}' >/dev/null
-fi
-
 cat >> "$DEBUG_LOG" <<-EOF
 
-## 活动连接信息
+## 活动连接统计
 
 \`\`\`bash
 # openclash_debug_getcon.lua
 EOF
-/usr/share/openclash/openclash_debug_getcon.lua
+/usr/share/openclash/openclash_debug_getcon.lua >> "$DEBUG_LOG"
 echo "" >> "$DEBUG_LOG"
 cat >> "$DEBUG_LOG" <<-EOF
 \`\`\`
 EOF
 
-sed -i -E 's/(([0-9]{1,3}\.){2})[0-9]{1,3}\.[0-9]{1,3}/\1*\.*/g' "$DEBUG_LOG" 2>/dev/null
+sed -i -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/[MAC]/g' "$DEBUG_LOG" 2>/dev/null || exit 1
+sed -i -E 's/(([0-9]{1,3}\.){2})[0-9]{1,3}\.[0-9]{1,3}/\1*\.*/g' "$DEBUG_LOG" 2>/dev/null || exit 1
 
-sed -i -E 's/::[0-9a-fA-F]{1,4}:(([0-9]{1,3}\.){3}[0-9]{1,3})/::*:\1/g' "$DEBUG_LOG" 2>/dev/null
-sed -i -E 's/([0-9a-fA-F]{1,4}):[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){3}/\1:*:*:*:*\2/g' "$DEBUG_LOG" 2>/dev/null
-sed -i -E 's/([0-9a-fA-F]{1,4})(:[0-9a-fA-F]{1,4}){0,5}::([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?/\1:*::*/g' "$DEBUG_LOG" 2>/dev/null
+sed -i -E 's/::[0-9a-fA-F]{1,4}:(([0-9]{1,3}\.){3}[0-9]{1,3})/::*:\1/g' "$DEBUG_LOG" 2>/dev/null || exit 1
+sed -i -E 's/([0-9a-fA-F]{1,4}):[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){3}/\1:*:*:*:*\2/g' "$DEBUG_LOG" 2>/dev/null || exit 1
+sed -i -E 's/([0-9a-fA-F]{1,4})(:[0-9a-fA-F]{1,4}){0,5}::([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?/\1:*::*/g' "$DEBUG_LOG" 2>/dev/null || exit 1
 
-sed -i 's/Downloading URL【[^】]*】/Downloading URL【*】/g' "$DEBUG_LOG" 2>/dev/null
+sed -i 's/Downloading URL【[^】]*】/Downloading URL【*】/g' "$DEBUG_LOG" 2>/dev/null || exit 1
 
-del_lock
+mv -f "$DEBUG_LOG" /tmp/openclash_debug_summary.log || exit 1

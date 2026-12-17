@@ -1422,6 +1422,7 @@ end
 function action_toolbar_show()
 	local pid = proc_find_core_pid()
 	local connection, up_total, down_total = "0", "0", "0"
+	local sample_valid = false
 	local mem, cpu_ticks = 0, 0
 	local load_avg = "0"
 	local cpu_count = proc_cpu_count()
@@ -1433,8 +1434,11 @@ function action_toolbar_show()
 		-- the totals are cumulative, the page turns two samples into the current rate
 		local connections_raw = core_api_get("/connections")
 		local connections = connections_raw and json.parse(connections_raw) or nil
-		if connections and connections.connections then
-			connection = #(connections.connections)
+		if type(connections) == "table" and type(connections.uploadTotal) == "number"
+			and type(connections.downloadTotal) == "number" and connections.uploadTotal >= 0
+			and connections.downloadTotal >= 0 then
+			connection = type(connections.connections) == "table" and #connections.connections or 0
+			sample_valid = true
 			up_total = connections.uploadTotal
 			down_total = connections.downloadTotal
 		end
@@ -1451,6 +1455,7 @@ function action_toolbar_show()
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
+		sample_valid = sample_valid,
 		connections = connection,
 		up_total = up_total,
 		down_total = down_total,
@@ -2361,7 +2366,8 @@ end
 function action_del_log()
 	local log_type = HTTP.formvalue("type")
 	if log_type == "debug" then
-		SYS.exec(": > /tmp/openclash_debug.log")
+		fs.unlink("/tmp/openclash_debug_summary.log")
+		fs.unlink("/tmp/openclash_debug.log")
 	else
 		SYS.exec(": > /tmp/openclash.log")
 	end
@@ -2400,33 +2406,28 @@ end
 
 function action_gen_debug_logs()
 	HTTP.prepare_content("text/plain; charset=utf-8")
-	local logfile = "/tmp/openclash_debug.log"
-
-	local cmd = string.format(
-		"logfile='%s'; : > \"$logfile\"; " ..
-		"/usr/share/openclash/openclash_debug.sh >/dev/null 2>&1 & DEBUG_PID=$!; " ..
-		"bytes=0; elapsed=0; while true; do " ..
-		"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
-		"if [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
-		"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
-		"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
-		"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
-		"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
-		"fi; elapsed=0; fi; " ..
-		"if ! kill -0 $DEBUG_PID 2>/dev/null; then " ..
-		"exit 0; " ..
-		"fi; sleep 1; elapsed=$((elapsed + 1)); " ..
-		"if [ $elapsed -ge 60 ]; then exit 0; fi; done",
-		logfile
-	)
+	local cmd = "/usr/share/openclash/openclash_debug.sh >/dev/null 2>&1 & DEBUG_PID=$!; " ..
+		"elapsed=0; while kill -0 $DEBUG_PID 2>/dev/null; do " ..
+		"if [ $elapsed -ge 60 ]; then kill $DEBUG_PID 2>/dev/null; wait $DEBUG_PID 2>/dev/null; exit 1; fi; " ..
+		"sleep 1; elapsed=$((elapsed + 1)); done; " ..
+		"wait $DEBUG_PID && exec cat /tmp/openclash_debug_summary.log"
 	local reader = ltn12_popen(cmd)
-	if not reader then return end
-	stream_reader_lines(reader, stream_line)
+	if not reader then
+		HTTP.status(500, "Report generation failed")
+		return
+	end
+
+	local received = false
+	stream_reader_lines(reader, function(line)
+		received = true
+		stream_line(line)
+	end)
 	reader.kill()
+	if not received then HTTP.status(500, "Report generation failed") end
 end
 
 function action_get_debug_logs()
-	local logfile = "/tmp/openclash_debug.log"
+	local logfile = "/tmp/openclash_debug_summary.log"
 	if not fs.access(logfile) then
 		return
 	end
@@ -7981,6 +7982,10 @@ local function oix_plan_view(data, seat)
 			end
 		end
 	end
+	if data.team_token == true then
+		data.today_used = type(data.member_usage) == "table" and data.member_usage.today_used or nil
+		return
+	end
 	if seat == "" then return end
 	local pool = selected and selected.pool or {}
 	local usage = selected and selected.member_usage or {}
@@ -7990,6 +7995,10 @@ local function oix_plan_view(data, seat)
 	data.traffic, data.used, data.unused = pool.traffic, pool.used, pool.unused
 	data.today_used = usage.today_used
 	return selected ~= nil
+end
+
+local function oix_usage_day(seconds)
+	return math.floor((seconds + 28800) / 86400)
 end
 
 function oix_info()
@@ -8004,25 +8013,32 @@ function oix_info()
 		if oix_valid_token(token) then
 			local cached = fs.readfile(path)
 			info = cached and json.parse(cached)
-			cached_at = fs.mtime(path) or 0
+			cached_at = info and tonumber(info.usage_updated) or 0
 		end
 		return true
 	end)
 	if not loaded then
 		code = "storage"
 	elseif oix_valid_token(token) then
-		if not info or os.time() - cached_at > 900 then
+		local requested = os.time()
+		local day = oix_usage_day(requested)
+		if not info or info.usage_day ~= day or requested < cached_at or cached_at <= 0 or requested - cached_at >= 900 then
 			local reply = oix_ensure_core(false, true) and fs.oix_cli("info", {token = token})
 			if reply and reply.code == "auth" then
 				if oix_clear_account(token) then code, message = "auth", reply.error end
 				info = nil
 			elseif not oix_with_google_flow(function()
 				if not oix_same_plan(token, seat) then return false end
+				if reply and reply.code == "team_unavailable" then
+					fs.unlink(path)
+					info, code, message = nil, reply.code, reply.error
+					return true
+				end
 				if reply and reply.information then
 					fresh = true
-					info = {ret = 200, data = reply.information}
+					info = {ret = 200, data = reply.information, usage_day = day, usage_updated = requested}
 				elseif reply and reply.code == "rejected" then
-					info = {msg = reply.error}
+					info = {msg = reply.error, usage_day = day, usage_updated = requested}
 				else
 					return true
 				end
@@ -8035,6 +8051,23 @@ function oix_info()
 		if info and info.ret == 200 and info.data then
 			result = info.data
 			local active = oix_plan_view(result, seat)
+			result.usage_day = info.usage_day
+			local now = os.time()
+			local updated = tonumber(info.usage_updated) or 0
+			result.usage_updated = updated
+			result.usage_now = now
+			if info.usage_day ~= oix_usage_day(now) or updated <= 0 or now < updated or now - updated >= 900 then
+				local function clear_usage(t)
+					if type(t) ~= "table" then return end
+					t.today_used, t.used, t.unused, t.member_used, t.month_used = nil, nil, nil, nil, nil
+					t.member_usage = nil
+					if type(t.pool) == "table" then t.pool.used, t.pool.unused = nil, nil end
+				end
+				clear_usage(result)
+				if type(result.teams) == "table" then
+					for _, team in ipairs(result.teams) do clear_usage(team) end
+				end
+			end
 			if fresh and active == false and type(result.teams) == "table" and is_running() then
 				oix_with_google_flow(function()
 					if oix_same_plan(token, seat) then
@@ -8071,15 +8104,15 @@ function oix_checkin()
 			info = {msg = reply.error}
 		elseif not ready then
 			info = {msg = luci.i18n.translate(core_err)}
-			fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), core_err))
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
 		elseif reply and not reply.error and reply.checkin then
 			info = {ret = 200, data = {checkin = reply.checkin}}
 			fs.unlink("/tmp/oix_info")
-			fs.writefile(path, json.stringify(info))
-			fs.append_log(string.format("%s [Info] oixCloud Checkin Successful, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), tostring(reply.checkin)))
+			fs.writefile(path, "1")
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Successful")
 		elseif reply then
 			info = {msg = oix_cli_error(reply, "oixCloud check-in failed, please try again later")}
-			fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), tostring(reply.error)))
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
 		else
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")
 		end

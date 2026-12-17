@@ -6039,6 +6039,15 @@ msgstr "Plan de equipo finalizado"
 msgid "No available routes"
 msgstr "Sin rutas disponibles"
 
+msgid "Could not confirm the selected plan. Refresh the page and check your plan"
+msgstr "No se pudo confirmar el plan seleccionado. Actualice la página y compruebe su plan"
+
+msgid "Signed in. Subscription update and node connectivity have not been confirmed"
+msgstr "Sesión iniciada. No se han confirmado la actualización de la suscripción ni la conectividad de los nodos"
+
+msgid "Configuration saved. Node connectivity has not been confirmed"
+msgstr "Configuración guardada. No se ha confirmado la conectividad de los nodos"
+
 msgid "Paused"
 msgstr "En pausa"
 

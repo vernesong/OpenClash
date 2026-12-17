@@ -2321,6 +2321,7 @@ var ocLang = window.ocLang || '';
         retryCount: 0,
         maxRetries: 3,
         isEnabled: false,
+        generation: 0,
         lastTotals: null,
         lastTime: 0,
 
@@ -2334,6 +2335,8 @@ var ocLang = window.ocLang || '';
         ],
 
         resetStats: function() {
+            StatsChart.totals = { up: null, down: null };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
             for (var i = 0; i < this.ZERO_STATS.length; i++) {
                 var item = this.ZERO_STATS[i];
                 var el = document.getElementById(item.id);
@@ -2350,6 +2353,9 @@ var ocLang = window.ocLang || '';
 
         stop: function() {
             this.isEnabled = false;
+            this.generation++;
+            this.lastTotals = null;
+            this.lastTime = 0;
             if (this.pollTimer) {
                 clearTimeout(this.pollTimer);
                 this.pollTimer = null;
@@ -2359,8 +2365,9 @@ var ocLang = window.ocLang || '';
         poll: function() {
             if (!this.isEnabled) return;
 
-            var self = this;
-            StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "toolbar_show")%>', function(x, status) {
+            var self = this, generation = this.generation;
+            XHR.get('<%=url("admin", "services", "openclash", "toolbar_show")%>', null, function(x, status) {
+                if (!self.isEnabled || generation !== self.generation) return;
                 if (x && x.status == 200 && x.responseText != "" && status) {
                     self.retryCount = 0;
                     self.updateNetworkStats(status);
@@ -2373,16 +2380,20 @@ var ocLang = window.ocLang || '';
                         self.poll();
                     }, self.pollInterval);
                 }
-            }, true);
+            });
         },
 
         updateNetworkStats: function(status) {
-            var upTotal = Number(status && status.up_total);
-            var downTotal = Number(status && status.down_total);
+            if (!status || status.sample_valid !== true ||
+                !Number.isFinite(status.up_total) || status.up_total < 0 ||
+                !Number.isFinite(status.down_total) || status.down_total < 0) {
+                this.handleError();
+                return;
+            }
+            var upTotal = status.up_total;
+            var downTotal = status.down_total;
             var mem = Number(status && status.mem);
             var connections = Number(status && status.connections);
-            if (!isFinite(upTotal)) upTotal = 0;
-            if (!isFinite(downTotal)) downTotal = 0;
             if (!isFinite(mem)) mem = 0;
             if (!isFinite(connections)) connections = 0;
             // the totals are cumulative, two samples give the average rate since the last poll
@@ -2407,6 +2418,8 @@ var ocLang = window.ocLang || '';
             ];
 
             StateManager.batchUpdateDOM(updates);
+            StatsChart.totals = { up: upTotal, down: downTotal };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
             StatsChart.feed("up", up / 1048576);
             StatsChart.feed("down", down / 1048576);
             StatsChart.feed("mem", mem / 1048576);
@@ -2417,11 +2430,13 @@ var ocLang = window.ocLang || '';
             this.retryCount = 0;
             this.lastTotals = null;
             this.lastTime = 0;
-            this.resetStats();
-            StatsChart.feed("up", 0);
-            StatsChart.feed("down", 0);
-            StatsChart.feed("mem", 0);
-            StatsChart.feed("conn", 0);
+            StatsChart.totals = { up: null, down: null };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
+            ['up', 'down', 'mem', 'conn'].forEach(function(key) { StatsChart.feed(key, null); });
+            this.ZERO_STATS.forEach(function(item) {
+                var el = document.getElementById(item.id);
+                if (el) el.innerHTML = ocStatHtml('--');
+            });
         },
 
         setPollInterval: function(interval) {
@@ -3132,6 +3147,7 @@ var ocLang = window.ocLang || '';
         },
 
         formatLegendValue: function(key, val) {
+            if (val == null) return '--';
             if (key === 'mem') return Math.round(val) + ' MB';
             if (key === 'cpu' || key === 'load') return ocFormatOneDecimal(val) + ' %';
             if (key === 'conn') return String(Math.round(val));
@@ -3143,11 +3159,11 @@ var ocLang = window.ocLang || '';
                 var upEl = document.getElementById('legend_val_uptotal');
                 var downEl = document.getElementById('legend_val_downtotal');
                 if (upEl) {
-                    var upText = this.totals.up != null ? bytesToSize(this.totals.up) : '0 KB';
+                    var upText = this.totals.up != null ? bytesToSize(this.totals.up) : '--';
                     if (upEl.textContent !== upText) upEl.textContent = upText;
                 }
                 if (downEl) {
-                    var downText = this.totals.down != null ? bytesToSize(this.totals.down) : '0 KB';
+                    var downText = this.totals.down != null ? bytesToSize(this.totals.down) : '--';
                     if (downEl.textContent !== downText) downEl.textContent = downText;
                 }
                 return;
@@ -5649,7 +5665,7 @@ var ocLang = window.ocLang || '';
             }
         ];
         StateManager.batchUpdateDOM(updates);
-        StatsChart.totals = { up: data.uploadTotal || null, down: data.downloadTotal || null };
+        StatsChart.totals = { up: data.uploadTotal == null ? null : data.uploadTotal, down: data.downloadTotal == null ? null : data.downloadTotal };
         if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
         StatsChart.feed("conn", data.connections ? Object.keys(data.connections).length : 0);
     }
