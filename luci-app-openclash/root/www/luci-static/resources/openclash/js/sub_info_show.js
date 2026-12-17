@@ -209,7 +209,7 @@
 
     function storeSubInfo(inst, data) {
         var save = function() {
-            localStorage.setItem('sub_info_' + inst.filename, JSON.stringify(data));
+            localStorage.setItem('oc_sub_info_by_file_' + inst.file, JSON.stringify(data));
         };
         (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(save);
     }
@@ -218,11 +218,11 @@
         if (inst.timer) clearTimeout(inst.timer);
 
         if (force) {
-            localStorage.removeItem('sub_info_' + inst.filename);
+            localStorage.removeItem('oc_sub_info_by_file_' + inst.file);
             inst.retry = 0;
         }
 
-        var cached = localStorage.getItem('sub_info_' + inst.filename);
+        var cached = localStorage.getItem('oc_sub_info_by_file_' + inst.file);
         var saveInfo = cached ? JSON.parse(cached) : null;
         var shouldFetchNew = true;
         if (!force) {
@@ -246,7 +246,7 @@
             }
         }
 
-        XHR.get(SUB_INFO_URL, { filename: inst.filename }, function(x, status) {
+        XHR.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
             var providers = status && status.providers ? status.providers : null;
             var hasData = !!(x && x.status == 200 && providers && providers.length > 0);
             var needsErrorHandling = !hasData;
@@ -283,9 +283,11 @@
         var id = root.getAttribute('data-sub-id');
         if (!id) return null;
         if (instances[id]) return instances[id];
+        var file = root.getAttribute('data-sub-file') || '';
         var inst = {
             id: id,
-            filename: root.getAttribute('data-sub-file') || '',
+            filename: root.getAttribute('data-sub-name') || file,
+            file: file,
             retry: 0,
             timer: null
         };
@@ -321,7 +323,7 @@
                 ocRequireScript(CONFIG_UPLOAD_URL, function() { window.OcSubInfo.setUrlConfig(btn); });
                 return false;
             }
-            SubscriptionUrlSetter.show(inst.filename, "OcSubInfo.refreshById('" + inst.id + "', true)");
+            SubscriptionUrlSetter.show(inst.filename, "OcSubInfo.refreshById('" + inst.id + "', true)", inst.file);
             return false;
         },
         uploadConfig: function(btn) {
@@ -333,9 +335,13 @@
             }
             var filename = inst.filename;
             var callback = "OcSubInfo.refreshById('" + inst.id + "', true)";
-            XHR.get(SUBSCRIBE_DATA_URL, { filename: filename }, function(x, status) {
+            XHR.get(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
+                if (!x || x.status !== 200 || !status) {
+                    ocAlert('<%:Failed to get subscribe data%>');
+                    return;
+                }
                 if (ConfigUploader.showEditSubscribe) {
-                    ConfigUploader.showEditSubscribe((x && x.status == 200) ? status : null, filename, callback);
+                    ConfigUploader.showEditSubscribe(status, filename, callback);
                 } else {
                     ConfigUploader.show(callback);
                 }

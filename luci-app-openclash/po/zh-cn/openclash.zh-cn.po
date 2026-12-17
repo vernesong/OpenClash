@@ -6088,3 +6088,6 @@ msgstr "订阅链接不能为空"
 
 msgid "Failed to save downloaded file"
 msgstr "保存下载的文件失败"
+
+msgid "Restore settings from a full backup or a backup excluding cores"
+msgstr "请使用完整备份或不含内核的备份恢复设置"

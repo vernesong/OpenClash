@@ -576,6 +576,10 @@ o:value("4")
 o:value("5")
 o:value("6")
 o:depends("type", "snell")
+
+o = s:option(ListValue, "hollow_version", translate("Version"))
+o.default = "4"
+for _, version in ipairs({"1", "2", "3", "4", "5", "6"}) do o:value(version) end
 o:depends("type", "hollow")
 
 o = s:option(ListValue, "snell_mode", translate("Mode"))
@@ -633,7 +637,10 @@ o:depends("type", "vless")
 o:depends("type", "socks5")
 o:depends("type", "trojan")
 o:depends({type = "snell", snell_version = "3"})
-o:depends({type = "hollow", snell_version = "3"})
+o:depends({type = "hollow", hollow_version = "3"})
+o:depends({type = "hollow", hollow_version = "4"})
+o:depends({type = "hollow", hollow_version = "5"})
+o:depends({type = "hollow", hollow_version = "6"})
 o:depends({type = "snell", snell_version = "4"})
 o:depends({type = "snell", snell_version = "5"})
 o:depends({type = "snell", snell_version = "6"})
@@ -675,11 +682,18 @@ o.default = "none"
 o:value("none")
 o:value("tls")
 o:value("http")
-o:depends("type", "hollow")
+o:value("shadow-tls")
 o:depends({type = "snell", snell_version = "2"})
 o:depends({type = "snell", snell_version = "3"})
 o:depends({type = "snell", snell_version = "4"})
 o:depends({type = "snell", snell_version = "5"})
+o:depends({type = "snell", snell_version = "6"})
+function o.validate(self, value, section)
+	if (value == "http" or value == "tls") and self.map:formvalue("cbid.openclash." .. section .. ".snell_version") == "6" then
+		return nil, translate("obfs-mode") .. " (v6): none / shadow-tls"
+	end
+	return ListValue.validate(self, value, section)
+end
 
 o = s:option(ListValue, "obfs_vless", translate("obfs-mode"))
 o.rmempty = true
@@ -724,6 +738,17 @@ o:depends("obfs", "shadow-tls")
 o:depends("obfs", "restls")
 o:depends("obfs_snell", "tls")
 o:depends("obfs_snell", "http")
+o:depends("obfs_snell", "shadow-tls")
+o:depends("type", "hollow")
+
+o = s:option(ListValue, "hollow_ech_source", translate("ech-tls"))
+o:value("ech-config")
+o:value("ech-config-file")
+o:depends("type", "hollow")
+
+o = s:option(Value, "hollow_ech", translate("ECH"))
+o:depends("type", "hollow")
+require_by_type(o)
 
 o = s:option(Value, "obfs_password", translate("obfs-password"))
 o.rmempty = true
@@ -1479,7 +1504,9 @@ o:depends("type", "mieru")
 o = s:option(Flag, "snell_reuse", translate("reuse"))
 o.rmempty = true
 o.default = "0"
-o:depends("type", "hollow")
+o:depends({type = "hollow", hollow_version = "4"})
+o:depends({type = "hollow", hollow_version = "5"})
+o:depends({type = "hollow", hollow_version = "6"})
 o:depends({type = "snell", snell_version = "4"})
 o:depends({type = "snell", snell_version = "5"})
 o:depends({type = "snell", snell_version = "6"})

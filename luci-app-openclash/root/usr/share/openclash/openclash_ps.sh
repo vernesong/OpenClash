@@ -3,6 +3,19 @@
 
 JOB_REGISTRY_DIR="/tmp/openclash_jobs.d"
 
+replace_openclash_file() {
+   local source="$2" target="$3" staged
+   [ ! -d "$target" ] || return 1
+   staged=$(mktemp "${target%/*}/.openclash-file.XXXXXX") || return 1
+   if [ "$1" = cp ]; then
+      cp -p "$source" "$staged"
+   else
+      mv -f "$source" "$staged"
+   fi && mv -f "$staged" "$target" && return 0
+   rm -f "$staged"
+   return 1
+}
+
 unify_ps_status() {
    if [ "$(ps --version 2>&1 |grep -c procps-ng)" -eq 1 ]; then
       echo "$(ps -efw |grep -v grep |grep -c "$1")"
@@ -57,6 +70,55 @@ job_registry_prune() {
       current=$(awk '{print $22}' "/proc/$file_pid/stat" 2>/dev/null)
       [ -n "$current" ] && [ "$start" != "$current" ] && rm -f "$entry"
    done
+}
+
+openclash_install_apk() (
+	file=$1
+	case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
+	force=$2
+	cache=$(mktemp -d /tmp/.openclash-apk.XXXXXX) || exit 1
+	trap 'rm -rf "$cache"' EXIT
+	trap 'exit 1' HUP INT TERM
+	cd "$cache" || exit 1
+	# apk continues unpacking on a pre-upgrade error. Check the candidate's backup before entering the transaction.
+	apk verify --no-network --allow-untrusted "$file" || exit 1
+	if apk info --no-network --exists luci-app-openclash >/dev/null 2>&1 || [ -f /etc/config/openclash ] || [ -d /etc/openclash ]; then
+		apk adbdump --format json "$file" >"$cache/package.json" || exit 1
+		[ "$(jsonfilter -i "$cache/package.json" -e '@.info.name')" = luci-app-openclash ] || exit 1
+		if jsonfilter -i "$cache/package.json" -e '@.scripts["pre-upgrade"]' >"$cache/pre-upgrade"; then
+			if grep -Eq '^[[:space:]]*# openclash-package-preflight-v1$' "$cache/pre-upgrade"; then
+				sh "$cache/pre-upgrade" openclash-preflight check "$cache/backup" || exit 1
+			fi
+		else
+			scripts=$(jsonfilter -i "$cache/package.json" -e '@.scripts') || exit 1
+			case "$scripts" in *'"pre-upgrade":'*) exit 1 ;; esac
+		fi
+	fi
+	if [ "$force" != 1 ]; then
+		apk add -q --force-overwrite --clean-protected --allow-untrusted "$file"
+		exit $?
+	fi
+	key=$(apk adbdump "$file" | awk '
+		/^  name: / {name=$2}
+		/^  version: / {version=$2}
+		/^  hashes: / {
+			if (name=="luci-app-openclash" && version ~ /^[0-9][A-Za-z0-9._+-]*$/ && $2 ~ /^[0-9a-f]+$/ && length($2)>=8)
+				print name "-" version "." substr($2,1,8) ".apk"
+			exit
+		}')
+	[ -n "$key" ] && ln -s "$file" "$cache/$key" || exit 1
+	apk --cache-dir "$cache" --repositories-file /dev/null --no-network --allow-untrusted fix --reinstall --force-overwrite --clean-protected luci-app-openclash >"$cache/result" 2>&1
+	status=$?
+	cat "$cache/result"
+	if grep -Fq '[APK unavailable, skipped]' "$cache/result"; then
+		apk add -q --force-overwrite --clean-protected --allow-untrusted "$file"
+	else
+		exit "$status"
+	fi
+)
+
+openclash_package_restore_pending() {
+   [ -d /tmp/openclash-package-backup ] || [ -f /tmp/openclash.bak ] || [ -f /etc/uci-defaults/luci-openclash ]
 }
 
 job_registry_empty() {
@@ -152,7 +214,7 @@ job_finish() {
          : > "$JOB_REGISTRY_DIR/.restart"
       fi
    fi
-   if [ "$registry_exists" = "1" ] && [ "${JOB_SUPPRESS:-0}" != "1" ] && [ -f "$JOB_REGISTRY_DIR/.restart" ] && job_registry_empty && [ "$(unify_ps_prevent)" = "0" ]; then
+   if [ "$registry_exists" = "1" ] && [ "${JOB_SUPPRESS:-0}" != "1" ] && [ -f "$JOB_REGISTRY_DIR/.restart" ] && job_registry_empty && ! openclash_package_restore_pending && [ "$(unify_ps_prevent)" = "0" ]; then
       ( exec 877>&- 999>&-; /etc/init.d/openclash restart >/dev/null 2>&1 ) &
       rm -rf "$JOB_REGISTRY_DIR"
    fi

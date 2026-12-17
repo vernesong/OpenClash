@@ -6080,3 +6080,6 @@ msgstr "La URL de suscripción no puede estar vacía"
 
 msgid "Failed to save downloaded file"
 msgstr "Fallo al guardar el archivo descargado"
+
+msgid "Restore settings from a full backup or a backup excluding cores"
+msgstr "Restaure la configuración desde una copia de seguridad completa o una que excluya los núcleos"

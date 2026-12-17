@@ -542,7 +542,7 @@ var ocLang = window.ocLang || '';
                 try {
                     var c = JSON.parse(cached);
                     if (c && c.fp && c.fp.length <= 1024) {
-                        var ageCache = localStorage.getItem('oc_config_age');
+                        var ageCache = localStorage.getItem('oc_config_age_by_file');
                         if (ageCache) {
                             try {
                                 var a = JSON.parse(ageCache);
@@ -605,13 +605,13 @@ var ocLang = window.ocLang || '';
                 var fp = data.fingerprint;
                 var ageFromCache = false;
                 if (fp && sentFp && fp === sentFp) {
-                    var ageCache = localStorage.getItem('oc_config_age');
+                    var ageCache = localStorage.getItem('oc_config_age_by_file');
                     if (ageCache) {
                         try {
                             var ac = JSON.parse(ageCache);
                             if (ac && ac.fp === fp && ac.ages) {
                                 for (var j = 0; j < configFiles.length; j++) {
-                                    var fname = configFiles[j].name.replace(/\.(yaml|yml)$/i, '');
+                                    var fname = configFiles[j].name;
                                     if (ac.ages.hasOwnProperty(fname)) {
                                         configFiles[j].age = ac.ages[fname];
                                     }
@@ -625,12 +625,12 @@ var ocLang = window.ocLang || '';
                 if (fp && !ageFromCache) {
                     var ages = {};
                     for (var k = 0; k < configFiles.length; k++) {
-                        var fn = configFiles[k].name.replace(/\.(yaml|yml)$/i, '');
+                        var fn = configFiles[k].name;
                         ages[fn] = configFiles[k].age || false;
                     }
                     (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() {
                         localStorage.setItem('oc_config_fp', JSON.stringify({fp: fp}));
-                        localStorage.setItem('oc_config_age', JSON.stringify({fp: fp, ages: ages}));
+                        localStorage.setItem('oc_config_age_by_file', JSON.stringify({fp: fp, ages: ages}));
                     });
                 }
             } catch (e) {
@@ -1252,7 +1252,8 @@ var ocLang = window.ocLang || '';
             var filename = this.extractFilename(this.currentConfigFile);
             if (!filename) return;
 
-            var cachedData = localStorage.getItem('sub_info_' + filename);
+            var file = requestConfigFile.split('/').pop();
+            var cachedData = localStorage.getItem('oc_sub_info_by_file_' + file);
             var shouldFetchNew = true;
 
             if (cachedData) {
@@ -1291,7 +1292,7 @@ var ocLang = window.ocLang || '';
                     this.showLoading();
                 }
 
-                StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "sub_info_get")%>', {filename: filename}, function(x, status) {
+                StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "sub_info_get")%>', {filename: filename, config_file: file}, function(x, status) {
                     if (SubscriptionManager.currentConfigFile !== requestConfigFile) {
                         return;
                     }
@@ -1308,7 +1309,7 @@ var ocLang = window.ocLang || '';
 
                         if (!needsErrorHandling) {
                             SubscriptionManager.retryCount = 0;
-                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('sub_info_' + filename, JSON.stringify(status)); });
+                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + file, JSON.stringify(status)); });
                             if (status.providers && status.providers.length === 0) {
                                 SubscriptionManager.showNoInfo();
                             }
@@ -1596,9 +1597,9 @@ var ocLang = window.ocLang || '';
                 this.retryCount = 0;
                 var fail_info = (status && status.providers) ? status : {providers: [], get_time: Math.floor(Date.now() / 1000)};
                 if (this.currentConfigFile) {
-                    var errFilename = this.extractFilename(this.currentConfigFile);
+                    var errFilename = (this.currentConfigFile || '').split('/').pop();
                     if (errFilename) {
-                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('sub_info_' + errFilename, JSON.stringify(fail_info)); });
+                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + errFilename, JSON.stringify(fail_info)); });
                     }
                 }
                 if (!fail_info.providers || fail_info.providers.length === 0) {
@@ -6153,7 +6154,7 @@ var ocLang = window.ocLang || '';
                 var errorMessage = isEnabled ?
                     '<%:Failed to start OpenClash%>' :
                     '<%:Failed to stop OpenClash%>';
-                ocAlert(errorMessage);
+                ocAlert((status && status.message) || errorMessage);
 
                 if (DOMCache.clash) {
                     DOMCache.clash.innerHTML = '<b style="color:var(--error-color)"><%:Operation Failed%></b>';
@@ -6223,7 +6224,7 @@ var ocLang = window.ocLang || '';
         }
 
         var filename = SubscriptionManager.extractFilename(currentConfig);
-        if (!filename) {
+        if (!filename || currentConfig.split('/').pop() !== filename + '.yaml') {
             ocAlert('<%:Invalid config file selected%>');
             return false;
         }
@@ -6308,7 +6309,7 @@ var ocLang = window.ocLang || '';
                 if (toggleElement) {
                     toggleElement.disabled = false;
                 }
-                ocAlert('<%:Failed to restart core%>');
+                ocAlert((status && status.message) || '<%:Failed to restart core%>');
 
                 pluginToggleUserAction = false;
             }
@@ -6326,8 +6327,7 @@ var ocLang = window.ocLang || '';
         SubscriptionManager.currentConfigFile = currentConfig;
         SubscriptionManager.retryCount = 0;
 
-        var filename = SubscriptionManager.extractFilename(currentConfig);
-        localStorage.removeItem('sub_info_' + filename);
+        localStorage.removeItem('oc_sub_info_by_file_' + currentConfig.split('/').pop());
         SubscriptionManager.getSubscriptionInfo();
         OverwriteSubscribeManager.load(true);
         return false;
@@ -6371,7 +6371,7 @@ var ocLang = window.ocLang || '';
 
         requireEditorScript('config_upload.js', 'ConfigUploader', function() {
             if (typeof SubscriptionUrlSetter !== 'undefined' && SubscriptionUrlSetter.show) {
-                SubscriptionUrlSetter.show(filename, "refreshSubscriptionInfo()");
+                SubscriptionUrlSetter.show(filename, "refreshSubscriptionInfo()", currentConfig);
             } else {
                 ocAlert('<%:Failed to load the interface, please refresh the page and try again%>');
             }
@@ -6420,7 +6420,7 @@ var ocLang = window.ocLang || '';
                         ocToast('<%:Backup File Restore Successful!%>', 'success');
                         setTimeout(function() { window.location.reload(); }, 1200);
                     } else {
-                        ocToast('<%:Backup File Restore Failed!%>', 'error');
+                        ocToast('<%:Backup File Restore Failed!%> <%:Restore settings from a full backup or a backup excluding cores%>', 'error');
                     }
                 }).catch(function() {
                     ocToast('<%:Backup File Restore Failed!%>', 'error');
@@ -6448,7 +6448,7 @@ var ocLang = window.ocLang || '';
 
         function openSummary() {
             if (typeof ConfigUploader !== 'undefined' && ConfigUploader.showSummary) {
-                ConfigUploader.showSummary(filename, "ConfigFileManager.refreshConfigList()");
+                ConfigUploader.showSummary(currentConfig, "ConfigFileManager.refreshConfigList()");
             } else {
                 ocAlert('<%:Failed to load the interface, please refresh the page and try again%>');
             }
@@ -6478,7 +6478,8 @@ var ocLang = window.ocLang || '';
         }
 
         XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_data")%>', {
-            filename: filename
+            filename: filename,
+            config_file: currentConfig
         }, function(x, status) {
             if (x.status == 200) {
                     requireEditorScript('config_upload.js', 'ConfigUploader', function() {

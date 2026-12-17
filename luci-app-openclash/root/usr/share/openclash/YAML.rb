@@ -24,20 +24,169 @@ module YAML
 	def self.subscription_status(filename, key_names = nil)
 		return 'EMPTY' if File.zero?(filename)
 
-		value = load_file(filename, key_names: key_names)
+		subscription_value_status(config_document(filename, key_names: key_names))
+	rescue StandardError
+		'INVALID'
+	end
+
+	def self.subscription_value_status(value)
 		return 'EMPTY' if value == {}
-		return 'INVALID' unless value.is_a?(Hash)
+		return 'INVALID' if config_section_error(value)
 
 		proxies = value['proxies']
 		providers = value['proxy-providers']
-		return 'INVALID' if value.key?('proxies') && !proxies.nil? && !proxies.is_a?(Array)
-		return 'INVALID' if value.key?('proxy-providers') && !providers.nil? && !providers.is_a?(Hash)
-		return 'INVALID' if proxies && !proxies.all? { |proxy| proxy.is_a?(Hash) }
-		return 'INVALID' if providers && !providers.values.all? { |provider| provider.is_a?(Hash) }
 		return 'NO_PROXIES' if (proxies.nil? || proxies.empty?) && (providers.nil? || providers.empty?)
 		'OK'
+	end
+
+	HOLLOW_ECH_KEYS = %w[ech-config ech-config-file].freeze
+
+	def self.config_section_error(value)
+		invalid = 'Load Config File Failed'
+		return invalid unless value.is_a?(Hash) && !value.empty?
+
+		proxies = value.fetch('proxies', [])
+		providers = value.fetch('proxy-providers', {})
+		groups = value.fetch('proxy-groups', [])
+		# A provider-only subscription can leave proxies blank, or vice versa.
+		proxies = [] if proxies.nil? && providers.is_a?(Hash) && !providers.empty?
+		providers = {} if providers.nil? && proxies.is_a?(Array) && !proxies.empty?
+		return invalid unless proxies.is_a?(Array) && providers.is_a?(Hash) && groups.is_a?(Array)
+
+		valid_name = ->(name) { name.is_a?(String) && !name.strip.empty? }
+		valid_type = ->(entry) { entry.is_a?(Hash) && valid_name.call(entry['type']) }
+		proxies.each do |node|
+			return invalid unless valid_type.call(node) && valid_name.call(node['name'])
+			opts = node['obfs-opts']
+			if node['type'] == 'hollow' && opts.is_a?(Hash) && HOLLOW_ECH_KEYS.all? { |key| !opts[key].to_s.empty? }
+				return 'Hollow ECH sources are mutually exclusive'
+			end
+		end
+		groups.each do |group|
+			return invalid unless valid_type.call(group) && valid_name.call(group['name'])
+			%w[proxies use].each do |key|
+				members = group.fetch(key, [])
+				return invalid unless members.is_a?(Array) && members.all?(&valid_name)
+			end
+		end
+		return invalid unless providers.all? { |name, provider| valid_name.call(name) && valid_type.call(provider) }
+		nil
+	end
+
+	def self.filter_subscription(filename, include_pattern, exclude_pattern)
+		value = config_document(filename)
+		return false unless subscription_value_status(value) == 'OK'
+
+		include_re = Regexp.new(include_pattern, Regexp::IGNORECASE) unless include_pattern.empty?
+		exclude_re = Regexp.new(exclude_pattern, Regexp::IGNORECASE) unless exclude_pattern.empty?
+		removed = {}
+		value['proxies']&.delete_if do |node|
+			name = node['name']
+			removed[name] = true if (include_re && !include_re.match?(name)) || exclude_re&.match?(name)
+		end
+		value['proxy-groups']&.each do |group|
+			group['proxies'] = group['proxies'].reject { |name| removed[name] } if group['proxies']
+		end
+		value['proxy-providers']&.each_value do |provider|
+			provider['filter'] = '(?i)' + include_pattern if include_re
+			provider['exclude-filter'] = '(?i)' + exclude_pattern if exclude_re
+		end
+		return false unless subscription_value_status(value) == 'OK'
+		dump(value, filename)
+		true
 	rescue StandardError
-		'INVALID'
+		false
+	end
+
+	AGE_HEADER = "-----BEGIN AGE ENCRYPTED FILE-----".freeze
+
+	# Parse exactly one document before an upload, edit or UCI replacement.
+	def self.config_document(filename, secret: nil, key_names: nil)
+		require 'date'
+		data = File.read(filename, mode: 'r:bom|utf-8')
+		data = decrypt_config(data, filename, secret, key_names) if data.start_with?(AGE_HEADER)
+		stream = YAML.parse_stream(config_text(data))
+		return unless stream.children.size == 1
+
+		# Unquoted listen addresses and IPv6 literals are strings, not Ruby symbols.
+		doc = stream.children.first
+		# Psych otherwise resolves names such as NO and 001 to booleans or numbers.
+		anchors = {}
+		resolve = ->(item) { item.alias? ? anchors.fetch(item.anchor) : item }
+		keep_name = lambda do |item|
+			item = resolve.call(item)
+			next unless item.scalar? && item.plain && !item.tag
+			item.quoted = true unless item.value.empty? || item.value.match?(/\A(?:~|null)\z/i)
+		end
+		provider_maps = {}
+		keep_providers = lambda do |item|
+			item = resolve.call(item)
+			next if provider_maps[item]
+			provider_maps[item] = true
+			if item.sequence?
+				item.children.each(&keep_providers)
+			elsif item.mapping?
+				item.children.each_slice(2) do |key, entries|
+					key = resolve.call(key)
+					if key.scalar? && key.plain && key.value == '<<'
+						keep_providers.call(entries)
+					else
+						keep_name.call(key)
+					end
+				end
+			end
+		end
+		doc.each do |node|
+			anchors[node.anchor] = node if !node.alias? && node.respond_to?(:anchor) && node.anchor
+			node.quoted = true if node.scalar? && node.plain && !node.tag && node.value.start_with?(':')
+			next unless node.mapping?
+			seen = {}
+			node.children.each_slice(2) do |key, value|
+				key = resolve.call(key)
+				next unless key.scalar?
+				return if seen.key?(key.value)
+				seen[key.value] = true
+				case key.value
+				when 'name', 'psk'
+					keep_name.call(value)
+				when 'proxies', 'use'
+					value = resolve.call(value)
+					value.children.each(&keep_name) if value.sequence?
+				when 'proxy-providers'
+					keep_providers.call(value)
+				end
+			end
+		end
+		loader = Psych::ClassLoader::Restricted.new(%w[Date Time], [])
+		Psych::Visitors::ToRuby.new(Psych::ScalarScanner.new(loader), loader).accept(doc)
+	rescue StandardError
+		nil
+	end
+
+	def self.valid_config_upload?(filename, secret, key_name = nil)
+		value = config_document(filename, secret: secret, key_names: key_name)
+		return false if config_section_error(value)
+
+		keys = %w[proxies proxy-providers rules rule-providers proxy-groups mode port listeners dns tun external-controller]
+		value.keys.any? { |key| key.is_a?(String) && (keys.include?(key) || key.end_with?('-port')) }
+	end
+
+	def self.decrypt_config(content, filename, secret, key_names)
+		secrets = if secret
+			[secret]
+		else
+			Array(key_names || filename).flat_map { |name| find_age_keys_for_filename(name)[:secrets] }.uniq
+		end
+		secrets.each do |key|
+			next if key.to_s.strip.empty?
+			begin
+				plain = decrypt_content_with_secret(key, content)
+				return plain if plain && !plain.empty? && !plain.start_with?(AGE_HEADER)
+			rescue StandardError
+				next
+			end
+		end
+		raise "Encrypted file: decryption failed for [#{filename}]"
 	end
 
 	def self.load_file(filename, *args, **kwargs)
@@ -53,32 +202,9 @@ module YAML
 		# A file without a document is an empty mapping, only a real document keeps its type
 		return {} if header.empty?
 
-		if header.include?("BEGIN AGE ENCRYPTED FILE")
+		if header.start_with?(AGE_HEADER)
 			yaml_content = File.read(filename, mode: "r:bom|utf-8")
-			if secret && secret.to_s.strip != ""
-				decrypted = decrypt_content_with_secret(secret.to_s, yaml_content)
-				if decrypted && !decrypted.empty? && !decrypted.include?("BEGIN AGE ENCRYPTED FILE")
-					return fix_and_load(decrypted, *args, **kwargs)
-				else
-					raise "Decrypted content empty or still encrypted: [#{filename}]"
-				end
-			end
-
-			secrets = Array(key_names || filename).flat_map { |name| find_age_keys_for_filename(name)[:secrets] || [] }.uniq
-			last_error = nil
-			secrets.each do |sec|
-				begin
-					decrypted = decrypt_content_with_secret(sec, yaml_content)
-					if decrypted && !decrypted.empty? && !decrypted.include?("BEGIN AGE ENCRYPTED FILE")
-							return fix_and_load(decrypted, *args, **kwargs)
-					end
-				rescue => e
-					last_error = e.message
-				end
-			end
-
-			detail = last_error ? "#{last_error}" : ""
-			raise "Encrypted file: decryption failed for [#{filename}]: [#{detail}]"
+			return fix_and_load(decrypt_config(yaml_content, filename, secret, key_names), *args, **kwargs)
 		end
 
 		base64, short_id, protocol_param = File.open(filename, "r:bom|utf-8") do |io|
@@ -109,7 +235,7 @@ module YAML
 	end
 
 	# The pipeline loads the same large file repeatedly, cache it by mtime/size.
-	def self.load_file_cached(filename, cache_file, *args, **kwargs)
+	def self.load_file_cached(filename, cache_file)
 		if File.exist?(cache_file)
 			begin
 				entry = Marshal.load(File.binread(cache_file))
@@ -122,7 +248,9 @@ module YAML
 			end
 		end
 
-		value = load_file(filename, *args, **kwargs)
+		# Keep node and provider names identical to those accepted during import.
+		value = config_document(filename)
+		raise 'Load Config File Failed' unless value.is_a?(Hash)
 		cache_write(filename, value, cache_file)
 		value
 	end
@@ -324,23 +452,23 @@ module YAML
 
 	def self.find_age_keys_for_filename(filename)
 		keys = age_keys
-		publics = []
-		secrets = []
+		file = File.basename(filename)
+		name = file.sub(/\.ya?ml\z/i, '')
+		return keys[name] if keys.key?(name)
 
-		[File.basename(filename), File.basename(filename, File.extname(filename))].uniq.each do |n|
-			entry = keys[n]
-			next if entry.nil?
+		return keys[file] if keys.key?(file) && !File.file?("/etc/openclash/config/#{file}.yaml")
+		{ publics: [], secrets: [] }
+	end
 
-			publics.concat(entry[:publics])
-			secrets.concat(entry[:secrets])
-		end
-		{ publics: publics, secrets: secrets }
+	def self.age_core_path
+		small = IO.popen(["/bin/sh", "-c", ". /usr/share/openclash/uci.sh; uci_get_config small_flash_memory"], &:read)
+		small.strip == "1" ? "/tmp/etc/openclash/core/clash_meta" : "/etc/openclash/core/clash_meta"
 	end
 
 	def self.decrypt_content_with_secret(secret, content)
 		# Clear injection-detection env vars to prevent OIX GuardStartup from
 		# killing the child process (e.g. LD_PRELOAD set by opkg upgrade)
-		cmd = ['/etc/openclash/core/clash_meta', 'age', 'decrypt', secret, '-', '-']
+		cmd = [age_core_path, 'age', 'decrypt', secret, '-', '-']
 		old_ld_preload = ENV.delete('LD_PRELOAD')
 		old_ld_audit = ENV.delete('LD_AUDIT')
 		old_dyld = ENV.delete('DYLD_INSERT_LIBRARIES')
@@ -357,7 +485,7 @@ module YAML
 	end
 
 	def self.encrypt_content_with_public(public, content)
-		cmd = ['/etc/openclash/core/clash_meta', 'age', 'encrypt', public, '-', '-']
+		cmd = [age_core_path, 'age', 'encrypt', public, '-', '-']
 		old_ld_preload = ENV.delete('LD_PRELOAD')
 		old_ld_audit = ENV.delete('LD_AUDIT')
 		old_dyld = ENV.delete('DYLD_INSERT_LIBRARIES')
@@ -391,17 +519,15 @@ module YAML
 	#   Input:  short-id: "1600e237"  -> Output: short-id: "1600e237"
 	#   Input:  short-id: null        -> Output: short-id: ""
 
-	def self.fix_and_load(yaml_content, *args, **kwargs)
+	def self.config_text(yaml_content)
 		yaml_content = decode64(yaml_content)
 		# Fix bare protocol-param values that break YAML parsing (e.g. "1.2.3.4:8080#test")
 		yaml_content.gsub!(/^(\s*protocol-param:\s+)([^\s"'][^"\n\r]*[#:][^"\n\r]*)$/, '\1"\2"')
-		return load(yaml_content, *args, **kwargs) unless yaml_content.include?('short-id:')
+		yaml_content.include?('short-id:') ? fix_short_id_text(yaml_content) : yaml_content
+	end
 
-		begin
-			load(fix_short_id_text(yaml_content), *args, **kwargs)
-		rescue => e
-			raise "fix short-id values type failed: #{e.message}"
-		end
+	def self.fix_and_load(yaml_content, *args, **kwargs)
+		load(config_text(yaml_content), *args, **kwargs)
 	end
 
 	def self.yaml_double_quote(text)
