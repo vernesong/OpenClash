@@ -86,14 +86,16 @@ module YAML
 		end
 
 		if base64 || protocol_param
-			fix_and_load(File.read(filename, mode: "r:bom|utf-8"), *args, **kwargs)
+			result = fix_and_load(File.read(filename, mode: "r:bom|utf-8"), *args, **kwargs)
+			result.nil? ? {} : result
 		elsif short_id
 			fixed = File.open(filename, "r:bom|utf-8") { |io| fix_short_id_text(io) }
 			begin
-				load(fixed, *args, **kwargs)
+				result = load(fixed, *args, **kwargs)
 			rescue => e
 				raise "fix short-id values type failed: #{e.message}"
 			end
+			result.nil? ? {} : result
 		else
 			result = File.open(filename, "r:bom|utf-8") do |io|
 				load(io, *args, **kwargs)
@@ -278,7 +280,12 @@ module YAML
 		first_line = input.each_line.find { |l| !l.strip.empty? } || ""
 		return input if !first_line.strip.match?(/\A[A-Za-z0-9+\/=]+\z/)
 		out, status = popen_stream(["base64", "-d"], input)
-		status.success? ? out : input
+		return input unless status.success?
+		decoded = out.force_encoding(Encoding::UTF_8)
+		# a plain YAML scalar such as null or true is also valid base64 alphabet;
+		# decoded binary that is not UTF-8 text has to keep the original content
+		return input unless decoded.valid_encoding? && !decoded.include?("\0")
+		decoded
 	rescue Errno::ENOENT
 		input
 	end
@@ -397,6 +404,20 @@ module YAML
 		end
 	end
 
+	def self.yaml_double_quote(text)
+		escaped = text.to_s.gsub(/[\\"\x00-\x1f\x7f]/) do |char|
+			case char
+			when '\\' then '\\\\'
+			when '"' then '\\"'
+			when "\n" then '\\n'
+			when "\r" then '\\r'
+			when "\t" then '\\t'
+			else '\\x' + char.ord.to_s(16).rjust(2, '0')
+			end
+		end
+		"\"#{escaped}\""
+	end
+
 	def self.quote_short_id_scalar(value)
 		v = value.strip
 		return value if v.empty?
@@ -404,16 +425,16 @@ module YAML
 		if v.start_with?("'")
 			if (m = v.match(/\A'((?:[^']|'')*)'(\s+#.*)?\z/))
 				inner = m[1].gsub("''", "'")
-				return "\"#{inner.gsub(/["\\]/) { |c| "\\#{c}" }}\"#{m[2]}"
+				return yaml_double_quote(inner) + m[2].to_s
 			end
 			return value
 		end
 		return value if v.start_with?('"')
 		return value if v =~ /[:{}\[\],|>]/
 		if (m = v.match(/\A(\S+)(\s+#.*)?\z/))
-			"\"#{m[1].gsub('"', '\\"')}\"#{m[2]}"
+			yaml_double_quote(m[1]) + m[2].to_s
 		else
-			"\"#{v.gsub('"', '\\"')}\""
+			yaml_double_quote(v)
 		end
 	end
 
@@ -953,9 +974,10 @@ module YAML
 			end
 		when :append_array
 			if base.is_a?(Array) && value.is_a?(Array)
+				items = deep_dup(value)
 				base_dup = base.dup
-				deep_dup(value).each { |v| base_dup.delete(v) }
-				base_dup + deep_dup(value)
+				items.each { |v| base_dup.delete(v) }
+				base_dup.concat(items)
 			elsif base.is_a?(Hash) && value.is_a?(Hash)
 				merge_hash(base, value, prepend: false)
 			else

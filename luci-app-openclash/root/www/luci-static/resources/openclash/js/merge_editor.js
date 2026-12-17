@@ -1,10 +1,7 @@
 // Extracted from luasrc/view/openclash/config_merge_editor.htm - edit this file, not the template.
 // <%:Message%> markers and <%=...%> islands are compiled server-side by the "openclash/translate_js" controller action.
 
-var ocIcons = {
-    SVG_COMPARE: '<svg width="18" height="18"><use href="#oc-icon-compare"/></svg>',
-    SVG_RESTORE: '<svg width="18" height="18"><use href="#oc-icon-restore"/></svg>'
-};
+var ocIcons = ocEditorIcons(18);
 
 // Uses EditorView.updateListener instead of view.dispatch override.
 // dispatch() can receive TransactionSpec objects which lack docChanged.
@@ -252,7 +249,6 @@ function renderMergeView() {
     var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
       var extA = [CM6.baseExtensions([], { holdRows: 150 }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
       var extB = [CM6.baseExtensions([], { holdRows: 150 }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];
-    var mergeDefaults = CM6.mergeDefaultConfig || {};
     if (topSearch) {
         extA.push(topSearch);
         extB.push(topSearch);
@@ -265,16 +261,11 @@ function renderMergeView() {
         }
     }));
 
-    var mv = new CM6.MergeView({
+    var mv = new CM6.MergeView(Object.assign({
         a: { doc: state.useContent || '', extensions: extA },
         b: { doc: state.defContent || '', extensions: extB },
-        parent: state.target,
-        diffConfig: mergeDefaults.diffConfig || { scanLimit: 5000 },
-        gutter: mergeDefaults.gutter !== false,
-        revertControls: mergeDefaults.revertControls || 'b-to-a',
-        highlightChanges: window.ocMergeShowDifferences,
-        collapseUnchanged: mergeDefaults.collapseUnchanged || false
-    });
+        parent: state.target
+    }, ocMergeViewOptions({ highlightChanges: window.ocMergeShowDifferences })));
 
     if (state.wid && state.height) {
         mv.a.dom.style.width = state.wid;

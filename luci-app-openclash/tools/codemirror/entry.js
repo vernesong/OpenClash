@@ -1492,18 +1492,24 @@ function primeMergeLayout(mv) {
 
 // Mirrors the active theme's .cm-scroller scrollbar rules onto .cm-mergeView and #debug-rendered,
 // and injects the .cm-merge-revert button colours, so every scrollbar matches the theme.
+var ocMergeMirrorMarker = '/*oc-merge-mirror*/';
 function mirrorThemeScrollbar() {
     var styles = document.querySelectorAll('style');
     var themeStyle = null;
     var themeText = null;
 
     for (var i = 0; i < styles.length; i++) {
-        var text = styles[i].textContent || '';
-        if (text.indexOf('.cm-scroller::-webkit-scrollbar') === -1) continue;
+        var fullText = styles[i].textContent || '';
+        var markerAt = fullText.indexOf(ocMergeMirrorMarker);
+        // Only scan the theme sheet's own rules; our appended mirror block would otherwise
+        // be cloned again on every theme switch.
+        var baseText = markerAt === -1 ? fullText : fullText.substring(0, markerAt);
+        if (baseText.indexOf('.cm-scroller::-webkit-scrollbar') === -1) continue;
         themeStyle = styles[i];
-        themeText = text;
+        themeText = baseText;
         break;
     }
+    if (!themeText) return;
 
     var editorEl = document.querySelector('.cm-editor');
     var contentEl = editorEl ? editorEl.querySelector('.cm-content') : null;
@@ -1513,16 +1519,15 @@ function mirrorThemeScrollbar() {
     var r, g, b;
     if (rgb && rgb.length >= 3) { r = rgb[0]; g = rgb[1]; b = rgb[2]; }
 
+    var thumbColor, thumbHover;
     if (r) {
-        var thumbColor = 'rgba(' + r + ',' + g + ',' + b + ',0.60)';
-        var thumbHover = 'rgba(' + r + ',' + g + ',' + b + ',0.70)';
+        thumbColor = 'rgba(' + r + ',' + g + ',' + b + ',0.60)';
+        thumbHover = 'rgba(' + r + ',' + g + ',' + b + ',0.70)';
     } else {
         var ocIsDark = isDarkMode();
-        var thumbColor = ocIsDark ? 'rgba(255,255,255,0.60)' : 'rgba(0,0,0,0.60)';
-        var thumbHover  = ocIsDark ? 'rgba(255,255,255,0.70)' : 'rgba(0,0,0,0.70)';
+        thumbColor = ocIsDark ? 'rgba(255,255,255,0.60)' : 'rgba(0,0,0,0.60)';
+        thumbHover  = ocIsDark ? 'rgba(255,255,255,0.70)' : 'rgba(0,0,0,0.70)';
     }
-
-    if (!themeText) return;
 
     var parts = [], m;
     var reWebkit = /([^{}]*)\.cm-scroller(::-webkit-scrollbar[^{]*)\{([^}]*)\}/gi;
@@ -1553,12 +1558,6 @@ function mirrorThemeScrollbar() {
         '.cm-merge-revert button:hover{color:' + (txt || '#1f2328') + ';background:' + (r ? 'rgba(' + r + ',' + g + ',' + b + ',0.12)' : 'rgba(175,184,193,0.2)') + '}'
     );
 
-    var marker = '/*oc-merge-mirror*/';
-    var idx = themeStyle.textContent.indexOf(marker);
-    if (idx !== -1) {
-        themeStyle.textContent = themeStyle.textContent.substring(0, idx);
-    }
-
     var thumbVal = thumbColor + ' !important';
     var hoverVal = thumbHover + ' !important';
     parts.push(
@@ -1571,7 +1570,7 @@ function mirrorThemeScrollbar() {
         '#debug-rendered::-webkit-scrollbar-thumb:hover,' +
         '#debug-rendered pre::-webkit-scrollbar-thumb:hover{background:' + hoverVal + ';background-color:' + hoverVal + '}'
     );
-    themeStyle.textContent += marker + parts.join('');
+    themeStyle.textContent = themeText + ocMergeMirrorMarker + parts.join('');
 }
 
 // themeCompartment lets a page switch light/dark without rebuilding the editor.
@@ -1617,19 +1616,10 @@ function toggleFullscreen(dom) {
     }
 }
 
-// ============================================================
-// Theme helpers — read data-darkmode set by common.js
-// ============================================================
-
+// Reads data-darkmode set by common.js; scrollbar mirroring uses it when no editor color exists.
 function isDarkMode() {
     return document.documentElement.getAttribute('data-darkmode') === 'true';
 }
-
-// ============================================================
-// Markdown rendering (for debug log preview)
-// ============================================================
-
-
 
 export {
     EditorView, EditorState, Compartment,

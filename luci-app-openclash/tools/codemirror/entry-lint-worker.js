@@ -1,9 +1,5 @@
-// ============================================================
-// YAML lint worker — parses the document off the main thread
-// (entry.js keeps only the diagnostic position mapping).
-// Build (from tools/codemirror):
-// Build: node build.mjs (see build.mjs; the raw esbuild command skips the viewport patch)
-// ============================================================
+// YAML lint worker: parses the document off the main thread; entry.js maps diagnostics to positions.
+// Build from tools/codemirror with node build.mjs (raw esbuild skips the viewport patch).
 
 import { loadAll, YAML11_SCHEMA } from "js-yaml"
 

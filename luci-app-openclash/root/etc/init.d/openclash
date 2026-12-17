@@ -3436,13 +3436,15 @@ revert_firewall()
 
 add_overwrite_cron()
 {
-   local section="$1" enable type day hour url name safe_name cron_dest cron_cmd
+   local section="$1" enable type day hour url name safe_name cron_dest cron_cmd extract ua
    config_get_bool "enable" "$section" "enable" "1"
    config_get "type" "$section" "type" "file"
    config_get "url" "$section" "url" ""
    config_get "update_days" "$section" "update_days" ""
    config_get "update_hour" "$section" "update_hour" ""
    config_get "name" "$section" "name" ""
+   config_get "extract" "$section" "extract" "0"
+   config_get "ua" "$section" "ua" ""
 
    if [ "$enable" != "1" ] || [ -z "$name" ] || [ "$type" != "http" ] || [ -z "$url" ] || [ -z "$update_days" ] || [ -z "$update_hour" ] || [ "$update_days" = "off" ] || [ "$update_hour" = "off" ]; then
       return
@@ -3451,7 +3453,12 @@ add_overwrite_cron()
    safe_name=$(printf '%s' "$name" | md5sum | cut -c1-8)
    eval "restart_flag=\${OVERWRITE_RESTART_FLAG_${safe_name}}"
    cron_dest="/etc/openclash/overwrite/$name"
-   cron_cmd="source /usr/share/openclash/openclash_curl.sh && DOWNLOAD_FILE_CURL $(cron_quote "$url") $(cron_quote "$cron_dest") $(cron_quote "$cron_dest")"
+   if [ "$extract" = "1" ]; then
+      cron_cmd="sh /usr/share/openclash/openclash_sub_overwrite.sh refresh-module $(cron_quote "$name")"
+   else
+      cron_cmd="source /usr/share/openclash/openclash_curl.sh && DOWNLOAD_FILE_CURL $(cron_quote "$url") $(cron_quote "$cron_dest") $(cron_quote "$cron_dest")"
+      [ -n "$ua" ] && cron_cmd="$cron_cmd $(cron_quote "$ua")"
+   fi
    if [ "$restart_flag" = "1" ]; then
       cron_cmd="$cron_cmd && [ \"\$?\" -eq 0 ] && /etc/init.d/openclash restart"
    fi
@@ -4115,18 +4122,23 @@ get_config()
    http_port=$(uci_get_config "http_port")
    socks_port=$(uci_get_config "socks_port")
    enable_redirect_dns=$(uci_get_config "enable_redirect_dns" || echo 1)
-   if [ "$(uci_get_config "fakeip_range")"  = "0" ]; then
-      fakeip_range=$(ruby_read "$RAW_CONFIG_FILE" "['dns']['fake-ip-range']")
-   else
-      fakeip_range=$(uci_get_config "fakeip_range")
+   fakeip_range_option=$(uci_get_config "fakeip_range")
+   fakeip_range6_option=$(uci_get_config "fakeip_range6")
+   fakeip_range=""
+   fakeip_range6=""
+   if [ "$fakeip_range_option" = "0" ] || [ "$fakeip_range6_option" = "0" ]; then
+      fakeip_ranges=$(ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e '
+         v = YAML.load_file(ARGV[0]) rescue nil
+         dns = v.is_a?(Hash) && v["dns"].is_a?(Hash) ? v["dns"] : {}
+         puts dns["fake-ip-range"].to_s
+         puts dns["fake-ip-range6"].to_s
+      ' "$RAW_CONFIG_FILE" 2>/dev/null)
+      fakeip_range=$(printf '%s\n' "$fakeip_ranges" | sed -n '1p')
+      fakeip_range6=$(printf '%s\n' "$fakeip_ranges" | sed -n '2p')
    fi
+   [ "$fakeip_range_option" != "0" ] && fakeip_range="$fakeip_range_option"
+   [ "$fakeip_range6_option" != "0" ] && fakeip_range6="$fakeip_range6_option"
    [ -z "$fakeip_range" ] && fakeip_range="198.18.0.1/16"
-
-   if [ "$(uci_get_config "fakeip_range6")"  = "0" ]; then
-      fakeip_range6=$(ruby_read "$RAW_CONFIG_FILE" "['dns']['fake-ip-range6']")
-   else
-      fakeip_range6=$(uci_get_config "fakeip_range6")
-   fi
    if [ -z "$fakeip_range6" ]; then
       fakeip_range6="2001:2::1/64"
       fake_ip_range6_enable=0

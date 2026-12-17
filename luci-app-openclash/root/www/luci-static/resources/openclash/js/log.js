@@ -4,6 +4,9 @@
 var r;
 var s;
 var log_pos = 0;
+var logTotalLines = 0;
+var logFileSize = 0;
+var logInitialized = false;
 var lv = document.getElementById('cbid.openclash.config.clog');
 var cl = document.getElementById('core_log');
 var dl = document.getElementById('debug_log');
@@ -56,6 +59,7 @@ function scheduleCoreFlush() {
         } else {
             accumulateCoreLog(pending);
         }
+        applyLogPlaceholders();
     }, 80);
 }
 
@@ -77,15 +81,20 @@ function adjustPollInterval(hasUpdate) {
 
 function accumulateCoreLog(linesArr) {
     var reversed = linesArr.slice().reverse();
+    var hasEllipsis, realCount;
     if (coreLogLines.length > 0 && reversed.length > 0 && reversed[reversed.length - 1] === coreLogLines[0]) {
         reversed.pop();
     }
     if (reversed.length > 0) {
         coreLogLines = reversed.concat(coreLogLines);
     }
-    if (coreLogLines.length > logMaxLines) {
+    hasEllipsis = coreLogLines.length > 0 && coreLogLines[coreLogLines.length - 1] === '...';
+    realCount = coreLogLines.length - (hasEllipsis ? 1 : 0);
+    if (realCount >= logMaxLines) {
         coreLogLines = coreLogLines.slice(0, logMaxLines - 1);
         coreLogLines.push('...');
+    } else if (hasEllipsis) {
+        coreLogLines.pop();
     }
     coreLogAccumulator = coreLogLines.join('\n');
     if (!editor_core) cl.value = coreLogAccumulator;
@@ -254,20 +263,12 @@ function del_log() {
         });
     } else {
         XHR.get('<%=url("admin", "services", "openclash", "del_log")%>', null, function(x, data){
-            lv.value = "";
-            cl.value = "";
-            coreLogBuffer = [];
-            coreLogAccumulator = '';
-            coreLogLines = [];
+            resetLogDisplay();
             log_pos = 0;
-            if (typeof editor_oc !== 'undefined' && editor_oc) {
-                dropPendingLog(editor_oc);
-                editor_oc.setValue(lv.value);
-            }
-            if (typeof editor_core !== 'undefined' && editor_core) {
-                dropPendingLog(editor_core);
-                editor_core.setValue(cl.value);
-            }
+            logTotalLines = 0;
+            logFileSize = 0;
+            logInitialized = false;
+            applyLogPlaceholders();
         });
     }
     return
@@ -550,9 +551,25 @@ function setCursorToFirstLineEnd(editor) {
     }
 }
 
+function ocLimitLogText(content) {
+    var lines = content.split('\n');
+    while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    var hasEllipsis = lines.length > 0 && lines[lines.length - 1] === '...';
+    var realCount = lines.length - (hasEllipsis ? 1 : 0);
+    if (realCount >= logMaxLines) {
+        lines = lines.slice(0, logMaxLines - 1);
+        lines.push('...');
+    } else if (hasEllipsis) {
+        lines.pop();
+    }
+    return lines.join('\n');
+}
+
 function trimEditorLog(view) {
     var doc = view.state.doc;
-    if (doc.lines <= logMaxLines) return false;
+    var lastText = doc.lines > 0 ? doc.line(doc.lines).text : '';
+    var realCount = doc.lines - (lastText === '...' ? 1 : 0);
+    if (realCount < logMaxLines) return false;
     view.dispatch({ changes: { from: doc.line(logMaxLines - 1).to, to: doc.length, insert: '\n...' } });
     return true;
 }
@@ -561,19 +578,33 @@ function trimEditorLog(view) {
 // prepend and the tail trim must reach the editor as one transaction.
 function prependEditorLog(view, text) {
     if (!text) return;
-    var parts = text.split('\n');
-    var n = parts.length - 1;
+    var incoming = text.charAt(text.length - 1) === '\n' ? text.slice(0, -1) : text;
+    var parts = incoming.split('\n');
+    var n = parts.length;
     var doc = view.state.doc;
-    if (n >= logMaxLines - 1) {
+    var lastText = doc.lines > 0 ? doc.line(doc.lines).text : '';
+    var realOld = doc.lines - (lastText === '...' ? 1 : 0);
+    if (n > logMaxLines - 1) {
         view.dispatch({ changes: { from: 0, to: doc.length, insert: parts.slice(0, logMaxLines - 1).join('\n') + '\n...' } });
         return;
     }
-    var changes = [{ from: 0, insert: text }];
-    var keep = logMaxLines - 1 - n;
-    if (doc.lines + n > logMaxLines) {
-        changes.push({ from: doc.line(keep).to, to: doc.length, insert: '\n...' });
+    // The ellipsis-only document is the empty-type placeholder, not retained old content.
+    if (realOld === 0 && lastText === '...') {
+        view.dispatch({ changes: { from: 0, to: doc.length, insert: incoming } });
+        return;
     }
-    view.dispatch({ changes: changes });
+    if (realOld + n >= logMaxLines) {
+        var keepOld = logMaxLines - 1 - n;
+        if (keepOld <= 0) {
+            view.dispatch({ changes: { from: 0, to: doc.length, insert: incoming + '\n...' } });
+            return;
+        }
+        var changes = [{ from: 0, insert: text }];
+        changes.push({ from: doc.line(keepOld).to, to: doc.length, insert: '\n...' });
+        view.dispatch({ changes: changes });
+        return;
+    }
+    view.dispatch({ changes: { from: 0, insert: text } });
 }
 
 function dropPendingLog(target) {
@@ -583,8 +614,99 @@ function dropPendingLog(target) {
     target.__pendingLines = [];
 }
 
+// The log file can be truncated by another writer between polls, so the incremental
+// stream has to start over without letting old animations or queued lines repaint.
+function resetLogDisplay() {
+    if (logCascade) {
+        logCascade.cancelled = true;
+        logCascade = null;
+    }
+    animatingOC = false;
+    animatingCore = false;
+    animatingDebug = false;
+    if (wsFlushTimer) {
+        clearTimeout(wsFlushTimer);
+        wsFlushTimer = 0;
+    }
+    coreLogBuffer = [];
+    coreLogAccumulator = '';
+    coreLogLines = [];
+    dropPendingLog(editor_oc);
+    dropPendingLog(editor_core);
+    dropPendingLog(editor_debug);
+    if (lv) lv.value = '';
+    if (cl) cl.value = '';
+    if (typeof editor_oc !== 'undefined' && editor_oc) {
+        editor_oc.setValue('');
+    }
+    if (typeof editor_core !== 'undefined' && editor_core) {
+        editor_core.setValue('');
+    }
+}
+
+function logTextHasRealLines(text) {
+    var lines = String(text == null ? '' : text).split('\n');
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].replace(/\r$/, '');
+        if (line !== '' && line !== '...') return true;
+    }
+    return false;
+}
+
+function logTextIsPlaceholder(text) {
+    return String(text == null ? '' : text).replace(/\n+$/, '') === '...';
+}
+
+function currentOcLogText() {
+    if (typeof editor_oc !== 'undefined' && editor_oc) return editor_oc.getValue();
+    return lv ? lv.value : '';
+}
+
+function currentCoreLogText() {
+    if (typeof editor_core !== 'undefined' && editor_core && activeTabPane === 1) return editor_core.getValue();
+    return coreLogAccumulator;
+}
+
+function setOcLogText(text) {
+    if (lv) lv.value = text;
+    if (typeof editor_oc !== 'undefined' && editor_oc && editor_oc.getValue() !== text) {
+        editor_oc.setValue(text);
+    }
+}
+
+function setCoreLogText(text) {
+    coreLogAccumulator = text;
+    coreLogLines = text === '' ? [] : text.split('\n');
+    if (cl) cl.value = text;
+    if (typeof editor_core !== 'undefined' && editor_core && editor_core.getValue() !== text) {
+        editor_core.setValue(text);
+    }
+}
+
+// Ellipsis in an empty type means the log file has content in the other type; a completely
+// empty file leaves both views blank.
+function applyLogPlaceholders() {
+    var fileHasContent = logTotalLines > 0;
+    var ocText = currentOcLogText();
+    var coreText = currentCoreLogText();
+    var ocPending = typeof editor_oc !== 'undefined' && editor_oc && editor_oc.__pendingLines && editor_oc.__pendingLines.length > 0;
+    var corePending = typeof editor_core !== 'undefined' && editor_core && editor_core.__pendingLines && editor_core.__pendingLines.length > 0;
+    var ocEmpty = !ocPending && !logTextHasRealLines(ocText);
+    var coreEmpty = !corePending && !logTextHasRealLines(coreText);
+    if (fileHasContent && ocEmpty) {
+        if (!logTextIsPlaceholder(ocText)) setOcLogText('...');
+    } else if (!fileHasContent && logTextIsPlaceholder(ocText)) {
+        setOcLogText('');
+    }
+    if (fileHasContent && coreEmpty) {
+        if (!logTextIsPlaceholder(coreText)) setCoreLogText('...');
+    } else if (!fileHasContent && logTextIsPlaceholder(coreText)) {
+        setCoreLogText('');
+    }
+}
+
 function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiveTab) {
-    if (logCascade && logCascade.target === target) {
+    if (logCascade && !logCascade.cancelled && logCascade.target === target) {
         for (var qi = 0; qi < newLines.length; qi++) logCascade.lines.push(newLines[qi]);
         return;
     }
@@ -678,12 +800,7 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
             }
         } else {
             var content = lines.join('\n') + (lines.length > 0 ? '\n' : '') + (currentContent || '');
-            var allLines = content.split("\n");
-            if (allLines.length > logMaxLines) {
-                allLines = allLines.slice(0, logMaxLines - 1);
-                allLines.push("...");
-                content = allLines.join("\n");
-            }
+            content = ocLimitLogText(content);
             var oldScrollTop = scrollPosition;
             target.value = content;
             if (!isAtTop && oldScrollTop) {
@@ -725,7 +842,8 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
     var logLines = newLines.slice();
     var currentBatchCount = 0;
     var accumulatedContent = "";
-    logCascade = { target: target, lines: logLines };
+    var activeCascade = { target: target, lines: logLines, cancelled: false };
+    logCascade = activeCascade;
 
     function stopAnimating() {
         if (target === editor_oc || target === lv) {
@@ -738,8 +856,9 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
     }
 
     function finishCascade() {
+        if (activeCascade.cancelled || logCascade !== activeCascade) return;
         stopAnimating();
-        if (logCascade && logCascade.target === target) logCascade = null;
+        logCascade = null;
 
         if (isEditor && !isAtTop && cursorPos) {
             cursorPos.line += logLines.length;
@@ -769,6 +888,7 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
     }
 
     function displayNextBatch() {
+        if (activeCascade.cancelled || logCascade !== activeCascade) return;
         if (currentBatchCount >= logLines.length) {
             finishCascade();
             return;
@@ -792,6 +912,7 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
         } else {
             accumulatedContent = accumulatedContent ? batchText + '\n' + accumulatedContent : batchText;
             var content = accumulatedContent + (displayedContent ? '\n' + displayedContent : '');
+            content = ocLimitLogText(content);
             var currentScrollTop = isAtTop ? null : target.scrollTop;
             target.value = content;
             if (!isAtTop && currentScrollTop !== null) {
@@ -814,16 +935,17 @@ function smoothlyDisplayLogs(newLines, target, isEditor, currentContent, isActiv
     displayNextBatch();
 }
 
-// The router sends the new bytes verbatim, so the tab split, the mihomo header noise
-// and the phrase translation are done here: a poll costs it one file read instead of a
-// Lua pass over every line (measured 98ms translation + 4ms scan on a 500 KB log).
+// The router sends the new bytes verbatim, so the tab split, the mihomo header noise,
+// the phrase translation and the newline count are done here: normal polls only read
+// the delta on the router, with no full-file scan.
 var ocLogExcludes = [/UDP-Receive-Buffer-Size/, /^Sec-Fetch-Mode/, /^User-Agent/,
     /^Access-Control/, /^Accept/, /^Origin/, /^Referer/, /^Connection/, /^Pragma/, /^Cache-/];
 
 // skipCoreFromFile: the websocket already delivered the timestamped core lines
 function ocSplitLogBatch(text, skipCoreFromFile) {
-    var out = { oc: [], core: [] };
+    var out = { oc: [], core: [], lineCount: 0 };
     var lines = String(text || '').split('\n');
+    out.lineCount = lines.length - 1;
     for (var i = 0; i < lines.length; i++) {
         var line = lines[i];
         if (!line) continue;
@@ -895,18 +1017,53 @@ function poll_log(){
 
     XHR.get('<%=url("admin", "services", "openclash", "refresh_log")%>',
         {
-            pos: log_pos
+            pos: log_pos,
+            size: logFileSize,
+            initial: logInitialized ? 0 : 1,
+            limit: logMaxLines
         },
         function(x, status) {
             isPolling = false;
             var fresh = false;
             if (x && x.status == 200 && status) {
+                var lineCount = (typeof status.total_lines === 'number') ? status.total_lines : null;
+                var fileSize = (typeof status.size === 'number') ? status.size : null;
+                var shouldReset = status.reset === true
+                    || (lineCount !== null && lineCount < logTotalLines)
+                    || (typeof status.pos === 'number' && log_pos > 0 && status.pos < log_pos)
+                    || (fileSize !== null && logFileSize > 0 && fileSize < logFileSize);
+                if (shouldReset) {
+                    resetLogDisplay();
+                }
                 if (typeof status.pos === 'number') {
                     log_pos = status.pos;
                 }
+                if (lineCount !== null) {
+                    logTotalLines = lineCount;
+                }
+                if (fileSize !== null) {
+                    logFileSize = fileSize;
+                }
+                var rawLineDelta = 0;
+                var skipOcInLog = false;
+                if (typeof status.plugin_log === 'string') {
+                    skipOcInLog = true;
+                    var pluginBatch = ocSplitLogBatch(status.plugin_log, false);
+                    if (pluginBatch.oc.length > 0) {
+                        fresh = true;
+                        if (editor_oc) {
+                            smoothlyDisplayLogs(pluginBatch.oc, editor_oc, true, '', activeTabId === 0);
+                        } else if (lv) {
+                            currentContent = lv.value;
+                            smoothlyDisplayLogs(pluginBatch.oc, lv, false, currentContent, activeTabId === 0);
+                        }
+                    }
+                }
                 if (status.log) {
                     var batch = ocSplitLogBatch(status.log, !core_refresh);
-                    fresh = batch.oc.length > 0 || batch.core.length > 0;
+                    rawLineDelta = batch.lineCount;
+                    if (skipOcInLog) batch.oc = [];
+                    fresh = fresh || batch.oc.length > 0 || batch.core.length > 0;
 
                     if (batch.oc.length > 0) {
                         if (editor_oc) {
@@ -926,6 +1083,11 @@ function poll_log(){
                         }
                     }
                 }
+                if (lineCount === null && rawLineDelta > 0) {
+                    logTotalLines += rawLineDelta;
+                }
+                logInitialized = true;
+                applyLogPlaceholders();
             }
             adjustPollInterval(fresh);
             r = setTimeout("poll_log()", pollInterval);

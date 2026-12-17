@@ -24,7 +24,6 @@ module UCI
   STORAGE_PACKAGE = 'openclash'
   GROUP_KEYWORDS = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'GLOBAL'].freeze
   LOG_FILES = ['/tmp/openclash.log', '/tmp/openclash_start.log'].freeze
-  DECODE = { 'n' => "\n", 't' => "\t", 'r' => "\r", 'e' => 27.chr }.freeze
   ECHO = {
     'n' => "\n", 't' => "\t", 'r' => "\r", 'v' => 11.chr, 'b' => 8.chr,
     'a' => 7.chr, 'e' => 27.chr, 'f' => 12.chr, '\\' => '\\'
@@ -43,7 +42,7 @@ module UCI
     list = []
     current = nil
     lines_of(text).each do |line|
-      if line =~ /^config\s+(\S+)/
+      if line =~ /\Aconfig\s+(\S+)/
         current = { :type => $1, :lines => [line] }
         list << current
       elsif current
@@ -76,73 +75,54 @@ module UCI
     result
   end
 
-  # Returns the quote character of an unterminated quoted value, otherwise nil
+  # Returns the quote character of an unterminated quoted value, otherwise nil.
+  # A backslash is literal inside single quotes, an escaped character outside or in
+  # double quotes; this matches the libuci config parser.
   def open_quote?(text)
     return nil unless text.include?(QUOTE) || text.include?('"')
     quote = nil
     index = 0
-    while index < text.length
+    length = text.length
+    while index < length
       char = text[index, 1]
-      if char == BACKSLASH
-        index += 2
-      else
-        if quote.nil?
-          quote = char if char == QUOTE || char == '"'
-        elsif char == quote
-          quote = nil
+      if quote == QUOTE
+        quote = nil if char == QUOTE
+        index += 1
+      elsif quote == '"'
+        if char == BACKSLASH
+          index += 2
+        else
+          quote = nil if char == '"'
+          index += 1
         end
+      elsif char == QUOTE || char == '"'
+        quote = char
+        index += 1
+      elsif char == BACKSLASH
+        index += 2
+      elsif char == '#'
+        return nil
+      else
         index += 1
       end
     end
     quote
   end
 
-  # Quotes the value of an option/list line, because uci import rejects bare values
-  # ("invalid character in name field").
-  def normalize(text)
-    text.to_s.gsub(/^(\s*)(option|list)\s+([^=\s]+)\s*=?\s*([^\n]*)/) do
-      "#{$1}#{$2} #{$3} #{quote($4)}\n"
-    end
-  end
-
-  def quote(value)
-    raw = unescape(value.to_s.sub(/\s+$/, ''))
-    escaped = raw.gsub(BACKSLASH, BACKSLASH + BACKSLASH)
-    QUOTE + escaped.gsub(QUOTE) { QUOTE + BACKSLASH + QUOTE + QUOTE } + QUOTE
-  end
-
-  # Removes the surrounding quotes of a value written by the yml_*_get.sh scripts
-  def unescape(value)
-    return value if value.length < 2
-    first = value[0, 1]
-    last = value[-1, 1]
-    return value unless first == last && (first == QUOTE || first == '"')
-    inner = value[1..-2]
-    if first == '"'
-      inner.gsub(BACKSLASH + '"', '"')
-    else
-      inner.gsub(QUOTE + BACKSLASH + QUOTE + QUOTE, QUOTE)
-    end
+  # Quotes a value for the uci file format. Single quotes are literal, so an apostrophe
+  # closes the quoted segment and continues after an escaped apostrophe (libuci export
+  # writes the same form: 'a'\''b').
+  def uci_value(value)
+    text = value.to_s
+    QUOTE + text.gsub(QUOTE) { QUOTE + BACKSLASH + QUOTE + QUOTE } + QUOTE
   end
 
   # Returns the value of "option config" of a section, or nil when unset
   def section_config(section)
     section[:lines].each do |line|
-      return unquote($1) if line =~ /^\s*option\s+config\s+(.+?)\s*$/
+      return value_of($1) if line =~ /\A[ \t]*option[ \t]+config[ \t]+(\S.*)/m
     end
     nil
-  end
-
-  def unquote(value)
-    return nil if value.nil? || value.empty?
-    quote = value[0, 1]
-    return value unless quote == QUOTE || quote == '"'
-    inner = value.length > 2 ? value[1..-2] : ''
-    if quote == QUOTE
-      inner.gsub(QUOTE + BACKSLASH + QUOTE + QUOTE, QUOTE)
-    else
-      inner.gsub(BACKSLASH + '"', '"')
-    end
   end
 
   # Splits uci text by section type: { 'proxies' => 'config proxies ...', ... }
@@ -205,7 +185,7 @@ module UCI
   def canonical_section(lines)
     head = terminated(lines.first.to_s)
     body = (lines[1..-1] || []).map { |line| terminated(line) }.each_with_index.sort_by do |line, index|
-      option = line =~ /^\s*(?:option|list)\s+(\S+)/ ? $1 : ''
+      option = line =~ /\A[ \t]*(?:option|list)[ \t]+(\S+)/ ? $1 : ''
       [option == 'name' ? '' : option, index]
     end
     head + body.map { |line, _| line }.join
@@ -225,15 +205,7 @@ module UCI
       next line if parts.nil?
       indent, kind, name, value = parts
       ending = line[/\r?\n\z/].to_s
-      quoted =
-        if !value.include?("'")
-          "'#{value}'"
-        elsif !value.include?('"')
-          "\"#{value}\""
-        else
-          "'#{value.gsub(/['\\]/) { |char| '\\' + char }}'"
-        end
-      "#{indent}#{kind} #{name} #{quoted}#{ending}"
+      "#{indent}#{kind} #{name} #{uci_value(value)}#{ending}"
     end.join
   end
 
@@ -316,27 +288,76 @@ module UCI
     result
   end
 
-  # Decodes the value of an option line as written by uci
+  # Decodes one option/list value with the libuci config grammar: single quotes are
+  # literal and adjacent segments concatenate, double quotes and unquoted text treat a
+  # backslash as escaping the next character, and unquoted whitespace or # ends the value.
   def value_of(raw)
-    text = raw.to_s.sub(/\s+\z/, '')
-    return '' if text.empty?
-    quote = text[0, 1]
-    if text.length > 1 && (quote == QUOTE || quote == '"') && text[-1, 1] == quote
-      decode(text[1..-2])
-    else
-      decode(text.sub(/\s+#.*\z/m, ''))
+    text = raw.to_s
+    result = String.new
+    quote = nil
+    started = false
+    index = 0
+    length = text.length
+    while index < length
+      char = text[index, 1]
+      if quote == QUOTE
+        if char == QUOTE
+          quote = nil
+        else
+          result << char
+        end
+        index += 1
+      elsif quote == '"'
+        if char == BACKSLASH
+          nxt = text[index + 1, 1]
+          if nxt
+            result << nxt
+            index += 2
+          else
+            result << char
+            index += 1
+          end
+        elsif char == '"'
+          quote = nil
+          index += 1
+        else
+          result << char
+          index += 1
+        end
+      elsif char == QUOTE || char == '"'
+        quote = char
+        started = true
+        index += 1
+      elsif char == BACKSLASH
+        nxt = text[index + 1, 1]
+        if nxt
+          result << nxt
+          started = true
+          index += 2
+        else
+          result << char
+          index += 1
+        end
+      elsif char == ' ' || char == "\t" || char == "\r" || char == "\n"
+        break if started
+        index += 1
+      elsif char == '#'
+        break
+      else
+        result << char
+        started = true
+        index += 1
+      end
     end
-  end
-
-  def decode(text)
-    text.gsub(/\\(.)/) { DECODE[$1] || $1 }
+    result
   end
 
   # Rebuilds the whole `proxy-groups:` block from the dynamic storage.
   def write_groups(path, config_name, dir = STORAGE)
-    groups = read_sections(dir, 'proxy_groups')
-    nodes = read_sections(dir, 'proxies')
-    providers = read_sections(dir, 'proxy_providers')
+    package = read_package_rows(dir)
+    groups = package['proxy_groups'] || []
+    nodes = package['proxies'] || []
+    providers = package['proxy_providers'] || []
     File.open(path, 'w') do |file|
       file.write("proxy-groups:\n")
       groups.each do |group|
@@ -359,8 +380,8 @@ module UCI
     members = member_lines(group, groups, nodes, name, config_name)
     uses = use_lines(name, providers, config_name)
     lines = []
-    lines << "  - name: #{name}"
-    lines << "    type: #{type}"
+    lines << "  - name: #{yaml_scalar(name)}"
+    lines << "    type: #{yaml_scalar(type)}"
     if members.empty? && uses.empty?
       lines << '    proxies:'
       lines << '      - DIRECT'
@@ -390,13 +411,13 @@ module UCI
         other_name = other['name'].to_s
         next if other_name.empty? || other_name == name
         next if !enabled?(other) || !own_section?(other, config_name)
-        members << "      - #{other_name}" if matched?(pattern, other_name)
+        members << "      - #{yaml_scalar(other_name)}" if matched?(pattern, other_name)
       end
     end
     nodes.each do |node|
       next if !enabled?(node) || !own_section?(node, config_name)
       next unless each_item(node, 'groups').any? { |pattern| matched?(pattern, name) }
-      members << "      - \"#{node['name']}\""
+      members << "      - \"#{escape_yaml(node['name'])}\""
     end
     members
   end
@@ -408,27 +429,27 @@ module UCI
       next if provider_name.empty?
       next if !enabled?(provider) || !own_section?(provider, config_name)
       next unless each_item(provider, 'groups').any? { |pattern| matched?(pattern, name) }
-      uses << "      - #{provider_name}"
+      uses << "      - #{yaml_scalar(provider_name)}"
     end
     uses
   end
 
   def option_lines(group, type)
     lines = []
-    lines << "    strategy: #{group['strategy']}" if type == 'load-balance' && group['strategy'].to_s != ''
+    lines << "    strategy: #{yaml_scalar(group['strategy'])}" if type == 'load-balance' && group['strategy'].to_s != ''
     lines << "    disable-udp: #{group['disable_udp']}" if group['disable_udp'].to_s != ''
-    lines << "    url: #{group['test_url']}" if group['test_url'].to_s != ''
-    lines << "    interval: \"#{group['test_interval']}\"" if group['test_interval'].to_s != ''
-    lines << "    tolerance: \"#{group['tolerance']}\"" if group['tolerance'].to_s != ''
-    lines << "    filter: \"#{group['policy_filter']}\"" if group['policy_filter'].to_s != ''
-    lines << "    interface-name: \"#{group['interface_name']}\"" if group['interface_name'].to_s != ''
-    lines << "    routing-mark: \"#{group['routing_mark']}\"" if group['routing_mark'].to_s != ''
+    lines << "    url: #{yaml_scalar(group['test_url'])}" if group['test_url'].to_s != ''
+    lines << "    interval: \"#{escape_yaml(group['test_interval'])}\"" if group['test_interval'].to_s != ''
+    lines << "    tolerance: \"#{escape_yaml(group['tolerance'])}\"" if group['tolerance'].to_s != ''
+    lines << "    filter: \"#{escape_yaml(group['policy_filter'])}\"" if group['policy_filter'].to_s != ''
+    lines << "    interface-name: \"#{escape_yaml(group['interface_name'])}\"" if group['interface_name'].to_s != ''
+    lines << "    routing-mark: \"#{escape_yaml(group['routing_mark'])}\"" if group['routing_mark'].to_s != ''
     if type == 'smart'
       lines << "    uselightgbm: #{group['uselightgbm']}" if group['uselightgbm'].to_s != ''
       lines << "    collectdata: #{group['collectdata']}" if group['collectdata'].to_s != ''
-      lines << "    policy-priority: \"#{group['policy_priority']}\"" if group['policy_priority'].to_s != ''
+      lines << "    policy-priority: \"#{escape_yaml(group['policy_priority'])}\"" if group['policy_priority'].to_s != ''
     end
-    lines << "    icon: #{group['icon']}" if group['icon'].to_s != ''
+    lines << "    icon: #{yaml_scalar(group['icon'])}" if group['icon'].to_s != ''
     lines << echo_e(group['other_parameters']) if group['other_parameters'].to_s != ''
     lines
   end
@@ -650,25 +671,28 @@ module UCI
     lines = []
     unless text.empty?
       body = Psych.dump(text).sub(/\A---\s*\n/, '').split("\n").reject(&:empty?)
-      lines << "\toption other_parameters '#{body.map { |line| "    #{line}" }.join("\n")}'"
+      lines << "\toption other_parameters #{uci_value(body.map { |line| "    #{line}" }.join("\n"))}"
     end
-    lines << "\toption other_blocks '#{blocked.join(' ')}'" unless blocked.empty?
+    lines << "\toption other_blocks #{uci_value(blocked.join(' '))}" unless blocked.empty?
     lines
   end
 
   # Keys of a type the rows can write: the plain keys of the node and, per block, the sub
   # keys below it. `blocks` is empty for a type whose rows are all plain keys.
   def node_row_paths(type)
-    keys = []
-    blocks = {}
-    GET_NODE_FIELDS.each do |_option, path, _kind, _guard, types, _fixed|
-      next if path.nil? || path.empty?
-      next if types && !types.include?(type)
-      head, rest = path.split('.', 2)
-      keys << head
-      (blocks[head] ||= []) << rest if rest
+    @node_row_paths ||= {}
+    @node_row_paths[type] ||= begin
+      keys = []
+      blocks = {}
+      GET_NODE_FIELDS.each do |_option, path, _kind, _guard, types, _fixed|
+        next if path.nil? || path.empty?
+        next if types && !types.include?(type)
+        head, rest = path.split('.', 2)
+        keys << head
+        (blocks[head] ||= []) << rest if rest
+      end
+      [keys.freeze, blocks.freeze]
     end
-    [keys, blocks]
   end
 
   # Sub keys of a block value the rows of that block cannot write, as their dotted path.
@@ -691,11 +715,12 @@ module UCI
   # the uci directory config_load would have read (UCI_CONFIG_DIR).
   def write_proxies(config_file, config_name, dir = storage_dir)
     package = read_package_rows(dir)
-    renames = (package['group_rename'] || []).select { |row| row['config'] == config_name }
+    renames = (package['group_rename'].is_a?(Array) ? package['group_rename'] : [])
+              .select { |row| row.is_a?(Hash) && row['config'] == config_name }
     log_line("Start Writing【#{config_name}】Proxy-providers Setting...")
-    providers = provider_fragment(config_name, dir, package['proxy_providers'])
+    providers = provider_fragment(config_name, dir, package['proxy_providers'] || [])
     log_line("Start Writing【#{config_name}】Proxies Setting...")
-    servers = node_fragment(config_name, dir, package['proxies'])
+    servers = node_fragment(config_name, dir, package['proxies'] || [])
     # the parsed package and the section lists are dead weight from here on, the fragments
     # are on disk before the merge reads the whole configuration file back
     package = nil
@@ -733,12 +758,25 @@ module UCI
   end
 
   # The fragments replace the matching keys of the target file, a key without fragment is
-  # dropped. `failed` picks the fallback of the caller, so an unparsable fragment ends up
-  # here instead of aborting the run.
+  # dropped. A malformed fragment leaves the target untouched instead of writing a partial
+  # config; concatenating the fragments is only the fallback for a missing or non-mapping
+  # target file.
   def merge_fragments(config_file, renames = [])
     failed = false
+    target_valid = false
     begin
       value = YAML.load_file(config_file)
+      target_valid = value.is_a?(Hash)
+      unless target_valid
+        failed = true
+        YAML.LOG_ERROR('Update Config File Failed,【' + config_file + ' - not a mapping】')
+      end
+    rescue ::Exception => error
+      failed = true
+      YAML.LOG_ERROR('Update Config File Failed,【' + error.message + '】')
+    end
+
+    if target_valid
       PROXY_FILE_KEYS.each do |key, path|
         begin
           if File.exist?(path)
@@ -753,13 +791,19 @@ module UCI
           YAML.LOG_ERROR('Merge Failed,【' + key + ' - ' + error.message + '】')
         end
       end
-      rename_targets(value, renames) unless renames.empty?
-      YAML.dump(value, config_file)
-    rescue ::Exception => error
-      failed = true
-      YAML.LOG_ERROR('Update Config File Failed,【' + error.message + '】')
+
+      unless failed
+        begin
+          rename_targets(value, renames) unless renames.empty?
+          YAML.dump(value, config_file)
+        rescue ::Exception => error
+          failed = true
+          YAML.LOG_ERROR('Update Config File Failed,【' + error.message + '】')
+        end
+      end
+    else
+      concatenate_fragments(config_file)
     end
-    concatenate_fragments(config_file) if failed
     !failed
   ensure
     PROXY_FILE_KEYS.each { |_, path| File.delete(path) if File.exist?(path) }
@@ -847,27 +891,27 @@ module UCI
       provider_filter = opt(section, 'provider_filter')
       provider_url = opt(section, 'provider_url')
       other_parameters = opt(section, 'other_parameters')
-      out << "  #{name}:\n"
-      out << "    type: #{type}\n"
-      out << "    path: \"#{path}\"\n"
-      out << "    filter: \"#{provider_filter}\"\n" unless provider_filter.empty?
+      out << "  #{yaml_scalar(name)}:\n"
+      out << "    type: #{yaml_scalar(type)}\n"
+      out << "    path: \"#{escape_yaml(path)}\"\n"
+      out << "    filter: \"#{escape_yaml(provider_filter)}\"\n" unless provider_filter.empty?
       unless provider_url.empty?
-        out << "    url: \"#{provider_url}\"\n"
+        out << "    url: \"#{escape_yaml(provider_url)}\"\n"
         out << "    interval: #{opt(section, 'provider_interval')}\n"
       end
       out << "    health-check:\n"
       out << "      enable: #{health_check}\n"
-      out << "      url: \"#{opt(section, 'health_check_url')}\"\n"
+      out << "      url: \"#{escape_yaml(opt(section, 'health_check_url'))}\"\n"
       out << "      interval: #{opt(section, 'health_check_interval')}\n"
       out << echo_e(other_parameters) + "\n" unless other_parameters.empty?
-      guard.mark(path, "    path: \"#{path}\"")
+      guard.mark(path, "    path: \"#{escape_yaml(path)}\"")
     end
     out == "proxy-providers:\n" ? nil : out
   end
 
   def node_fragment(config_name, dir = storage_dir, rows = nil)
     rows ||= read_sections(dir, 'proxies')
-    guard = Guard.new(rows.map { |row| opt(row, 'name') }.reject(&:empty?), ->(value) { 'name: "' + value + '"' })
+    guard = Guard.new(rows.map { |row| opt(row, 'name') }.reject(&:empty?), ->(value) { 'name: "' + escape_yaml(value) + '"' })
     out = "proxies:\n"
     rows.each do |section|
       text = node_text(section, config_name, guard)
@@ -905,7 +949,7 @@ module UCI
     other_parameters = opt(section, 'other_parameters')
 
     out = []
-    head = "  - name: \"#{name}\"\n    type: #{type}\n"
+    head = "  - name: \"#{escape_yaml(name)}\"\n    type: #{yaml_scalar(type)}\n"
     tail = ''
 
     # every node starts with the rows of the shared table, the case below adds the two blocks
@@ -933,23 +977,23 @@ module UCI
       else
         plugin = ''
       end
-      path = "path: \"#{path}\"" unless path.empty?
+      path = "path: \"#{escape_yaml(path)}\"" unless path.empty?
       unless plugin.empty?
         plugin_opts = []
         plugin_opts << "      mode: #{obfs}\n" if obfs != 'shadow-tls' && obfs != 'restls'
-        plugin_opts << "      host: \"#{host}\"\n" unless host.empty?
+        plugin_opts << "      host: \"#{escape_yaml(host)}\"\n" unless host.empty?
         if plugin == 'plugin: shadow-tls'
           obfs_password = opt(section, 'obfs_password')
-          plugin_opts << "      password: \"#{obfs_password}\"\n" unless obfs_password.empty?
-          plugin_opts << "      fingerprint: \"#{fingerprint}\"\n" unless fingerprint.empty?
+          plugin_opts << "      password: \"#{escape_yaml(obfs_password)}\"\n" unless obfs_password.empty?
+          plugin_opts << "      fingerprint: \"#{escape_yaml(fingerprint)}\"\n" unless fingerprint.empty?
         end
         if plugin == 'plugin: restls'
           obfs_password = opt(section, 'obfs_password')
           obfs_version_hint = opt(section, 'obfs_version_hint')
           obfs_restls_script = opt(section, 'obfs_restls_script')
-          plugin_opts << "      password: \"#{obfs_password}\"\n" unless obfs_password.empty?
-          plugin_opts << "      version-hint: \"#{obfs_version_hint}\"\n" unless obfs_version_hint.empty?
-          plugin_opts << "      restls-script: \"#{obfs_restls_script}\"\n" unless obfs_restls_script.empty?
+          plugin_opts << "      password: \"#{escape_yaml(obfs_password)}\"\n" unless obfs_password.empty?
+          plugin_opts << "      version-hint: \"#{escape_yaml(obfs_version_hint)}\"\n" unless obfs_version_hint.empty?
+          plugin_opts << "      restls-script: \"#{escape_yaml(obfs_restls_script)}\"\n" unless obfs_restls_script.empty?
         end
         if plugin == 'plugin: v2ray-plugin'
           plugin_opts << "      tls: #{tls}\n" unless tls.empty?
@@ -957,7 +1001,7 @@ module UCI
           plugin_opts << "      #{path}\n" unless path.empty?
           plugin_opts << "      mux: #{mux}\n" unless mux.empty?
           plugin_opts << "      headers:\n        custom: #{custom}\n" unless custom.empty?
-          plugin_opts << "      fingerprint: \"#{fingerprint}\"\n" unless fingerprint.empty?
+          plugin_opts << "      fingerprint: \"#{escape_yaml(fingerprint)}\"\n" unless fingerprint.empty?
         end
         out << "    #{plugin}\n"
         unless plugin_opts.empty?
@@ -976,7 +1020,7 @@ module UCI
         out << "    http-opts:\n      method: \"GET\"\n"
         unless http_path.empty?
           out << "      path:\n"
-          each_item(section, 'http_path').each { |item| out << "        - '#{item}'\n" }
+          each_item(section, 'http_path').each { |item| out << "        - #{yaml_quoted_item(item)}\n" }
         end
         out << "      headers:\n        Connection:\n          - keep-alive\n" if keep_alive == 'true'
       end
@@ -984,8 +1028,8 @@ module UCI
     when 'mieru'
       transport = opt(section, 'transport', 'TCP')
       multiplexing = opt(section, 'multiplexing', 'MULTIPLEXING_LOW')
-      out << "    transport: \"#{transport}\"\n" unless transport.empty?
-      out << "    multiplexing: \"#{multiplexing}\"\n" unless multiplexing.empty?
+      out << "    transport: \"#{escape_yaml(transport)}\"\n" unless transport.empty?
+      out << "    multiplexing: \"#{escape_yaml(multiplexing)}\"\n" unless multiplexing.empty?
     when 'tuic'
     when 'wireguard'
     when 'hysteria'
@@ -1006,7 +1050,7 @@ module UCI
     end
 
     tail << echo_e(other_parameters) + "\n" unless other_parameters.empty?
-    guard.mark(name, "  - name: \"#{name}\"")
+    guard.mark(name, "  - name: \"#{escape_yaml(name)}\"")
     (out << tail).join
   end
 
@@ -1372,26 +1416,27 @@ module UCI
       next if value.nil? && kind != :fixed
       case kind
       when :fixed
-        lines << "\toption #{option} '#{fixed}'"
+        lines << "\toption #{option} #{uci_value(fixed)}"
       when :mapped
         mapped = fixed[value.to_s]
-        lines << "\toption #{option} '#{mapped}'" if mapped
+        lines << "\toption #{option} #{uci_value(mapped)}" if mapped
       when :bool_string
-        lines << "\toption #{option} '#{value == true ? 'on' : (value == false ? 'off' : value)}'"
+        lines << "\toption #{option} #{uci_value(value == true ? 'on' : (value == false ? 'off' : value))}"
       when :bool
-        lines << "\toption #{option} '#{enabled_value?(value) ? '1' : '0'}'"
+        lines << "\toption #{option} #{uci_value(enabled_value?(value) ? '1' : '0')}"
       when :bare
         lines << "\toption #{option} #{value}"
       when :list
-        (value.is_a?(Array) ? value : [value]).each { |item| lines << "\tlist #{option} '#{item}'" }
+        (value.is_a?(Array) ? value : [value]).each { |item| lines << "\tlist #{option} #{uci_value(item)}" }
       when :header_lists
         (value.is_a?(Hash) ? value : {}).each do |key, items|
-          Array(items).each { |item| lines << "\tlist #{option} '#{key}: #{item}'" }
+          Array(items).each { |item| lines << "\tlist #{option} #{uci_value("#{key}: #{item}")}" }
         end
       when :headers
-        value.each { |key, item| lines << "\tlist #{option} '#{key}: #{item}'" }
+        next unless value.is_a?(Hash)
+        value.each { |key, item| lines << "\tlist #{option} #{uci_value("#{key}: #{item}")}" }
       else
-        lines << "\toption #{option} '#{value}'"
+        lines << "\toption #{option} #{uci_value(value)}"
       end
     end
     lines
@@ -1428,12 +1473,12 @@ module UCI
         lines << "    #{path}: #{enabled_value?(value) ? 'true' : 'false'}\n"
       when :list
         lines << "    #{path}:\n"
-        each_item(section, option).each { |item| lines << "      - '#{item}'\n" }
+        each_item(section, option).each { |item| lines << "      - #{yaml_quoted_item(item)}\n" }
       when :headers
         lines << "    #{path}:\n"
         each_item(section, option).each do |item|
           key, item_value = item.split(':', 2)
-          lines << "      #{key.strip}: \"#{escape_yaml(item_value.to_s.strip)}\"\n"
+          lines << "      #{yaml_scalar(key.strip)}: \"#{escape_yaml(item_value.to_s.strip)}\"\n"
         end
       else
         lines << "    #{path}: \"#{escape_yaml(value)}\"\n"
@@ -1490,12 +1535,12 @@ module UCI
     case kind
     when :list
       body << "#{pad}#{key}:\n"
-      each_item(section, option).each { |item| body << (' ' * (indent + 2)) + "- '#{item}'\n" }
+      each_item(section, option).each { |item| body << (' ' * (indent + 2)) + "- #{yaml_quoted_item(item)}\n" }
     when :headers
       body << "#{pad}#{key}:\n"
       each_item(section, option).each do |item|
         item_key, item_value = item.split(':', 2)
-        body << (' ' * (indent + 2)) + "#{item_key.strip}: \"#{escape_yaml(item_value.to_s.strip)}\"\n"
+        body << (' ' * (indent + 2)) + "#{yaml_scalar(item_key.strip)}: \"#{escape_yaml(item_value.to_s.strip)}\"\n"
       end
     when :header_lists
       grouped = {}
@@ -1506,8 +1551,8 @@ module UCI
       end
       body << "#{pad}#{key}:\n"
       grouped.each do |item_key, items|
-        body << (' ' * (indent + 2)) + "#{item_key}:\n"
-        items.each { |item| body << (' ' * (indent + 4)) + "- #{item}\n" }
+        body << (' ' * (indent + 2)) + "#{yaml_scalar(item_key)}:\n"
+        items.each { |item| body << (' ' * (indent + 4)) + "- #{yaml_scalar(item)}\n" }
       end
     when :bare
       body << "#{pad}#{key}: #{value}\n"
@@ -1535,7 +1580,36 @@ module UCI
   # Body of a double quoted yaml scalar. uci keeps a backslash and the line breaks of a free
   # form value (a certificate) literally, yaml has to escape both.
   def escape_yaml(value)
-    value.to_s.gsub(BACKSLASH, BACKSLASH + BACKSLASH).gsub('"', BACKSLASH + '"').gsub("\n", BACKSLASH + 'n')
+    value.to_s.gsub(/[\\"\x00-\x1f\x7f]/) do |char|
+      case char
+      when BACKSLASH then BACKSLASH + BACKSLASH
+      when '"' then BACKSLASH + '"'
+      when "\n" then BACKSLASH + 'n'
+      when "\r" then BACKSLASH + 'r'
+      when "\t" then BACKSLASH + 't'
+      else BACKSLASH + 'x' + char.ord.to_s(16).rjust(2, '0')
+      end
+    end
+  end
+
+  # Single quoted item keeps the previous layout for normal values and doubles apostrophes;
+  # control characters switch to a double quoted scalar because single quotes fold line breaks.
+  def yaml_quoted_item(value)
+    text = value.to_s
+    return "\"#{escape_yaml(text)}\"" if text.match?(/[\r\n\t\x00-\x1f\x7f]/)
+    "'" + text.gsub("'", "''") + "'"
+  end
+
+  # Plain scalar unless yaml would misparse the value as an indicator, mapping, comment or
+  # typed scalar; names from subscriptions and groups can contain any of these characters.
+  def yaml_scalar(value)
+    text = value.to_s
+    quoted = "\"#{escape_yaml(text)}\""
+    return quoted if text.empty? || text.match?(/[\r\n\t]/)
+    return quoted if text.match?(/\A[\s\-?:,\[\]{}#&*!|>'"%@`]/)
+    return quoted if text.match?(/\s\z/) || text.match?(/:\s|:\z|\s#/) || text.match?(/["\\]/)
+    return quoted if text.match?(/\A(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\z/)
+    text
   end
 
   def set_guard_match?(section, guard)
@@ -1555,7 +1629,7 @@ module UCI
     lines = []
     groups.each do |group|
       next unless group.is_a?(Hash) && group['name'] && group[key].is_a?(Array)
-      lines << "\tlist groups '^#{group['name']}$'" if group[key].include?(name)
+      lines << "\tlist groups #{uci_value("^#{group['name']}$")}" if group[key].include?(name)
     end
     lines
   end
@@ -1564,10 +1638,11 @@ module UCI
     type = provider['type'].to_s
     YAML.LOG("Start Getting【#{config_name} - #{type} - #{name}】Proxy-provider Setting...")
     lines = ["config proxy_providers", "\toption enabled '1'", "\toption manual '0'",
-             "\toption config '#{config_name}'", "\toption name '#{name}'", "\toption type '#{type}'"]
+             "\toption config #{uci_value(config_name)}", "\toption name #{uci_value(name)}", "\toption type #{uci_value(type)}"]
     lines.concat(field_lines(provider, GET_PROVIDER_FIELDS))
     # an http provider keeps its file below the provider directory of the plugin
-    lines << "\toption path '#{type == 'http' ? "./proxy_provider/#{name}.yaml" : provider['path']}'" if path_present?(provider, 'path')
+    path = type == 'http' ? "./proxy_provider/#{name}.yaml" : provider['path']
+    lines << "\toption path #{uci_value(path)}" if path_present?(provider, 'path')
     lines.concat(membership_lines(name, groups, 'use'))
     lines
   end
@@ -1576,7 +1651,7 @@ module UCI
     name = node['name']
     YAML.LOG("Start Getting【#{config_name} - #{node['type']} - #{name}】Proxy Setting...")
     lines = ["config proxies", "\toption enabled '1'", "\toption manual '0'",
-             "\toption config '#{config_name}'", "\toption name '#{name}'"]
+             "\toption config #{uci_value(config_name)}", "\toption name #{uci_value(name)}"]
     lines.concat(field_lines(node, GET_NODE_FIELDS))
     lines.concat(other_parameters_lines(node))
     lines.concat(membership_lines(name, groups, 'proxies'))
@@ -1587,12 +1662,12 @@ module UCI
     name = group['name'].to_s
     type = group['type'].to_s
     YAML.LOG("Start Getting【#{config_name} - #{type} - #{name}】Group Setting...")
-    lines = ["config proxy_groups", "\toption name '#{name}'", "\toption type '#{type}'",
-             "\toption enabled '1'", "\toption config '#{config_name}'", "\toption old_name '#{name}'"]
+    lines = ["config proxy_groups", "\toption name #{uci_value(name)}", "\toption type #{uci_value(type)}",
+             "\toption enabled '1'", "\toption config #{uci_value(config_name)}", "\toption old_name #{uci_value(name)}"]
     lines.concat(field_lines(group, GET_GROUP_FIELDS))
     members = group['proxies'].is_a?(Array) ? group['proxies'] : []
     members.each do |member|
-      lines << "\tlist other_group '^#{member}$'" if names.include?(member)
+      lines << "\tlist other_group #{uci_value("^#{member}$")}" if names.include?(member)
     end
     lines
   end
@@ -1602,7 +1677,7 @@ module UCI
     value = YAML.load_file(config_file)
     return { 'config' => 'Load Config File Failed' } unless value.is_a?(Hash)
     groups = value['proxy-groups'].is_a?(Array) ? value['proxy-groups'] : []
-    names = (GROUP_GET_KEYWORDS + groups.map { |group| group['name'].to_s }).reject(&:empty?).uniq
+    names = (GROUP_GET_KEYWORDS + groups.map { |group| group.is_a?(Hash) ? group['name'].to_s : '' }).reject(&:empty?).uniq
     lines = []
     groups.each do |group|
       next unless group.is_a?(Hash) && group['name'] && group['type']

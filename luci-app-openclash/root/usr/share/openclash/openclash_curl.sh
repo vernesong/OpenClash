@@ -37,9 +37,12 @@ DOWNLOAD_FILE_CURL() {
     ETAG_HEADER=""
 
     if [ -n "$CACHED_ETAG" ] && [ -e "$FILE_PATH" ]; then
-        FILE_MTIME=$(date -r "$FILE_PATH" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
-        LAST_UPDATE=$(GET_ETAG_TIMESTAMP_BY_PATH "$FILE_PATH")
-        if [ -n "$LAST_UPDATE" ] && [ -n "$FILE_MTIME" ] && [ "$LAST_UPDATE" = "$FILE_MTIME" ]; then
+        CACHED_URL=$(GET_ETAG_URL_BY_PATH "$FILE_PATH")
+        CACHED_HASH=$(GET_ETAG_HASH_BY_PATH "$FILE_PATH")
+        FILE_HASH=$(md5sum "$FILE_PATH" 2>/dev/null)
+        FILE_HASH=${FILE_HASH%% *}
+        if [ -n "$CACHED_HASH" ] && [ -n "$FILE_HASH" ] && [ "$CACHED_HASH" = "$FILE_HASH" ] \
+            && { [ -z "$CACHED_URL" ] || [ "$CACHED_URL" = "$DOWNLOAD_URL" ]; }; then
             ETAG_HEADER="If-None-Match: \"${CACHED_ETAG}\""
         fi
     fi

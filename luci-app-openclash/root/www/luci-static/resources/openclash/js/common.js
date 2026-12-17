@@ -1327,6 +1327,18 @@ function ocFormatSize(bytes) {
     return (i === 0 ? String(Math.round(value)) : value.toFixed(1)) + ' ' + units[i];
 }
 
+var OC_DEFAULT_SUB_UA = 'clash-verge/v2.5.10';
+
+// Escapes text for HTML text nodes and quoted attributes; shared by dialogs, guide and status views.
+function ocEscapeHtml(value) {
+    return String(value === undefined || value === null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 // Single http(s) link: no whitespace and no "|" (multiple subscription links are joined with it).
 function ocIsHttpUrl(url) {
     return /^https?:\/\/[^ \n|]+$/.test(String(url || '').trim());
@@ -1338,6 +1350,205 @@ function ocIsCompleteHttpUrl(url) {
     if (!ocIsHttpUrl(value)) return false;
     var host = value.slice(value.indexOf('//') + 2).split(/[/?#]/)[0];
     return host.indexOf('.') > 0;
+}
+
+// Parses one dedicated-module link line: url[#name=...][&ua=...].
+function ocParseOverwriteLink(line) {
+    var raw = String(line || '').trim();
+    if (!raw) return null;
+    var url = raw;
+    var name = '';
+    var ua = '';
+    var hash = raw.indexOf('#');
+    if (hash !== -1) {
+        var candidate = raw.substring(0, hash);
+        var parts = raw.substring(hash + 1).split('&');
+        var found = false;
+        for (var i = 0; i < parts.length; i++) {
+            var eq = parts[i].indexOf('=');
+            if (eq <= 0) continue;
+            var key = parts[i].substring(0, eq);
+            var value = parts[i].substring(eq + 1);
+            if (!value) continue;
+            if (key === 'name') {
+                name = value;
+                found = true;
+            } else if (key === 'ua') {
+                ua = value;
+                found = true;
+            }
+        }
+        if (found) {
+            url = candidate;
+        } else {
+            name = '';
+            ua = '';
+        }
+    }
+    if (!url || /[\s|]/.test(url) || !/^https?:\/\//i.test(url)) return null;
+    var rest = url.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '');
+    if (!rest || rest.charAt(0) === '/') return null;
+    return { url: url, name: name, ua: ua, raw: raw };
+}
+
+// Parses a multiline dedicated-module input into valid links and invalid lines.
+function ocParseOverwriteLinks(text) {
+    var result = { links: [], invalid: [] };
+    if (!text) return result;
+    var lines = String(text).replace(/\r/g, '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (!line) continue;
+        var parsed = ocParseOverwriteLink(line);
+        if (parsed) result.links.push(parsed);
+        else result.invalid.push(line);
+    }
+    return result;
+}
+
+// Extracts HTTP(S) URLs from a subscription address or dedicated-module input.
+// Handles provider prefixes ("provider:HK,https://..."), newline/pipe/comma separated
+// links and percent-encoded addresses while leaving pipes inside query values intact.
+function ocExtractDedicatedUrls(input) {
+    var out = [];
+    if (!input) return out;
+
+    function extractFromText(text) {
+        var protocolRe = /https?:\/\//gi;
+        var positions = [];
+        var match;
+        while ((match = protocolRe.exec(text)) !== null) positions.push(match.index);
+        if (!positions.length) return false;
+        for (var i = 0; i < positions.length; i++) {
+            var start = positions[i];
+            var end = i + 1 < positions.length ? positions[i + 1] : text.length;
+            var url = text.substring(start, end).replace(/[\s|,]+$/, '').trim();
+            if (url) out.push(url);
+        }
+        return true;
+    }
+
+    function appendChunk(chunk) {
+        var text = String(chunk || '').trim();
+        if (!text) return;
+        var comma = text.indexOf(',');
+        if (comma > 0) {
+            var prefix = text.substring(0, comma);
+            var rest = text.substring(comma + 1).trim();
+            if (prefix && !/\s/.test(prefix) && !/:\/\//.test(prefix) && /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rest)) {
+                text = rest;
+            }
+        }
+        if (!extractFromText(text) && /%[23][aA]/.test(text)) {
+            try {
+                var decoded = decodeURIComponent(text);
+                if (decoded !== text) extractFromText(decoded);
+            } catch (e) {}
+        }
+    }
+
+    var lines = String(input).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (!line) continue;
+        var parts = line.split('|');
+        var chunk = parts[0];
+        for (var p = 1; p < parts.length; p++) {
+            if (/^\s*(?:[^,\s]+,)?[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(parts[p])) {
+                appendChunk(chunk);
+                chunk = parts[p];
+            } else {
+                chunk += '|' + parts[p];
+            }
+        }
+        appendChunk(chunk);
+    }
+    return out;
+}
+
+// Derives a module name from the last path segment of a URL.
+function ocDeriveModuleNameFromUrl(url) {
+    var path = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+    var name = path.substring(path.lastIndexOf('/') + 1);
+    if (!name) return '';
+    if (/%[0-9a-f]{2}/i.test(name)) {
+        try { name = decodeURIComponent(name); } catch (e) {}
+    }
+    return name.trim();
+}
+
+// Global dedicated-module name resolution order:
+// explicit #name= → subscription UCI/form name → subscription URL path → module URL path.
+function ocResolveDedicatedModuleName(options) {
+    var opts = options || {};
+    var name = String(opts.explicit || '').trim();
+    if (name) return name;
+    name = String(opts.subscriptionName || '').trim();
+    if (name) return name;
+    var subscriptionUrl = String(opts.subscriptionUrl || '').trim();
+    if (subscriptionUrl) {
+        var urls = ocExtractDedicatedUrls(subscriptionUrl);
+        name = ocDeriveModuleNameFromUrl(urls.length ? urls[0] : subscriptionUrl);
+        if (name) return name;
+    }
+    return ocDeriveModuleNameFromUrl(opts.url || '');
+}
+
+function ocResolveSubscribeUa(selected, custom) {
+    var ua = String(selected === undefined || selected === null ? '' : selected).trim();
+    if (ua === 'custom') ua = String(custom || '').trim();
+    return ua || OC_DEFAULT_SUB_UA;
+}
+
+// Builds url#name=<name>&ua=<ua>; values are kept raw because the shell/parser
+// consumes the fragment fields directly and module names may contain spaces/CJK.
+function ocBuildDedicatedLink(url, name, ua) {
+    var cleanUrl = String(url || '').trim().split('#')[0];
+    if (!cleanUrl) return '';
+    var parts = [];
+    if (name) parts.push('name=' + String(name).trim());
+    if (ua) parts.push('ua=' + String(ua).trim());
+    return parts.length ? cleanUrl + '#' + parts.join('&') : cleanUrl;
+}
+
+// Default backfill for the dedicated-module textarea: every extracted subscription
+// URL carries #name= (page/UCI name or URL-derived) and &ua= (page UA or default).
+function ocBuildDefaultDedicatedLinks(rawAddress, options) {
+    var opts = options || {};
+    var raw = String(rawAddress || '').trim();
+    if (!raw) return '';
+    var urls = ocExtractDedicatedUrls(raw);
+    if (!urls.length) return raw;
+    var subscriptionName = String(opts.subscriptionName || '').trim();
+    var ua = ocResolveSubscribeUa(opts.ua, opts.customUa);
+    var subscriptionUrl = opts.subscriptionUrl !== undefined ? opts.subscriptionUrl : raw;
+    var lines = [];
+    for (var i = 0; i < urls.length; i++) {
+        var name = ocResolveDedicatedModuleName({
+            subscriptionName: subscriptionName,
+            subscriptionUrl: subscriptionUrl,
+            url: urls[i]
+        });
+        lines.push(ocBuildDedicatedLink(urls[i], name, ua));
+    }
+    return lines.join('\n');
+}
+
+// MergeView options shared by the config editor and merge editor; defaults come from CM6.
+function ocMergeViewOptions(extra) {
+    var defaults = (window.CM6 && window.CM6.mergeDefaultConfig) || {};
+    var options = {
+        diffConfig: defaults.diffConfig || { scanLimit: 5000 },
+        gutter: defaults.gutter !== false,
+        revertControls: defaults.revertControls || 'b-to-a',
+        collapseUnchanged: defaults.collapseUnchanged || false
+    };
+    if (extra) {
+        for (var key in extra) {
+            if (Object.prototype.hasOwnProperty.call(extra, key)) options[key] = extra[key];
+        }
+    }
+    return options;
 }
 
 // Wires a .upload-zone: click opens the picker, drag&drop selects, both hand the file to onSelect.
@@ -1440,6 +1651,18 @@ function ocCreateProgressBar(container, fill, text) {
     };
 }
 
+// Feeds transfer progress to a progress bar: percent when Content-Length is known,
+// otherwise cumulative byte text.
+function ocProgressBarUpdater(bar, label) {
+    return function(received, total) {
+        if (!bar) return;
+        received = Number(received) || 0;
+        total = Number(total) || 0;
+        if (total > 0) bar.set(label, received * 100 / total);
+        else bar.bytes(label, received);
+    };
+}
+
 // Posts a form and reads the NDJSON reply: progress lines feed onProgress, the first other
 // object resolves the promise (a plain JSON reply resolves the same way).
 function ocPostNdjson(url, formData, onProgress) {
@@ -1484,6 +1707,34 @@ function ocPostNdjson(url, formData, onProgress) {
         req.onprogress = function() { consume(false); };
         req.onload = function() { consume(true); finish(null); };
         req.onerror = function() { finish(null); };
+        req.send(formData);
+    });
+}
+
+// Posts a form through XHR so upload.onprogress can drive the same progress bar as downloads.
+// Resolves {status, ok, data} for any HTTP reply; rejects only on network failure.
+function ocPostFormWithProgress(url, formData, onProgress) {
+    return new Promise(function(resolve, reject) {
+        var req = new XMLHttpRequest();
+        req.open('POST', url, true);
+        req.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        if (req.upload && onProgress) {
+            req.upload.onprogress = function(e) {
+                if (e.lengthComputable) onProgress(e.loaded, e.total);
+                else onProgress(e.loaded || 0, 0);
+            };
+        }
+        req.onload = function() {
+            var data = null;
+            try { data = JSON.parse(req.responseText || 'null'); } catch (e) {}
+            resolve({
+                status: req.status,
+                ok: req.status >= 200 && req.status < 300,
+                data: data
+            });
+        };
+        req.onerror = function() { reject(new Error('Network error')); };
+        req.onabort = function() { reject(new Error('Aborted')); };
         req.send(formData);
     });
 }
@@ -1583,6 +1834,15 @@ function ocEditorHelpHtml(withCompare) {
         ' <b class="oc-kbd">F11</b> <%:for fullscreen,%> <b class="oc-kbd">Esc</b> <%:to exit fullscreen,%>' +
         ' <b class="oc-kbd">Ctrl + <%:Mouse Wheel%></b> <%:to zoom%>';
     return html;
+}
+
+// Compare/restore icon markup shared by the config and merge editor toolbars.
+function ocEditorIcons(size) {
+    var n = size || 18;
+    return {
+        SVG_COMPARE: '<svg width="' + n + '" height="' + n + '"><use href="#oc-icon-compare"/></svg>',
+        SVG_RESTORE: '<svg width="' + n + '" height="' + n + '"><use href="#oc-icon-restore"/></svg>'
+    };
 }
 
 // Load an external script (and its optional companion stylesheet) once the anchor
@@ -1736,16 +1996,26 @@ function ocCreateLogStream(opts) {
 }
 
 window.ocCopyToClipboard = function(text, btnElement, failMessage) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function() {
-            ocShowCopySuccess(btnElement);
-        }).catch(function() {
-            ocFallbackCopy(text, btnElement, failMessage);
-        });
-    } else {
-        ocFallbackCopy(text, btnElement, failMessage);
-    }
+    ocCopyText(text).then(function(ok) {
+        if (ok) ocShowCopySuccess(btnElement);
+        else if (failMessage) prompt(failMessage, text);
+    });
 };
+
+// Shared clipboard helper: Promise<boolean>, clipboard API first with execCommand fallback.
+function ocCopyText(text) {
+    return new Promise(function(resolve) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function() {
+                resolve(true);
+            }, function() {
+                resolve(ocFallbackCopy(text));
+            });
+            return;
+        }
+        resolve(ocFallbackCopy(text));
+    });
+}
 
 function ocShowCopySuccess(element) {
     if (!element) return;
@@ -1758,7 +2028,7 @@ function ocShowCopySuccess(element) {
     }, 1500);
 }
 
-function ocFallbackCopy(text, btnElement, failMessage) {
+function ocFallbackCopy(text) {
     var ta = document.createElement('textarea');
     ta.value = text;
     ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
@@ -1767,11 +2037,7 @@ function ocFallbackCopy(text, btnElement, failMessage) {
     var ok = false;
     try { ok = document.execCommand('copy'); } catch(e) {}
     document.body.removeChild(ta);
-    if (ok) {
-        ocShowCopySuccess(btnElement);
-    } else if (failMessage) {
-        prompt(failMessage, text);
-    }
+    return ok;
 }
 
 // Saves a blob through a throwaway anchor; callers that hand the browser a large file
@@ -2103,6 +2369,74 @@ function ocInitTouchTips() {
     document.addEventListener('click', ocTouchTipClick, true);
     window.addEventListener('scroll', ocTouchTipHide, true);
     window.addEventListener('resize', ocTouchTipHide);
+}
+
+function ocRowSwap(elem, up, store) {
+    var tr = elem.parentNode;
+    var rows = [];
+    var ids = [];
+    var input, node, pos, target, n, i;
+
+    while (tr && tr.nodeName.toLowerCase() !== 'tr') {
+        tr = tr.parentNode;
+    }
+    if (!tr || !tr.parentNode) return false;
+
+    for (i = 0; i < tr.parentNode.childNodes.length; i++) {
+        node = tr.parentNode.childNodes[i];
+        if (node.nodeType === 1 && node.nodeName.toLowerCase() === 'tr' && node.id) {
+            rows.push(node);
+        }
+    }
+
+    pos = rows.indexOf(tr);
+    target = up ? pos - 1 : pos + 1;
+    if (pos < 0 || target < 0 || target >= rows.length) return false;
+
+    if (up) {
+        tr.parentNode.insertBefore(tr, rows[target]);
+    } else if (target + 1 < rows.length) {
+        tr.parentNode.insertBefore(tr, rows[target + 1]);
+    } else {
+        tr.parentNode.appendChild(tr);
+    }
+
+    n = 0;
+    for (i = 0; i < tr.parentNode.childNodes.length; i++) {
+        node = tr.parentNode.childNodes[i];
+        if (node.nodeType === 1 && node.nodeName.toLowerCase() === 'tr' && node.id) {
+            node.classList.remove('cbi-rowstyle-1');
+            node.classList.remove('cbi-rowstyle-2');
+            node.classList.add((n++ % 2) ? 'cbi-rowstyle-2' : 'cbi-rowstyle-1');
+
+            var match = node.id.match(/-([^-]+)$/);
+            if (match) ids.push(match[1]);
+        }
+    }
+
+    input = document.getElementById(store);
+    if (input) input.value = ids.join(' ');
+
+    return false;
+}
+
+function ocUpdateConfigRow(btn) {
+    var filename = btn.getAttribute('data-filename') || '';
+    var originalValue = btn.value;
+    btn.disabled = true;
+    btn.value = '<%:Updating Config...%>';
+    XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "update_config")%>', { filename: filename }, function(x, status) {
+        if (x && x.status == 200 && status && status.status === 'success') {
+            btn.value = '<%:Update Successful%>';
+        } else {
+            btn.value = '<%:Update Failed%>';
+        }
+        setTimeout(function() {
+            btn.value = originalValue;
+            btn.disabled = false;
+        }, 2000);
+    });
+    return false;
 }
 
 ocInitTheme();

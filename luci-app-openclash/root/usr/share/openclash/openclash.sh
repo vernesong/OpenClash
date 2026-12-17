@@ -4,6 +4,7 @@
 . /usr/share/openclash/openclash_ps.sh
 . /usr/share/openclash/log.sh
 . /usr/share/openclash/openclash_curl.sh
+. /usr/share/openclash/openclash_direct_download.sh
 . /usr/share/openclash/uci.sh
 
 # One global lock: an update runs Ruby checks, core validation and the firewall/DNS
@@ -60,13 +61,6 @@ urlencode() {
    if [ "$#" -eq 1 ]; then
       echo "$(/usr/share/openclash/openclash_urlencode.lua "$1")"
    fi
-}
-
-kill_streaming_unlock() {
-   streaming_unlock_pids=$(unify_ps_pids "openclash_streaming_unlock.lua")
-   for streaming_unlock_pid in $streaming_unlock_pids; do
-      kill -9 "$streaming_unlock_pid" >/dev/null 2>&1
-   done >/dev/null 2>&1
 }
 
 config_test()
@@ -188,69 +182,54 @@ config_cus_up()
          LOG_OUT "Config File【$name】Start Picking Nodes..."
          OC_CFG_FILE="$CFG_FILE" OC_KEY_MATCH="$key_match_param" OC_KEY_EX_MATCH="$key_ex_match_param" ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
          begin
-            threads = [];
             Value = YAML.load_file(ENV['OC_CFG_FILE']);
-            if Value.is_a?(Hash) and Value.has_key?('proxies') and not Value['proxies'].to_a.empty? then
-               Value['proxies'].reverse.each{
-               |x|
-                  if not ENV['OC_KEY_MATCH'].empty? then
-                     threads << YAML::Inline.new {
-                        if not Regexp.new(ENV['OC_KEY_MATCH'], Regexp::IGNORECASE) =~ x['name'] then
-                           Value['proxies'].delete(x)
-                           Value['proxy-groups'].each{
-                              |g|
-                              g['proxies'].reverse.each{
-                                 |p|
-                                 if p == x['name'] then
-                                    g['proxies'].delete(p)
-                                 end;
-                              };
-                           };
-                        end;
-                     };
-                  end;
-                  if not ENV['OC_KEY_EX_MATCH'].empty? then
-                     threads << YAML::Inline.new {
-                        if Regexp.new(ENV['OC_KEY_EX_MATCH'], Regexp::IGNORECASE) =~ x['name'] then
-                           if Value['proxies'].include?(x) then
-                              Value['proxies'].delete(x)
-                              Value['proxy-groups'].each{
-                                 |g|
-                                 g['proxies'].reverse.each{
-                                    |p|
-                                    if p == x['name'] then
-                                       g['proxies'].delete(p)
-                                    end;
-                                 };
-                              };
-                           end;
-                        end;
-                     };
-                  end;
-               };
-            end;
-            if Value.is_a?(Hash) and Value.key?('proxy-providers') and not Value['proxy-providers'].nil? then
-               Value['proxy-providers'].values.each do
-                  |i|
-                  threads << YAML::Inline.new {
-                     if not ENV['OC_KEY_MATCH'].empty? then
-                        i['filter'] = '(?i)' + ENV['OC_KEY_MATCH'];
+            match_key = ENV['OC_KEY_MATCH'].to_s;
+            exclude_key = ENV['OC_KEY_EX_MATCH'].to_s;
+            match_re = match_key.empty? ? nil : Regexp.new(match_key, Regexp::IGNORECASE);
+            exclude_re = exclude_key.empty? ? nil : Regexp.new(exclude_key, Regexp::IGNORECASE);
+            if Value.is_a?(Hash) then
+               if Value['proxies'].is_a?(Array) then
+                  removed = {};
+                  Value['proxies'].reject!{
+                  |x|
+                     if x.is_a?(Hash) then
+                        name = x['name'].to_s;
+                        drop = (match_re && match_re !~ name) || (exclude_re && exclude_re =~ name);
+                        removed[name] = true if drop;
+                        drop;
+                     else
+                        false;
                      end;
-                     if not ENV['OC_KEY_EX_MATCH'].empty? then
-                        i['exclude-filter'] = '(?i)' + ENV['OC_KEY_EX_MATCH'];
+                  };
+                  if not removed.empty? and Value['proxy-groups'].is_a?(Array) then
+                     Value['proxy-groups'].each{
+                     |g|
+                        if g.is_a?(Hash) and g['proxies'].is_a?(Array) then
+                           g['proxies'].reject!{ |p| removed[p] };
+                        end;
+                     };
+                  end;
+               end;
+               if Value['proxy-providers'].is_a?(Hash) then
+                  Value['proxy-providers'].each_value{
+                  |i|
+                     next unless i.is_a?(Hash);
+                     if not match_key.empty? then
+                        i['filter'] = '(?i)' + match_key;
+                     end;
+                     if not exclude_key.empty? then
+                        i['exclude-filter'] = '(?i)' + exclude_key;
                      end;
                   };
                end;
+               begin
+                  YAML.dump(Value, ENV['OC_CFG_FILE']);
+               rescue Exception => e
+                  YAML.LOG_ERROR('Write file failed:【%s】' % [e.message])
+               end;
             end;
-            threads.each(&:join);
          rescue Exception => e
             YAML.LOG_ERROR('Filter Proxies Failed,【' + e.message + '】');
-         ensure
-            begin
-               YAML.dump(Value, ENV['OC_CFG_FILE']);
-            rescue Exception => e
-               YAML.LOG_ERROR('Write file failed:【%s】' % [e.message])
-            end
          end" 2>/dev/null >> $LOG_FILE
       fi
    fi
@@ -350,30 +329,10 @@ config_error()
    exit_code=1
 }
 
-# procd.sh takes its own service lock when sourced, which breaks outside an init
-# script, so the watchdog is signalled through ubus directly.
-signal_watchdog()
-{
-   local signal
-   signal=$(kill -l "$1" 2>/dev/null) || return 1
-   ubus call service signal "{\"name\":\"openclash-watchdog\",\"signal\":$signal}" >/dev/null 2>&1
-}
-
-change_dns()
-{
-   if pidof clash >/dev/null; then
-      /etc/init.d/openclash reload "restore" >/dev/null 2>&1
-      signal_watchdog CONT
-   fi
-}
-
 config_download_direct()
 {
    if pidof clash >/dev/null && [ "$router_self_proxy" = 1 ]; then
-      kill_streaming_unlock
-      signal_watchdog STOP
-      /etc/init.d/openclash reload "revert" >/dev/null 2>&1
-      sleep 3
+      download_proxy_suspend
 
       config_download
 
@@ -471,9 +430,25 @@ $1"
    fi
 }
 
+sub_overwrite_sync()
+{
+   local section="$1" name="$2" sub_ua="$3" reuse_url="$4" reuse_file="$5" rc
+   [ -f "/usr/share/openclash/openclash_sub_overwrite.sh" ] || return 0
+   sh /usr/share/openclash/openclash_sub_overwrite.sh sync "$section" "$name" "$sub_ua" "$reuse_url" "$reuse_file" >/dev/null 2>&1
+   rc=$?
+   if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+      LOG_WARN "【$name】Subscription Overwrite Module Sync Failed..."
+      return 0
+   fi
+   [ "$rc" -eq 2 ] || return 0
+   if [ "$norestart" -eq 0 ] && [ -n "$CONFIG_FILE" ] && [ "$CONFIG_FILE" = "$CONFIG_PATH" ]; then
+      restart=1
+   fi
+}
+
 sub_info_get()
 {
-   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id
+   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id target_name target_base name_base reuse_url reuse_file
    config_get "name" "$section" "name" "config"
    config_get "sub_convert" "$section" "sub_convert" "0"
    config_get "address" "$section" "address" ""
@@ -499,8 +474,19 @@ sub_info_get()
    CONFIG_FILE="/etc/openclash/config/$name.yaml"
    CFG_FILE="/tmp/$name.yaml"
 
-   if [ -n "$2" ] && [ "$2" != "$CONFIG_FILE" ] && [ "$2" != "$name" ]; then
-      return
+   if [ -n "$2" ]; then
+      target_name="$2"
+      target_base="${target_name##*/}"
+      case "$target_base" in
+         *.yaml|*.yml) target_base="${target_base%.*}" ;;
+      esac
+      name_base="$name"
+      case "$name_base" in
+         *.yaml|*.yml) name_base="${name_base%.*}" ;;
+      esac
+      if [ "$target_name" != "$CONFIG_FILE" ] && [ "$target_name" != "$name" ] && [ "$target_name" != "$name_base" ] && [ "$target_base" != "$name_base" ]; then
+         return
+      fi
    fi
 
    # Older sign-ins used the smart suffix. Keep that file usable until the account page migrates it.
@@ -610,6 +596,14 @@ EOF
    else
       config_download_fallback
    fi
+
+   reuse_url=""
+   reuse_file=""
+   if [ "${DOWNLOAD_RESULT:-}" = "0" ] || [ "${DOWNLOAD_RESULT:-}" = "2" ]; then
+      reuse_url="$address"
+      reuse_file="$CONFIG_FILE"
+   fi
+   sub_overwrite_sync "$section" "$name" "$sub_ua" "$reuse_url" "$reuse_file"
 }
 
 #分别获取订阅信息进行处理

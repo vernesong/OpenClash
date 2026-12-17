@@ -3753,6 +3753,36 @@ msgstr "Comando de sobrescritura no seguro, ignorado"
 msgid "Processing Overwrite Module"
 msgstr "Procesando módulo de sobrescritura"
 
+msgid "Subscription Overwrite Config Download Failed..."
+msgstr "Fallo al descargar la configuración de sobrescritura de suscripción..."
+
+msgid "Subscription Overwrite Config Parse Failed..."
+msgstr "Fallo al analizar la configuración de sobrescritura de suscripción..."
+
+msgid "No DNS Or Hosts In Subscription Overwrite Config..."
+msgstr "No hay campos DNS ni hosts en la configuración de sobrescritura de suscripción..."
+
+msgid "Subscription Overwrite Module Name Invalid..."
+msgstr "Nombre de módulo de sobrescritura de suscripción no válido..."
+
+msgid "Subscription Overwrite Module Save Failed..."
+msgstr "Fallo al guardar el módulo de sobrescritura de suscripción..."
+
+msgid "Subscription Overwrite Module Updated..."
+msgstr "Módulo de sobrescritura de suscripción actualizado..."
+
+msgid "Subscription Overwrite Module No Change, Stop Updating..."
+msgstr "Módulo de sobrescritura de suscripción sin cambios, deteniendo la actualización..."
+
+msgid "Subscription Overwrite Module Sync Failed..."
+msgstr "Fallo al sincronizar el módulo de sobrescritura de suscripción..."
+
+msgid "Start Downloading Subscription Overwrite Module"
+msgstr "Iniciando descarga del módulo de sobrescritura de suscripción"
+
+msgid "Subscription Overwrite Module"
+msgstr "Módulo de sobrescritura de suscripción"
+
 msgid "Load Overwrite Script"
 msgstr "Cargando script de sobrescritura"
 
@@ -5427,8 +5457,8 @@ msgstr "Los archivos del núcleo se extraen en /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "Los archivos de copia de seguridad restauran la configuración anterior"
 
-msgid "Advanced Subscription Options"
-msgstr "Opciones avanzadas de suscripción"
+msgid "Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent"
+msgstr "Los enlaces de módulo estándar se descargan y guardan sin cambios como módulos de sobrescritura. Los enlaces de suscripción se analizan como configuraciones de Clash; sus entradas dns y hosts se escriben en un módulo de sobrescritura YAML con encabezado #!NAME. #name define el nombre del módulo y #ua el User-Agent de descarga"
 
 msgid "Switch and enable"
 msgstr "Cambiar y activar"
@@ -6011,3 +6041,33 @@ msgstr "Sin rutas disponibles"
 
 msgid "Paused"
 msgstr "En pausa"
+
+msgid "Create Dedicated Module"
+msgstr "Crear módulo dedicado"
+
+msgid "Dedicated"
+msgstr "Dedicado"
+
+msgid "One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts"
+msgstr "Un enlace HTTP(S) por línea, con fragmento opcional #name=<nombre>&ua=<User-Agent>. Los enlaces de módulo estándar se guardan tal cual; los de suscripción se convierten en un módulo YAML con dns y hosts"
+
+msgid "Subscription Overwrite Config Download Failed, Trying to Download Without Agent..."
+msgstr "Fallo al descargar la configuración de sobrescritura de suscripción, intentando descargar sin agente..."
+
+msgid "Subscription Overwrite Config Unavailable, Creating Blank Module..."
+msgstr "Configuración de sobrescritura de suscripción no disponible, creando módulo vacío..."
+
+msgid "Subscription Overwrite URL Invalid, Skipped..."
+msgstr "URL de sobrescritura de suscripción no válida, omitida..."
+
+msgid "Subscription Overwrite Module Content Invalid..."
+msgstr "Contenido del módulo de sobrescritura de suscripción no válido..."
+
+msgid "Invalid overwrite module content"
+msgstr "Contenido del módulo de sobrescritura no válido"
+
+msgid "Subscribe URL cannot be empty"
+msgstr "La URL de suscripción no puede estar vacía"
+
+msgid "Failed to save downloaded file"
+msgstr "Fallo al guardar el archivo descargado"

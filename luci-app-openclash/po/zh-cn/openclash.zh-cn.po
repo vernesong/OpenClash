@@ -2985,10 +2985,10 @@ msgid "For Avoiding Proxies Server Resolve Loop..."
 msgstr "以避免代理服务器解析回环..."
 
 msgid "Downloading URL"
-msgstr "订阅的下载链接为"
+msgstr "的下载链接为"
 
 msgid "Downloading User-Agent"
-msgstr "订阅的 User-Agent 为"
+msgstr "的 User-Agent 为"
 
 msgid "Option"
 msgstr "选项"
@@ -3763,6 +3763,36 @@ msgstr "跳过不安全的覆写命令"
 
 msgid "Processing Overwrite Module"
 msgstr "执行覆写模块"
+
+msgid "Subscription Overwrite Config Download Failed..."
+msgstr "订阅配置下载失败..."
+
+msgid "Subscription Overwrite Config Parse Failed..."
+msgstr "订阅配置解析失败..."
+
+msgid "No DNS Or Hosts In Subscription Overwrite Config..."
+msgstr "订阅配置中没有 DNS 或 hosts 字段..."
+
+msgid "Subscription Overwrite Module Name Invalid..."
+msgstr "订阅专属覆写模块名称无效..."
+
+msgid "Subscription Overwrite Module Save Failed..."
+msgstr "订阅专属覆写模块保存失败..."
+
+msgid "Subscription Overwrite Module Updated..."
+msgstr "订阅专属覆写模块已更新..."
+
+msgid "Subscription Overwrite Module No Change, Stop Updating..."
+msgstr "订阅专属覆写模块未变化，停止更新..."
+
+msgid "Subscription Overwrite Module Sync Failed..."
+msgstr "订阅专属覆写模块同步失败..."
+
+msgid "Start Downloading Subscription Overwrite Module"
+msgstr "开始下载订阅专属覆写模块"
+
+msgid "Subscription Overwrite Module"
+msgstr "订阅专属覆写模块"
 
 msgid "Load Overwrite Script"
 msgstr "加载覆写命令"
@@ -5426,8 +5456,8 @@ msgstr "内核文件解压到 /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "备份文件用于恢复此前的设置"
 
-msgid "Advanced Subscription Options"
-msgstr "订阅高级选项"
+msgid "Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent"
+msgstr "标准模块链接会按原样下载并保存为覆写模块；订阅链接按 Clash 配置解析，其中的 dns 与 hosts 配置写入带 #!NAME 文件头的 YAML 覆写模块。#name 指定模块名，#ua 指定下载使用的 User-Agent"
 
 msgid "Switch and enable"
 msgstr "切换并启用"
@@ -6019,3 +6049,33 @@ msgstr "无可用线路"
 
 msgid "Paused"
 msgstr "已暂停"
+
+msgid "Create Dedicated Module"
+msgstr "创建专属模块"
+
+msgid "Dedicated"
+msgstr "专属"
+
+msgid "One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts"
+msgstr "每行一个 HTTP(S) 链接，可在链接后附加 #name=<模块名>&ua=<User-Agent>；标准模块链接按原样保存，订阅链接解析为包含 dns 和 hosts 的 YAML 模块"
+
+msgid "Subscription Overwrite Config Download Failed, Trying to Download Without Agent..."
+msgstr "订阅配置下载失败，尝试不使用代理直连下载..."
+
+msgid "Subscription Overwrite Config Unavailable, Creating Blank Module..."
+msgstr "订阅配置不可用，已创建空白模块..."
+
+msgid "Subscription Overwrite URL Invalid, Skipped..."
+msgstr "订阅覆写链接格式无效，已跳过..."
+
+msgid "Subscription Overwrite Module Content Invalid..."
+msgstr "订阅专属覆写模块内容无效..."
+
+msgid "Invalid overwrite module content"
+msgstr "覆写模块内容无效"
+
+msgid "Subscribe URL cannot be empty"
+msgstr "订阅链接不能为空"
+
+msgid "Failed to save downloaded file"
+msgstr "保存下载的文件失败"

@@ -4,7 +4,7 @@
 // Build: node build.mjs (see build.mjs; the raw esbuild command skips the viewport patch)
 // ============================================================
 
-import { Marked, marked } from "marked"
+import { marked } from "marked"
 import hljs from "highlight.js/lib/core"
 import yamlLang from "highlight.js/lib/languages/yaml"
 import bashLang from "highlight.js/lib/languages/bash"
@@ -41,7 +41,7 @@ function injectHljsCSS() {
 }
 
 function switchHljsTheme(isDark) {
-    if (!hljsCSSInjected) { injectHljsCSS(); if (!hljsCSSInjected) return }
+    if (!hljsCSSInjected) injectHljsCSS()
     var style = document.getElementById("hljs-theme")
     if (style) style.textContent = isDark ? githubDarkCSS : githubLightCSS
 }

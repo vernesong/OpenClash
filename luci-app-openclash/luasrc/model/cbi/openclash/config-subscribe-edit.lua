@@ -4,6 +4,7 @@ local openclash = "openclash"
 local uci = luci.model.uci.cursor()
 local fs = require "luci.openclash"
 local sys = require "luci.sys"
+local UTIL = require "luci.util"
 local json = require "luci.jsonc"
 local HTTP = require "luci.http"
 local DISP = require "luci.dispatcher"
@@ -399,6 +400,23 @@ o = s:option(DummyValue, "_generate_age_btn", "")
 o:depends("ad_option", "1")
 o.template = "openclash/generate_age"
 
+---- Dedicated Overwrite Module
+o = s:option(Value, "sub_overwrite_url", translate("Create Dedicated Module"))
+o.template = "openclash/sub_overwrite_url"
+o.rows = 5
+o.wrap = "off"
+o.rmempty = true
+o:depends("ad_option", "1")
+o.placeholder = translate("One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts")
+o.description = font_red..bold_on..translate("Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent")..bold_off..font_off
+function o.validate(self, value)
+	if value then
+		value = value:gsub("\r\n?", "\n")
+		value = value:gsub("%c*$", "")
+	end
+	return value
+end
+
 local t = {
 	{Commit, Back}
 }
@@ -454,8 +472,28 @@ o.write = function()
 			m.uci:delete(openclash, d.sid)
 		end
 	end
+	local ad_option = m.uci:get(openclash, sid, "ad_option") or "0"
+	local sub_name = m.uci:get(openclash, sid, "name") or ""
+	local sub_address = m.uci:get(openclash, sid, "address") or ""
+	local sub_overwrite_url = m.uci:get(openclash, sid, "sub_overwrite_url") or ""
+	local sub_ua = m.uci:get(openclash, sid, "sub_ua") or ""
+	if ad_option ~= "1" then
+		sub_overwrite_url = ""
+		m.uci:delete(openclash, sid, "sub_overwrite_url")
+	end
+	m.uci:delete(openclash, sid, "sub_overwrite_option")
+	fs.sync_sub_overwrite_modules(m.uci, {
+		raw = sub_overwrite_url,
+		sub_name = sub_name,
+		fallback_name = fs.resolve_sub_overwrite_name(sub_name, sub_address),
+		config_path = fs.config_file_path(sub_name)
+	})
 	m.uci:commit(openclash)
 	sys.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
+	if ad_option == "1" and #fs.parse_sub_overwrite_links(sub_overwrite_url) > 0 and fs.access("/usr/share/openclash/openclash_sub_overwrite.sh") then
+		sys.call(string.format("sh /usr/share/openclash/openclash_sub_overwrite.sh sync %s %s %s >/dev/null 2>&1",
+			UTIL.shellquote(sid), UTIL.shellquote(sub_name), UTIL.shellquote(sub_ua)))
+	end
 	HTTP.redirect(m.redirect)
 end
 

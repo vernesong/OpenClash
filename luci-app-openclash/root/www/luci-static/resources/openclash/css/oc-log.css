@@ -6,9 +6,9 @@
 #tab {
     width: 100%;
     height: 100%;
-    border: 1px solid var(--tab-border);
+    border: var(--oc-px-1) solid var(--tab-border);
     border-radius: var(--radius-lg);
-    box-shadow: 0 0 2px var(--tab-border);
+    box-shadow: 0 0 var(--oc-px-2) var(--tab-border);
     background: var(--bg-white);
     overflow: hidden;
 }
@@ -17,23 +17,23 @@
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border-light, #e2e8f0);
-    background: var(--bg-gray, #f1f5f9);
+    padding: var(--oc-px-16) var(--oc-px-20);
+    border-bottom: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    background: var(--bg-gray, var(--oc-color-f1f5f9));
     min-width: 0;
     box-shadow: none;
     position: relative;
-    z-index: 1;
+    z-index: var(--oc-z-1);
 }
 
 #tab-header ul.oc-tabmenu {
     display: flex;
     width: 100%;
-    background: var(--bg-gray, #f1f5f9);
-    border-radius: 8px;
+    background: var(--bg-gray, var(--oc-color-f1f5f9));
+    border-radius: var(--oc-px-8);
     border-bottom: none !important;
     border: none !important;
-    gap: 5px;
+    gap: var(--oc-px-5);
     margin: 0;
     padding: 0;
 }
@@ -45,71 +45,71 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    padding: 12px 8px;
-    height: 40px;
+    gap: var(--oc-px-8);
+    padding: var(--oc-px-12) var(--oc-px-8);
+    height: var(--oc-px-40);
     font-weight: 500;
-    color: var(--text-secondary, #64748b);
+    color: var(--text-secondary, var(--oc-color-64748b));
     background: transparent;
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: 8px;
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: var(--oc-px-8);
     cursor: pointer;
     transition: var(--transition-ui);
     margin: 0;
     user-select: none;
     position: relative;
     box-sizing: border-box;
-    font-size: 14px;
+    font-size: var(--oc-px-14);
 }
 
 #tab-header ul.oc-tabmenu li a svg {
-    width: 1.1em;
-    height: 1.1em;
+    width: var(--oc-em-1-1);
+    height: var(--oc-em-1-1);
     flex-shrink: 0;
     display: block;
 }
 
 #tab-header ul.oc-tabmenu li.oc-tab {
-    background: var(--primary-color, #3b82f6);
-    color: var(--text-on-primary, #fff);
+    background: var(--primary-color, var(--oc-color-3b82f6));
+    color: var(--text-on-primary, var(--oc-color-ffffff));
     font-weight: 600;
-    z-index: 2;
-    border-radius: 6px;
-    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, .03);
+    z-index: var(--oc-z-2);
+    border-radius: var(--oc-px-6);
+    box-shadow: 0 var(--oc-px-1) var(--oc-px-2) 0 var(--oc-color-rgba-0-0-0-0-03);
 }
 
 #tab-header ul.oc-tabmenu li.oc-tab a {
-    color: var(--text-on-primary, #fff) !important;
+    color: var(--text-on-primary, var(--oc-color-ffffff)) !important;
     font-weight: 600;
 }
 
 #tab-header ul.oc-tabmenu li.oc-tab-disabled {
-    color: var(--text-on-primary, #fff);
+    color: var(--text-on-primary, var(--oc-color-ffffff));
     background: var(--bg-light);
     opacity: .7;
     cursor: pointer;
 }
 
 #tab-header ul.oc-tabmenu li.oc-tab-disabled a {
-    color: var(--text-primary, #000) !important;
+    color: var(--text-primary, var(--oc-color-000000)) !important;
 }
 
 #tab-header ul.oc-tabmenu li:not(.oc-tab):hover,
 #tab-header ul.oc-tabmenu li:not(.oc-tab):focus {
-    color: var(--primary-color, #3b82f6);
-    background: var(--primary-a10, rgba(59, 130, 246, .1));
+    color: var(--primary-color, var(--oc-color-3b82f6));
+    background: var(--primary-a10, var(--oc-color-rgba-59-130-246-0-1));
 }
 
 #tab-header ul.oc-tabmenu li:not(.oc-tab):hover a,
 #tab-header ul.oc-tabmenu li:not(.oc-tab):focus a {
-    color: var(--primary-color, #3b82f6) !important;
+    color: var(--primary-color, var(--oc-color-3b82f6)) !important;
 }
 
 #tab-header ul.oc-tabmenu li a {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: var(--oc-px-6);
     width: 100%;
     height: 100%;
     text-align: center;
@@ -123,7 +123,7 @@
     padding: 0;
     margin: 0;
     user-select: none;
-    transition: color .18s;
+    transition: color var(--oc-s-0-18);
     box-shadow: none;
 }
 
@@ -136,7 +136,7 @@
 
 #tab-content {
     position: relative;
-    min-height: 540px;
+    min-height: var(--oc-px-540);
 }
 
 /* Panes stay alive and laid out; the inactive ones are moved off-screen with a
@@ -152,24 +152,24 @@
 
 #tab-content .dom ul li {
     float: left;
-    margin: 15px 10px;
-    width: 225px;
+    margin: var(--oc-px-15) var(--oc-px-10);
+    width: var(--oc-px-225);
 }
 
 .radio-button {
     display: flex;
     justify-content: center;
     align-items: center;
-    gap: 10px;
-    background: var(--bg-gray, #f1f5f9);
-    border-radius: 6px;
-    padding: 6px 10px;
-    margin: 10px auto;
+    gap: var(--oc-px-10);
+    background: var(--bg-gray, var(--oc-color-f1f5f9));
+    border-radius: var(--oc-px-6);
+    padding: var(--oc-px-6) var(--oc-px-10);
+    margin: var(--oc-px-10) auto;
     width: 100%;
-    max-width: 500px;
+    max-width: var(--oc-px-500);
     flex-wrap: wrap;
     box-sizing: border-box;
-    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, .05);
+    box-shadow: 0 var(--oc-px-1) var(--oc-px-2) 0 var(--oc-color-rgba-0-0-0-0-05);
 }
 
 .radio-button input[type=radio] {
@@ -180,41 +180,41 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 6px 18px;
-    font-size: 15px;
-    color: var(--text-secondary, #64748b);
-    background: var(--bg-white, #fff);
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: 4px;
+    padding: var(--oc-px-6) var(--oc-px-18);
+    font-size: var(--oc-px-15);
+    color: var(--text-secondary, var(--oc-color-64748b));
+    background: var(--bg-white, var(--oc-color-ffffff));
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: var(--oc-px-4);
     cursor: pointer;
     transition: var(--transition-ui);
     font-weight: 500;
-    min-width: 60px;
+    min-width: var(--oc-px-60);
     user-select: none;
 }
 
 .radio-button label:hover {
-    color: var(--primary-color, #3b82f6);
-    border-color: var(--primary-color, #3b82f6);
+    color: var(--primary-color, var(--oc-color-3b82f6));
+    border-color: var(--primary-color, var(--oc-color-3b82f6));
     background: var(--radio-hover-bg);
 }
 
 .radio-button input[type=radio]:checked + label {
-    background: var(--primary-color, #3b82f6);
-    color: var(--text-on-primary, #fff);
-    border-color: var(--primary-color, #3b82f6);
-    box-shadow: 0 1px 2px 0 var(--primary-a10);
+    background: var(--primary-color, var(--oc-color-3b82f6));
+    color: var(--text-on-primary, var(--oc-color-ffffff));
+    border-color: var(--primary-color, var(--oc-color-3b82f6));
+    box-shadow: 0 var(--oc-px-1) var(--oc-px-2) 0 var(--primary-a10);
 }
 
 .oc .oc-input-textarea {
     width: 100%;
-    min-height: 150px;
-    padding: 10px 12px;
-    border: 1px solid var(--border-light);
+    min-height: var(--oc-px-150);
+    padding: var(--oc-px-10) var(--oc-px-12);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--bg-white);
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     font-family: inherit;
     resize: vertical;
     box-sizing: border-box;
@@ -223,36 +223,36 @@
 .oc .oc-input-textarea:focus {
     outline: none;
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
 html[data-darkmode=true] .oc #tab-header {
-    background: var(--bg-light, #374151);
-    border-bottom: 1px solid var(--bg-light, #374151);
+    background: var(--bg-light, var(--oc-color-374151));
+    border-bottom: var(--oc-px-1) solid var(--bg-light, var(--oc-color-374151));
 }
 
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu {
-    background: var(--bg-light, #374151);
+    background: var(--bg-light, var(--oc-color-374151));
 }
 
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li {
-    background: var(--bg-white, #1f2937);
+    background: var(--bg-white, var(--oc-color-1f2937));
     color: var(--tab-text-dark);
-    border-color: var(--bg-light, #374151);
+    border-color: var(--bg-light, var(--oc-color-374151));
 }
 
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li.oc-tab {
-    background: var(--btn-primary-hover, #2563eb);
-    color: var(--text-on-primary, #fff);
+    background: var(--btn-primary-hover, var(--oc-color-2563eb));
+    color: var(--text-on-primary, var(--oc-color-ffffff));
 }
 
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li.oc-tab a {
-    color: var(--text-on-primary, #fff) !important;
+    color: var(--text-on-primary, var(--oc-color-ffffff)) !important;
 }
 
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li.oc-tab-disabled {
-    color: var(--bg-white, #1f2937);
-    background: var(--bg-white, #1f2937);
+    color: var(--bg-white, var(--oc-color-1f2937));
+    background: var(--bg-white, var(--oc-color-1f2937));
     opacity: .7;
 }
 
@@ -262,31 +262,31 @@ html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li.oc-tab-disabled a {
 
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li:not(.oc-tab):hover,
 html[data-darkmode=true] .oc #tab-header ul.oc-tabmenu li:not(.oc-tab):focus {
-    color: var(--primary-color, #3b82f6);
-    border-color: var(--primary-color, #3b82f6);
+    color: var(--primary-color, var(--oc-color-3b82f6));
+    border-color: var(--primary-color, var(--oc-color-3b82f6));
     background: var(--tab-hover-dark-bg);
 }
 
 html[data-darkmode=true] .oc .radio-button {
-    background: var(--bg-white, #1f2937);
+    background: var(--bg-white, var(--oc-color-1f2937));
 }
 
 html[data-darkmode=true] .oc .radio-button label {
-    background: var(--bg-light, #374151);
-    color: var(--text-primary, #d1d5db);
-    border-color: var(--border-light, #4b5563);
+    background: var(--bg-light, var(--oc-color-374151));
+    color: var(--text-primary, var(--oc-color-d1d5db));
+    border-color: var(--border-light, var(--oc-color-4b5563));
 }
 
 html[data-darkmode=true] .oc .radio-button label:hover {
-    color: var(--primary-bright, #60a5fa);
-    border-color: var(--primary-bright, #60a5fa);
+    color: var(--primary-bright, var(--oc-color-60a5fa));
+    border-color: var(--primary-bright, var(--oc-color-60a5fa));
     background: var(--radio-hover-bg);
 }
 
 html[data-darkmode=true] .oc .radio-button input[type=radio]:checked + label {
-    background: var(--btn-primary-hover, #2563eb);
-    color: var(--text-on-primary, #fff);
-    border-color: var(--btn-primary-hover, #2563eb);
+    background: var(--btn-primary-hover, var(--oc-color-2563eb));
+    color: var(--text-on-primary, var(--oc-color-ffffff));
+    border-color: var(--btn-primary-hover, var(--oc-color-2563eb));
 }
 
 /* Debug log rendered view */
@@ -298,48 +298,48 @@ html[data-darkmode=true] .oc .radio-button input[type=radio]:checked + label {
 
 .oc #debug-rendered {
     width: 100%;
-    max-height: 540px;
+    max-height: var(--oc-px-540);
     overflow: auto;
-    padding: 6px;
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: 0 0 6px;
-    background: var(--bg-white, #fff);
-    color: var(--text-primary, #374151);
-    font-size: 15px;
+    padding: var(--oc-px-6);
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: 0 0 var(--oc-px-6);
+    background: var(--bg-white, var(--oc-color-ffffff));
+    color: var(--text-primary, var(--oc-color-374151));
+    font-size: var(--oc-px-15);
     line-height: 1.5;
 }
 
 #debug-rendered h1, #debug-rendered h2, #debug-rendered h3,
 #debug-rendered h4, #debug-rendered h5, #debug-rendered h6 {
-    margin: 1em 0 0.5em;
+    margin: var(--oc-em-1) 0 var(--oc-em-0-5);
     font-weight: 600;
     line-height: 1.3;
-    color: var(--text-title, #1f2937);
+    color: var(--text-title, var(--oc-color-1f2937));
     border-bottom: none;
 }
 
-#debug-rendered h1 { font-size: 1.5em; }
+#debug-rendered h1 { font-size: var(--oc-em-1-5); }
 
-#debug-rendered h2 { font-size: 1.3em; padding: 6px 10px; background: var(--bg-gray, #f1f5f9); border-radius: 4px; }
+#debug-rendered h2 { font-size: var(--oc-em-1-3); padding: var(--oc-px-6) var(--oc-px-10); background: var(--bg-gray, var(--oc-color-f1f5f9)); border-radius: var(--oc-px-4); }
 
-#debug-rendered h3 { font-size: 1.15em; padding: 4px 8px; background: var(--bg-gray, #f8fafc); border-radius: 3px; }
+#debug-rendered h3 { font-size: var(--oc-em-1-15); padding: var(--oc-px-4) var(--oc-px-8); background: var(--bg-gray, var(--oc-color-f8fafc)); border-radius: var(--oc-px-3); }
 
-#debug-rendered h4 { font-size: 1.05em; }
+#debug-rendered h4 { font-size: var(--oc-em-1-05); }
 
-#debug-rendered h5 { font-size: 0.95em; }
+#debug-rendered h5 { font-size: var(--oc-em-0-95); }
 
-#debug-rendered h6 { font-size: 0.85em; }
+#debug-rendered h6 { font-size: var(--oc-em-0-85); }
 
 #debug-rendered hr {
     border: none;
-    border-top: 1px solid var(--border-light, #e2e8f0);
-    margin: 1em 0;
+    border-top: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    margin: var(--oc-em-1) 0;
 }
 
-#debug-rendered p { margin: 0.5em 0; color: inherit !important; }
+#debug-rendered p { margin: var(--oc-em-0-5) 0; color: inherit !important; }
 
 #debug-rendered a {
-    color: var(--primary-color, #3b82f6) !important;
+    color: var(--primary-color, var(--oc-color-3b82f6)) !important;
     text-decoration: none;
 }
 
@@ -351,21 +351,21 @@ html[data-darkmode=true] .oc .radio-button input[type=radio]:checked + label {
 
 #debug-rendered code {
     font-family: 'Menlo', 'Cascadia Code', 'Fira Code', 'JetBrains Mono', 'Consolas', ui-monospace, 'Courier New', 'PingFang SC', 'Microsoft Yahei', 'Hiragino Sans GB', 'WenQuanYi Micro Hei', 'Noto Sans SC', sans-serif, 'Twemoji Mozilla';
-    padding: 0 2px;
-    font-size: 0.9em;
+    padding: 0 var(--oc-px-2);
+    font-size: var(--oc-em-0-9);
 }
 
 #debug-rendered .pre-copy-wrap {
     position: relative;
-    margin: 0.75em 0;
+    margin: var(--oc-em-0-75) 0;
 }
 
 #debug-rendered pre {
     position: relative;
-    background: var(--bg-gray, #f1f5f9);
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: 6px;
-    padding: 6px;
+    background: var(--bg-gray, var(--oc-color-f1f5f9));
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: var(--oc-px-6);
+    padding: var(--oc-px-6);
     overflow-x: auto;
     margin: 0;
     line-height: 1.5;
@@ -375,91 +375,91 @@ html[data-darkmode=true] .oc .radio-button input[type=radio]:checked + label {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 5px;
-    min-height: 48px;
+    padding: var(--oc-px-5);
+    min-height: var(--oc-px-48);
     box-sizing: border-box;
 }
 
 #debug-rendered .pre-copy-btn {
     position: absolute;
-    top: 10px;
-    right: 10px;
+    top: var(--oc-px-10);
+    right: var(--oc-px-10);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 4px;
+    width: var(--oc-px-28);
+    height: var(--oc-px-28);
+    border-radius: var(--oc-px-4);
     border: none;
-    background: rgba(0,0,0,0.06);
-    color: var(--text-secondary, #6b7280);
+    background: var(--oc-color-rgba-0-0-0-0-06);
+    color: var(--text-secondary, var(--oc-color-6b7280));
     cursor: pointer;
-    transition: opacity 160ms;
-    z-index: 5;
+    transition: opacity var(--oc-ms-160);
+    z-index: var(--oc-z-5);
     -webkit-tap-highlight-color: transparent;
     opacity: 1;
 }
 
 #debug-rendered .pre-copy-btn:hover {
-    background: rgba(0,0,0,0.12);
+    background: var(--oc-color-rgba-0-0-0-0-12);
 }
 
 #debug-rendered .pre-copy-btn svg {
-    width: 14px;
-    height: 14px;
+    width: var(--oc-px-14);
+    height: var(--oc-px-14);
 }
 
 #debug-rendered blockquote {
-    border-left: 3px solid var(--primary-color, #3b82f6);
-    margin: 0.75em 0;
-    padding: 0.5em 1em;
-    color: var(--text-secondary, #6b7280);
-    background: var(--bg-gray, #f9fafb);
-    border-radius: 0 4px 4px 0;
+    border-left: var(--oc-px-3) solid var(--primary-color, var(--oc-color-3b82f6));
+    margin: var(--oc-em-0-75) 0;
+    padding: var(--oc-em-0-5) var(--oc-em-1);
+    color: var(--text-secondary, var(--oc-color-6b7280));
+    background: var(--bg-gray, var(--oc-color-f9fafb));
+    border-radius: 0 var(--oc-px-4) var(--oc-px-4) 0;
 }
 
 #debug-rendered ul, #debug-rendered ol {
-    margin: 0.5em 0;
-    padding-left: 1.5em;
+    margin: var(--oc-em-0-5) 0;
+    padding-left: var(--oc-em-1-5);
 }
 
-#debug-rendered li { margin: 0.25em 0; }
+#debug-rendered li { margin: var(--oc-em-0-25) 0; }
 
 #debug-rendered table {
     border-collapse: collapse;
     width: 100%;
-    margin: 0.75em 0;
+    margin: var(--oc-em-0-75) 0;
 }
 
 #debug-rendered th, #debug-rendered td {
-    border: 1px solid var(--border-light, #e2e8f0);
-    padding: 6px 12px;
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    padding: var(--oc-px-6) var(--oc-px-12);
     text-align: left;
-    font-size: 0.9em;
+    font-size: var(--oc-em-0-9);
 }
 
 #debug-rendered th {
-    background: var(--bg-gray, #f1f5f9);
+    background: var(--bg-gray, var(--oc-color-f1f5f9));
     font-weight: 600;
-    font-size: 0.95em;
+    font-size: var(--oc-em-0-95);
 }
 
-#debug-rendered tr:nth-child(even) { background: rgba(0,0,0,0.02); }
+#debug-rendered tr:nth-child(even) { background: var(--oc-color-rgba-0-0-0-0-02); }
 
 #debug-rendered img { max-width: 100%; }
 
 .oc #debug-copy-source.oc-usage-help-float {
     position: absolute;
-    bottom: 12px;
-    right: 20px;
-    z-index: 10;
+    bottom: var(--oc-px-12);
+    right: var(--oc-px-20);
+    z-index: var(--oc-z-10);
 }
 
 /* ---- Dark mode ---- */
 html[data-darkmode=true] .oc #debug-rendered {
-    background: var(--bg-dark, #1e293b);
+    background: var(--bg-dark, var(--oc-color-1e293b));
     color: var(--gray-200);
-    border-color: var(--border-dark, #334155);
+    border-color: var(--border-dark, var(--oc-color-334155));
 }
 
 html[data-darkmode=true] .oc #debug-rendered p,
@@ -477,12 +477,12 @@ html[data-darkmode=true] .oc #debug-rendered h3,
 html[data-darkmode=true] .oc #debug-rendered h4,
 html[data-darkmode=true] .oc #debug-rendered h5,
 html[data-darkmode=true] .oc #debug-rendered h6 {
-    background: rgba(255,255,255,0.07);
+    background: var(--oc-color-rgba-255-255-255-0-07);
     color: var(--gray-100);
 }
 
 html[data-darkmode=true] .oc #debug-rendered hr {
-    border-top-color: var(--border-dark, #334155);
+    border-top-color: var(--border-dark, var(--oc-color-334155));
 }
 
 html[data-darkmode=true] .oc #debug-rendered a {
@@ -490,29 +490,29 @@ html[data-darkmode=true] .oc #debug-rendered a {
 }
 
 html[data-darkmode=true] .oc #debug-rendered .pre-copy-btn {
-    background: rgba(255,255,255,0.08);
+    background: var(--oc-color-rgba-255-255-255-0-08);
     color: var(--gray-400);
 }
 
 html[data-darkmode=true] .oc #debug-rendered .pre-copy-btn:hover {
-    background: rgba(255,255,255,0.15);
+    background: var(--oc-color-rgba-255-255-255-0-15);
     color: var(--gray-200);
 }
 
 html[data-darkmode=true] .oc #debug-rendered pre {
-    background: rgba(0,0,0,0.3);
-    border-color: var(--border-dark, #334155);
+    background: var(--oc-color-rgba-0-0-0-0-3);
+    border-color: var(--border-dark, var(--oc-color-334155));
 }
 
 html[data-darkmode=true] .oc #debug-rendered blockquote {
     color: var(--gray-50);
-    background: rgba(255,255,255,0.08);
+    background: var(--oc-color-rgba-255-255-255-0-08);
     border-left-color: var(--blue-300);
 }
 
 html[data-darkmode=true] .oc #debug-rendered th,
 html[data-darkmode=true] .oc #debug-rendered td {
-    border-color: var(--border-dark, #334155);
+    border-color: var(--border-dark, var(--oc-color-334155));
 }
 
 html[data-darkmode=true] .oc #debug-rendered td {
@@ -520,12 +520,12 @@ html[data-darkmode=true] .oc #debug-rendered td {
 }
 
 html[data-darkmode=true] .oc #debug-rendered th {
-    background: rgba(255,255,255,0.08);
+    background: var(--oc-color-rgba-255-255-255-0-08);
     color: var(--gray-50);
 }
 
 html[data-darkmode=true] .oc #debug-rendered tr:nth-child(even) {
-    background: rgba(255,255,255,0.03);
+    background: var(--oc-color-rgba-255-255-255-0-03);
 }
 
 /* ==========================================================================
@@ -533,55 +533,55 @@ html[data-darkmode=true] .oc #debug-rendered tr:nth-child(even) {
  * ========================================================================== */
 @media (max-width: 1024px) {
     /* log.htm - debug rendered copy button */
-    #debug-rendered .pre-copy-btn { width: 26px; height: 26px; }
-    #debug-rendered .pre-copy-btn svg { width: 13px; height: 13px; }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-26); height: var(--oc-px-26); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-13); height: var(--oc-px-13); }
     /* log.htm - tab menu responsive font */
-    #tab-header ul.oc-tabmenu li { font-size: 13px; }
+    #tab-header ul.oc-tabmenu li { font-size: var(--oc-px-13); }
 }
 
 @media (max-width: 768px) {
-    #debug-rendered { font-size: 13px; max-height: 460px; }
-    #debug-rendered h1 { font-size: 1.4em; }
-    #debug-rendered h2 { font-size: 1.2em; }
-    #debug-rendered h3 { font-size: 1.1em; }
-    #debug-rendered h4 { font-size: 1em; }
-    #debug-rendered h5 { font-size: 0.92em; }
-    #debug-rendered h6 { font-size: 0.85em; }
-    #debug-rendered code { font-size: 0.85em; }
-    #debug-rendered .pre-copy-btn { width: 24px; height: 24px; }
-    #debug-rendered .pre-copy-btn svg { width: 12px; height: 12px; }
+    #debug-rendered { font-size: var(--oc-px-13); max-height: var(--oc-px-460); }
+    #debug-rendered h1 { font-size: var(--oc-em-1-4); }
+    #debug-rendered h2 { font-size: var(--oc-em-1-2); }
+    #debug-rendered h3 { font-size: var(--oc-em-1-1); }
+    #debug-rendered h4 { font-size: var(--oc-em-1); }
+    #debug-rendered h5 { font-size: var(--oc-em-0-92); }
+    #debug-rendered h6 { font-size: var(--oc-em-0-85); }
+    #debug-rendered code { font-size: var(--oc-em-0-85); }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-24); height: var(--oc-px-24); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-12); height: var(--oc-px-12); }
     /* log.htm - tab menu responsive font */
-    #tab-header ul.oc-tabmenu li { font-size: 12px; }
+    #tab-header ul.oc-tabmenu li { font-size: var(--oc-px-12); }
 }
 
 @media (max-width: 480px) {
-    #debug-rendered { font-size: 12px; max-height: 400px; }
-    #debug-rendered h1 { font-size: 1.35em; }
-    #debug-rendered h2 { font-size: 1.15em; }
-    #debug-rendered h3 { font-size: 1.05em; }
-    #debug-rendered h4 { font-size: 0.98em; }
-    #debug-rendered h5 { font-size: 0.9em; }
-    #debug-rendered h6 { font-size: 0.82em; }
-    #debug-rendered code { font-size: 0.8em; }
-    #debug-rendered .pre-copy-btn { width: 22px; height: 22px; }
-    #debug-rendered .pre-copy-btn svg { width: 11px; height: 11px; }
+    #debug-rendered { font-size: var(--oc-px-12); max-height: var(--oc-px-400); }
+    #debug-rendered h1 { font-size: var(--oc-em-1-35); }
+    #debug-rendered h2 { font-size: var(--oc-em-1-15); }
+    #debug-rendered h3 { font-size: var(--oc-em-1-05); }
+    #debug-rendered h4 { font-size: var(--oc-em-0-98); }
+    #debug-rendered h5 { font-size: var(--oc-em-0-9); }
+    #debug-rendered h6 { font-size: var(--oc-em-0-82); }
+    #debug-rendered code { font-size: var(--oc-em-0-8); }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-22); height: var(--oc-px-22); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-11); height: var(--oc-px-11); }
     /* log.htm - tab menu responsive font */
-    #tab-header ul.oc-tabmenu li { font-size: 11px; }
+    #tab-header ul.oc-tabmenu li { font-size: var(--oc-px-11); }
 }
 
 @media (max-width: 320px) {
-    #debug-rendered { font-size: 11px; max-height: 360px; }
-    #debug-rendered h1 { font-size: 1.3em; }
-    #debug-rendered h2 { font-size: 1.1em; }
-    #debug-rendered h3 { font-size: 1em; }
-    #debug-rendered h4 { font-size: 0.95em; }
-    #debug-rendered h5 { font-size: 0.88em; }
-    #debug-rendered h6 { font-size: 0.8em; }
-    #debug-rendered code { font-size: 0.75em; }
-    #debug-rendered .pre-copy-btn { width: 20px; height: 20px; }
-    #debug-rendered .pre-copy-btn svg { width: 10px; height: 10px; }
+    #debug-rendered { font-size: var(--oc-px-11); max-height: var(--oc-px-360); }
+    #debug-rendered h1 { font-size: var(--oc-em-1-3); }
+    #debug-rendered h2 { font-size: var(--oc-em-1-1); }
+    #debug-rendered h3 { font-size: var(--oc-em-1); }
+    #debug-rendered h4 { font-size: var(--oc-em-0-95); }
+    #debug-rendered h5 { font-size: var(--oc-em-0-88); }
+    #debug-rendered h6 { font-size: var(--oc-em-0-8); }
+    #debug-rendered code { font-size: var(--oc-em-0-75); }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-20); height: var(--oc-px-20); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-10); height: var(--oc-px-10); }
     /* log.htm - tab menu responsive font */
-    #tab-header ul.oc-tabmenu li { font-size: 10px; }
+    #tab-header ul.oc-tabmenu li { font-size: var(--oc-px-10); }
 }
 
 @media (hover: hover) {
@@ -590,26 +590,26 @@ html[data-darkmode=true] .oc #debug-rendered tr:nth-child(even) {
 }
 
 @media (pointer: coarse) {
-    #debug-rendered .pre-copy-btn { width: 36px; height: 36px; }
-    #debug-rendered .pre-copy-btn svg { width: 18px; height: 18px; }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-36); height: var(--oc-px-36); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-18); height: var(--oc-px-18); }
 }
 
 @media (pointer: coarse) and (max-width: 1024px) {
-    #debug-rendered .pre-copy-btn { width: 34px; height: 34px; }
-    #debug-rendered .pre-copy-btn svg { width: 17px; height: 17px; }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-34); height: var(--oc-px-34); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-17); height: var(--oc-px-17); }
 }
 
 @media (pointer: coarse) and (max-width: 768px) {
-    #debug-rendered .pre-copy-btn { width: 32px; height: 32px; }
-    #debug-rendered .pre-copy-btn svg { width: 16px; height: 16px; }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-32); height: var(--oc-px-32); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-16); height: var(--oc-px-16); }
 }
 
 @media (pointer: coarse) and (max-width: 480px) {
-    #debug-rendered .pre-copy-btn { width: 30px; height: 30px; }
-    #debug-rendered .pre-copy-btn svg { width: 15px; height: 15px; }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-30); height: var(--oc-px-30); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-15); height: var(--oc-px-15); }
 }
 
 @media (pointer: coarse) and (max-width: 320px) {
-    #debug-rendered .pre-copy-btn { width: 28px; height: 28px; }
-    #debug-rendered .pre-copy-btn svg { width: 14px; height: 14px; }
+    #debug-rendered .pre-copy-btn { width: var(--oc-px-28); height: var(--oc-px-28); }
+    #debug-rendered .pre-copy-btn svg { width: var(--oc-px-14); height: var(--oc-px-14); }
 }

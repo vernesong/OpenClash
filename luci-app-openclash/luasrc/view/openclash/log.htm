@@ -1,8 +1,7 @@
 <%+cbi/valueheader%>
 <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-common.css?v=@OPENCLASH_VERSION@">
 <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-log.css?v=@OPENCLASH_VERSION@">
-<body>
-    <div id="tab" class="oc">
+<div id="tab" class="oc">
         <div id="tab-header">
             <ul class="oc-tabmenu" role="tablist">
                 <li name="tab-header" class="oc-tab" role="tab" aria-selected="true"><a href="#"><svg width="14" height="14"><use href="#oc-icon-package"/></svg><span><%:Plugin Logs%></span></a></li>
@@ -41,13 +40,12 @@
 
 <div class="oc oc-text-center oc-w100">
     <div class="select-popup-footer log-footer">
-        <button type="button" class="footer-btn" id="toggle_refresh_button" onclick="return toggle_refresh(this)"><svg width="14" height="14"><use href="#oc-icon-player-pause"/></svg><span><%:Stop Refresh%></span></button>
-        <button type="button" class="footer-btn" id="del_log_button" onclick="return del_log()"><svg width="14" height="14"><use href="#oc-icon-trash"/></svg><span><%:Clear Log%></span></button>
-        <button type="button" class="footer-btn" id="down_log_button" onclick="return download_log()"><svg width="14" height="14"><use href="#oc-icon-download"/></svg><span><%:Download Log%></span></button>
+        <button type="button" class="footer-btn" onclick="return toggle_refresh(this)"><svg width="14" height="14"><use href="#oc-icon-player-pause"/></svg><span><%:Stop Refresh%></span></button>
+        <button type="button" class="footer-btn" onclick="return del_log()"><svg width="14" height="14"><use href="#oc-icon-trash"/></svg><span><%:Clear Log%></span></button>
+        <button type="button" class="footer-btn" onclick="return download_log()"><svg width="14" height="14"><use href="#oc-icon-download"/></svg><span><%:Download Log%></span></button>
         <button type="button" class="footer-btn" id="gen_debug_button" onclick="return gen_debug_logs()"><svg width="14" height="14"><use href="#oc-icon-play-bugs"/></svg><span><%:Generate Logs%></span></button>
     </div>
 </div>
-</body>
 
 <script src="/cgi-bin/luci/admin/services/openclash/translate_js?f=common&v=@OPENCLASH_VERSION@&l=<%=luci.i18n.context.lang%>"></script>
 <script src="/luci-static/resources/openclash/js/oc-icons.js?v=@OPENCLASH_VERSION@"></script>

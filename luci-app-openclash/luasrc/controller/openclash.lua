@@ -965,22 +965,34 @@ function get_sub_url(filename)
 			begin
 				config = YAML.load_file(ARGV[0])
 				providers = []
-				if config && config["proxy-providers"]
+				if config.is_a?(Hash) && config["proxy-providers"].is_a?(Hash)
 					config["proxy-providers"].each do |name, provider|
 						# The account provider keeps a placeholder address that cannot be requested
-						if provider && provider["url"] && !provider["url"].to_s.empty? && !provider["url"].to_s.include?(".invalid/")
-							providers << {"name" => name, "url" => provider["url"].to_s}
-						end
+						next unless provider.is_a?(Hash)
+						url = provider["url"].to_s
+						next if url.empty? || url.include?(".invalid/")
+						providers << [name.to_s, url]
 					end
 				end
 				# Manual JSON output (ruby-json is not a dependency)
+				escape = lambda do |value|
+					value.gsub(/[\\"\x00-\x1f]/) do |char|
+						case char
+						when "\\" then "\\\\"
+						when "\"" then "\\\""
+						when "\n" then "\\n"
+						when "\r" then "\\r"
+						when "\t" then "\\t"
+						when "\b" then "\\b"
+						when "\f" then "\\f"
+						else "\\u" + char.ord.to_s(16).rjust(4, "0")
+						end
+					end
+				end
 				result = "["
 				providers.each_with_index do |p, i|
 					result << "," if i > 0
-					# Escape quotes in name and URL
-					name_escaped = p["name"].gsub("\"", "\\\\\"")
-					url_escaped = p["url"].gsub("\"", "\\\\\"")
-					result << "{\"name\":\"#{name_escaped}\",\"url\":\"#{url_escaped}\"}"
+					result << "{\"name\":\"" + escape.call(p[0]) + "\",\"url\":\"" + escape.call(p[1]) + "\"}"
 				end
 				result << "]"
 				puts result
@@ -2223,32 +2235,127 @@ function action_download_rule()
 end
 
 -- Incremental tail of the runtime log. The page sends the byte offset it already holds
--- and gets everything after it verbatim: the OC/core split, the mihomo header noise and
--- the phrase translation all run in the browser now. Measured on this hardware, the old
--- per-line pass cost 98ms of translation plus a full file scan per poll; this reads the
--- file once in C and only sends the new bytes.
+-- and gets everything after it verbatim: the OC/core split, the mihomo header noise,
+-- the phrase translation and line accounting all run in the browser now. Normal polls
+-- seek to pos and read only the new bytes; reading the whole file and scanning it for
+-- newlines cost ~80ms of router CPU per poll on oc140. The full-file pass stays on the
+-- initial/reset response only, because plugin_log must collect the latest plugin lines
+-- from the whole file even when the core tail is truncated to LOG_TAIL_LIMIT.
 local LOG_TAIL_LIMIT = 512 * 1024
+local LOG_LINE_LIMIT = 5000
+
+-- Returns the last limit plugin lines (complete lines only) in file order, plus the
+-- newline count of data (trailing unterminated line not counted, matching gsub).
+local function extract_plugin_log_lines(data, limit)
+	local buffer, start, count = {}, 1, 0
+	local pos, line_count = 1, 0
+	while true do
+		local nl = data:find("\n", pos, true)
+		if not nl then break end
+		line_count = line_count + 1
+		if data:find("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d", pos) then
+			if count < limit then
+				buffer[count + 1] = data:sub(pos, nl - 1)
+				count = count + 1
+			else
+				buffer[start] = data:sub(pos, nl - 1)
+				start = start + 1
+				if start > limit then start = 1 end
+			end
+		end
+		pos = nl + 1
+	end
+	if count == 0 then return "", line_count end
+	local out = {}
+	if count < limit then
+		for i = 1, count do out[i] = buffer[i] end
+	else
+		for i = 0, count - 1 do
+			out[#out + 1] = buffer[(start - 1 + i) % limit + 1]
+		end
+	end
+	return table.concat(out, "\n"), line_count
+end
 
 function action_refresh_log()
 	local logfile = "/tmp/openclash.log"
 	local pos = tonumber(HTTP.formvalue("pos")) or 0
-	local data = fs.readfile(logfile) or ""
-	local size = #data
-	if pos > size then
-		pos = 0
+	local initial_param = HTTP.formvalue("initial")
+	local initial = initial_param == "1" or (initial_param == nil and pos == 0)
+	local limit = tonumber(HTTP.formvalue("limit")) or LOG_LINE_LIMIT
+	if limit < 2 or limit > LOG_LINE_LIMIT then
+		limit = LOG_LINE_LIMIT
 	end
-	if pos == 0 and size > LOG_TAIL_LIMIT then
-		-- first load of a big file only needs its tail; start at a line boundary
-		pos = data:find("\n", size - LOG_TAIL_LIMIT, true) or size
+	local prev_size = tonumber(HTTP.formvalue("size"))
+	local file = io.open(logfile, "rb")
+	local size = 0
+	if file then
+		size = file:seek("end") or 0
 	end
-	local chunk = data:sub(pos + 1)
-	-- never hand out a partial line: it is re-read once its newline arrived
-	local cut = chunk:match(".*()\n") or 0
+	local reset = pos > size or (prev_size ~= nil and size < prev_size)
+	if not reset and pos > 0 and file then
+		file:seek("set", pos - 1)
+		if file:read(1) ~= "\n" then
+			reset = true
+		end
+	end
+	local response
+	if initial or reset then
+		if file then
+			file:close()
+			file = nil
+		end
+		local data = fs.readfile(logfile) or ""
+		size = #data
+		local total_lines
+		local plugin_log
+		plugin_log, total_lines = extract_plugin_log_lines(data, limit)
+		if reset then pos = 0 end
+		-- the initial/reset response only needs the tail; start at a line boundary
+		if pos == 0 and size > LOG_TAIL_LIMIT then
+			pos = data:find("\n", size - LOG_TAIL_LIMIT, true) or size
+		end
+		local chunk = data:sub(pos + 1)
+		-- never hand out a partial line: it is re-read once its newline arrived
+		local cut = chunk:match(".*()\n") or 0
+		response = {
+			pos = pos + cut,
+			size = size,
+			total_lines = total_lines,
+			reset = reset,
+			log = chunk:sub(1, cut),
+			plugin_log = plugin_log,
+		}
+	elseif file then
+		if pos == 0 and size > LOG_TAIL_LIMIT then
+			local tail_start = size - LOG_TAIL_LIMIT - 1
+			file:seek("set", tail_start)
+			local tail = file:read("*a") or ""
+			local nl = tail:find("\n", 1, true)
+			pos = nl and (tail_start + nl) or size
+		end
+		file:seek("set", pos)
+		local chunk = file:read("*a") or ""
+		file:close()
+		file = nil
+		local cut = chunk:match(".*()\n") or 0
+		response = {
+			pos = pos + cut,
+			size = size,
+			reset = false,
+			log = chunk:sub(1, cut),
+		}
+	else
+		response = {
+			pos = 0,
+			size = 0,
+			reset = false,
+			log = "",
+		}
+	end
+	if file then file:close() end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json({
-		pos = pos + cut,
-		log = chunk:sub(1, cut),
-	})
+	HTTP.write_json(response)
 end
 
 function action_del_log()
@@ -2519,8 +2626,11 @@ function create_file()
 		HTTP.status(400, "Invalid file path")
 		return
 	end
-	create_new_file(file_dir .. file_name)
-	return
+	if not create_new_file(file_dir .. file_name) then return end
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
+	if file_dir == "/etc/openclash/config/" and sub_overwrite_url ~= "" then
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "clash-verge/v2.5.10")
+	end
 end
 
 function rename_file()
@@ -4183,10 +4293,12 @@ function action_switch_oc_setting()
 						config_path = ENV['OC_CONFIG_PATH']
 
 						config = File.exist?(config_path) ? YAML.load_file(config_path) : {}
+						config = {} unless config.is_a?(Hash)
+						sniffer = config['sniffer']
 
-						if config['sniffer']&.dig('enable') == true &&
-						   config['sniffer']&.dig('parse-pure-ip') == true &&
-						   config['sniffer']&.dig('sniff')
+						if sniffer.is_a?(Hash) && sniffer['enable'] == true &&
+						   sniffer['parse-pure-ip'] == true &&
+						   sniffer['sniff']
 							exit 0
 						end
 
@@ -4200,7 +4312,7 @@ function action_switch_oc_setting()
 						if File.exist?(custom_sniffer_path)
 							begin
 								custom_sniffer = YAML.load_file(custom_sniffer_path)
-								if custom_sniffer&.dig('sniffer')
+								if custom_sniffer.is_a?(Hash) && custom_sniffer['sniffer'].is_a?(Hash)
 									config['sniffer'].merge!(custom_sniffer['sniffer'])
 								end
 							rescue
@@ -4236,16 +4348,12 @@ function action_switch_oc_setting()
 					begin
 						config_path = ENV['OC_CONFIG_PATH']
 
-						if File.exist?(config_path)
-							config = YAML.load_file(config_path)
-							if config&.dig('sniffer', 'enable') == false
-								exit 0
-							end
-						else
-							config = {}
+						config = File.exist?(config_path) ? YAML.load_file(config_path) : {}
+						config = {} unless config.is_a?(Hash)
+						sniffer = config['sniffer']
+						if sniffer.is_a?(Hash) && sniffer['enable'] == false
+							exit 0
 						end
-
-						config ||= {}
 						config['sniffer'] = { 'enable' => false }
 
 						YAML.dump(config, config_path)
@@ -4277,25 +4385,23 @@ function action_switch_oc_setting()
 					config_path = ENV['OC_CONFIG_PATH']
 					target_value = %s
 
-					if File.exist?(config_path)
-						config = YAML.load_file(config_path)
-						if config&.dig('dns', 'respect-rules') == target_value
-							if target_value == true && (!config&.dig('dns', 'proxy-server-nameserver') || config['dns']['proxy-server-nameserver'].empty?)
-							else
-								exit 0
-							end
+					config = File.exist?(config_path) ? YAML.load_file(config_path) : {}
+					config = {} unless config.is_a?(Hash)
+					config['dns'] = {} unless config['dns'].is_a?(Hash)
+					dns = config['dns']
+					nameservers = dns['proxy-server-nameserver']
+
+					if dns['respect-rules'] == target_value
+						if target_value == false || (nameservers.is_a?(Array) && !nameservers.empty?)
+							exit 0
 						end
-					else
-						config = {}
 					end
 
-					config ||= {}
-					config['dns'] ||= {}
-					config['dns']['respect-rules'] = target_value
+					dns['respect-rules'] = target_value
 
 					if target_value == true
-						if !config['dns']['proxy-server-nameserver'] || config['dns']['proxy-server-nameserver'].empty?
-							config['dns']['proxy-server-nameserver'] = ['114.114.114.114', '119.29.29.29', '8.8.8.8', '1.1.1.1']
+						if !nameservers.is_a?(Array) || nameservers.empty?
+							dns['proxy-server-nameserver'] = ['114.114.114.114', '119.29.29.29', '8.8.8.8', '1.1.1.1']
 						end
 					end
 
@@ -5061,6 +5167,11 @@ function action_upload_config()
 		return
 	end
 
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
+	if sub_overwrite_url ~= "" then
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), target_path, "clash-verge/v2.5.10")
+	end
+
 	HTTP.write_json({
 		status = "success",
 		message = "Config file uploaded successfully",
@@ -5369,6 +5480,8 @@ function action_add_subscription()
 	local ex_keyword = HTTP.formvalue("ex_keyword") or ""
 	local de_ex_keyword = HTTP.formvalue("de_ex_keyword") or ""
 	local sub_headers = HTTP.formvalue("sub_headers") or ""
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
+	local ad_option = HTTP.formvalue("ad_option")
 	local auto_update = HTTP.formvalue("auto_update")
 	local update_mode = HTTP.formvalue("config_auto_update_mode")
 	local update_week = HTTP.formvalue("config_update_week_time")
@@ -5452,6 +5565,18 @@ function action_add_subscription()
 		return
 	end
 
+	local normalized_overwrite_url = ""
+	if sub_overwrite_url ~= "" and ad_option ~= "0" then
+		local overwrite_links = {}
+		for line in sub_overwrite_url:gmatch("[^\r\n]+") do
+			local link = line:match("^%s*(.-)%s*$")
+			if link ~= "" then
+				table.insert(overwrite_links, link)
+			end
+		end
+		normalized_overwrite_url = table.concat(overwrite_links, "\n")
+	end
+
 	local existing_section_id = nil
 	uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name == name then
@@ -5511,6 +5636,18 @@ function action_add_subscription()
 			if #headers > 0 then
 				uci:set_list("openclash", section_id, "sub_headers", headers)
 			end
+		end
+
+		uci:delete("openclash", section_id, "sub_overwrite_option")
+		if normalized_overwrite_url ~= "" then
+			uci:set("openclash", section_id, "sub_overwrite_url", normalized_overwrite_url)
+		else
+			uci:delete("openclash", section_id, "sub_overwrite_url")
+		end
+		if ad_option ~= nil then
+			uci:set("openclash", section_id, "ad_option", ad_option == "1" and "1" or "0")
+		elseif normalized_overwrite_url ~= "" then
+			uci:set("openclash", section_id, "ad_option", "1")
 		end
 
 		uci:set("openclash", section_id, "sub_convert", sub_convert)
@@ -5598,6 +5735,12 @@ function action_add_subscription()
 			uci:set("openclash", section_id, "config_update_interval", tostring(tonumber(update_interval)))
 		end
 
+		fs.sync_sub_overwrite_modules(uci, {
+			raw = normalized_overwrite_url,
+			sub_name = name,
+			config_path = fs.config_file_path(name)
+		})
+
 		if not uci:commit("openclash") then
 			HTTP.write_json({ status = "error", message = luci.i18n.translate("Failed to save subscription") })
 			return
@@ -5612,6 +5755,7 @@ function action_add_subscription()
 			address = normalized_address,
 			sub_ua = sub_ua,
 			sub_convert = sub_convert,
+			sub_overwrite_url = normalized_overwrite_url,
 			multiple_links = sub_convert == "1" and (string.find(normalized_address, "\n") and true or false)
 		})
 	else
@@ -6266,69 +6410,6 @@ function action_upload_overwrite()
 	end
 end
 
--- Runs one curl download while streaming NDJSON progress lines, so the browser bar follows real bytes.
--- Returns the curl exit code, or nil when the wait ran out.
-local function stream_curl_download(url, tmp_file, max_filesize, emit_progress)
-	local hdr_file = tmp_file .. ".hdr"
-	local rc_file = tmp_file .. ".rc"
-	SYS.call(string.format("rm -f '%s' '%s' '%s'", tmp_file, hdr_file, rc_file))
-	local cmd = string.format(
-		"curl -fsSL --connect-timeout 5 -m 60 --retry 2%s -D '%s' -o '%s' %s >/dev/null 2>&1; echo $? > '%s'",
-		max_filesize and (" --max-filesize " .. tostring(max_filesize)) or "",
-		hdr_file, tmp_file, UTIL.shellquote(url), rc_file
-	)
-	local pid = nixio.fork()
-	if not pid or pid < 0 then
-		return nil
-	end
-	if pid == 0 then
-		nixio.exec("/bin/sh", "-c", cmd)
-	end
-
-	local total = 0
-	local reported = -1
-	local code = nil
-	local waited = 0
-	while waited < 120 do
-		local stat = fs.stat(tmp_file)
-		local received = (stat and stat.type == "regular" and stat.size) or 0
-		if total == 0 then
-			local header_text = nixio.fs.readfile(hdr_file)
-			for value in (header_text or ""):gmatch("[Cc]ontent%-[Ll]ength:%s*(%d+)") do
-				total = tonumber(value) or total
-			end
-		end
-		if received ~= reported then
-			if emit_progress then
-				stream_line(json.stringify({type = "progress", received = received, total = total}))
-			end
-			reported = received
-		end
-		if nixio.fs.access(rc_file) then
-			local rc_code = tonumber((nixio.fs.readfile(rc_file) or ""):match("%d+"))
-			if rc_code then
-				code = rc_code
-				break
-			end
-		end
-		nixio.nanosleep(0, 250000000)
-		waited = waited + 0.25
-	end
-
-	if code == nil then
-		pcall(nixio.kill, pid, nixio.const.SIGTERM)
-	end
-	for _ = 1, 20 do
-		local ok_w, wpid = pcall(nixio.waitpid, pid, "nohang")
-		if ok_w and wpid then break end
-		local ok_k, alive = pcall(nixio.kill, pid, 0)
-		if not (ok_k and alive) then break end
-		nixio.nanosleep(0, 50000000)
-	end
-	SYS.call(string.format("rm -f '%s' '%s'", hdr_file, rc_file))
-	return code
-end
-
 -- Shipped modules describe themselves in the #!DESC info line, UCI desc is only set by the add dialog
 local function overwrite_module_desc(name, uci_desc)
 	if uci_desc and uci_desc ~= "" then
@@ -6399,6 +6480,9 @@ function action_overwrite_subscribe_info()
 					param = s.param or "",
 					desc = overwrite_module_desc(s.name, s.desc),
 					official = tonumber(s.official) or 0,
+					dedicated = tonumber(s.dedicated) or 0,
+					extract = tonumber(s.extract) or 0,
+					ua = s.ua or "",
 					enable = tonumber(s.enable) or 0
 				}
 			end
@@ -6447,6 +6531,8 @@ function action_overwrite_subscribe_info()
 			HTTP.prepare_content("text/plain; charset=utf-8")
 		end
 
+		local parsed_links = {}
+		local normalized_links_text = ""
 		if typ == "http" then
 			if not url or url == "" then
 				respond_json({
@@ -6455,14 +6541,20 @@ function action_overwrite_subscribe_info()
 				})
 				return
 			end
-			local is_valid_url = false
-			if url:match("^https?://") and not url:find("\n") and not url:find("|") then
-				is_valid_url = true
+			local raw_lines = {}
+			for line in url:gmatch("[^\r\n]+") do
+				local trimmed = line:match("^%s*(.-)%s*$")
+				if trimmed ~= "" then
+					raw_lines[#raw_lines + 1] = trimmed
+				end
 			end
-			if not is_valid_url then
+			normalized_links_text = table.concat(raw_lines, "\n")
+			local invalid_links
+			parsed_links, invalid_links = fs.parse_sub_overwrite_links(normalized_links_text)
+			if #parsed_links == 0 or invalid_links > 0 then
 				respond_json({
 					status = "error",
-					message = "Invalid subscribe URL format, only single HTTP/HTTPS link is supported"
+					message = "Invalid subscription URL format"
 				})
 				return
 			end
@@ -6481,33 +6573,123 @@ function action_overwrite_subscribe_info()
 		end)
 
 		local file_path = "/etc/openclash/overwrite/" .. section_name
-		-- only refresh the module body when it is really needed (new url / explicit refresh / missing file)
+		local section = rename_source or target_section
+		local existing_url = section and section.url or ""
+		local existing_ua = section and section.ua or ""
+		local existing_extract = section and tonumber(section.extract) == 1
+		local is_dedicated = section and tonumber(section.dedicated) == 1 or false
+		local stored_url = url
+		local stored_extract = nil
+		local stored_ua = nil
 		local need_download = false
-		if typ == "http" and url ~= "" then
-			local known_url = ""
-			if target_section and target_section.url then
-				known_url = target_section.url
-			elseif rename_source and rename_source.url then
-				known_url = rename_source.url
-			end
-			if HTTP.formvalue("refresh") == "1" or known_url ~= url or not fs.access(file_path) then
+		local etag_path = nil
+
+		if typ == "http" then
+			etag_path = file_path
+			if HTTP.formvalue("refresh") == "1" or existing_url ~= normalized_links_text or not fs.access(file_path) then
 				need_download = true
 			end
 		end
 
+		local downloaded = false
 		if need_download then
-			local tmp_file = "/tmp/openclash_overwrite_download"
-			local ret = stream_curl_download(url, tmp_file, nil, stream_progress)
-			local stat = fs.stat(tmp_file)
-			if ret ~= 0 or not stat or stat.type ~= "regular" or stat.size == 0 then
-				SYS.call("rm -f " .. tmp_file)
-				respond_json({status="error", message="Download failed"})
-				return
+			local default_ua = existing_ua ~= "" and existing_ua or "clash-verge/v2.5.10"
+			local on_progress = nil
+			if stream_progress then
+				on_progress = function(received, total)
+					stream_line(json.stringify({type = "progress", received = received, total = total}))
+				end
 			end
-			SYS.call(string.format("mkdir -p /etc/openclash/overwrite && mv -f %s %s && chmod 644 %s", UTIL.shellquote(tmp_file), UTIL.shellquote(file_path), UTIL.shellquote(file_path)))
-			if not fs.access(file_path) then
-				respond_json({status="error", message="Failed to save downloaded file"})
+			local rc, content, content_type, etag_url, etag
+			if #parsed_links == 1 then
+				rc, content, content_type, etag_url, etag = fs.fetch_sub_overwrite_content(normalized_links_text, default_ua, section_name, on_progress, etag_path)
+			else
+				rc, content, content_type = fs.fetch_sub_overwrite_content(normalized_links_text, default_ua, section_name, on_progress)
+			end
+			if rc == 6 then
+				need_download = false
+			elseif rc ~= 0 then
+				local message = "Download failed"
+				if rc == 2 then
+					message = "Invalid subscription URL format"
+				elseif rc == 4 or rc == 5 then
+					message = "Invalid overwrite module content"
+				end
+				respond_json({status="error", message=message})
 				return
+			else
+				if content_type ~= "config" and content_type ~= "module" then
+					respond_json({status="error", message="Invalid overwrite module content"})
+					return
+				end
+				if not fs.save_overwrite_module(section_name, content) then
+					respond_json({status="error", message="Failed to save downloaded file"})
+					return
+				end
+				if etag_url and etag and etag ~= "" then
+					SYS.call(string.format(
+						"sh /usr/share/openclash/openclash_sub_overwrite.sh save-etag %s %s %s >/dev/null 2>&1",
+						UTIL.shellquote(etag_url), UTIL.shellquote(etag), UTIL.shellquote(file_path)
+					))
+				end
+				downloaded = true
+				if content_type == "config" then
+					stored_url = normalized_links_text
+					stored_extract = "1"
+					stored_ua = nil
+				elseif is_dedicated then
+					stored_url = normalized_links_text
+					stored_extract = nil
+					stored_ua = parsed_links[1] and parsed_links[1].ua or nil
+					if (not stored_ua or stored_ua == "") and normalized_links_text == existing_url and existing_ua ~= "" then
+						stored_ua = existing_ua
+					end
+					if stored_ua == "" then stored_ua = nil end
+				else
+					stored_url = parsed_links[1] and parsed_links[1].url or url
+					stored_extract = nil
+					stored_ua = parsed_links[1] and parsed_links[1].ua or nil
+					if (not stored_ua or stored_ua == "") and normalized_links_text == existing_url and existing_ua ~= "" then
+						stored_ua = existing_ua
+					end
+					if stored_ua == "" then stored_ua = nil end
+				end
+			end
+		end
+
+		if not downloaded then
+			if typ == "http" then
+				if is_dedicated then
+					stored_url = normalized_links_text
+					stored_extract = existing_extract and "1" or nil
+					local line_ua = parsed_links[1] and parsed_links[1].ua or ""
+					if line_ua ~= "" then
+						stored_ua = line_ua
+					elseif existing_ua ~= "" then
+						stored_ua = existing_ua
+					else
+						stored_ua = nil
+					end
+				elseif existing_extract or #parsed_links > 1 then
+					stored_url = normalized_links_text
+					stored_extract = "1"
+					stored_ua = existing_ua ~= "" and existing_ua or nil
+				else
+					stored_url = parsed_links[1] and parsed_links[1].url or url
+					local line_ua = parsed_links[1] and parsed_links[1].ua or ""
+					if line_ua ~= "" then
+						stored_ua = line_ua
+					elseif normalized_links_text == existing_url then
+						stored_ua = existing_ua ~= "" and existing_ua or nil
+					else
+						stored_ua = nil
+					end
+					stored_extract = nil
+				end
+			else
+				stored_url = ""
+				stored_extract = nil
+				stored_ua = nil
 			end
 		end
 
@@ -6525,7 +6707,6 @@ function action_overwrite_subscribe_info()
 		if not fs.access(file_path) then
 			fs.writefile(file_path, "")
 		end
-		local section = rename_source or target_section
 		local sid = nil
 		if section then
 			sid = section[".name"]
@@ -6533,17 +6714,31 @@ function action_overwrite_subscribe_info()
 				uci:set("openclash", sid, "name", section_name)
 			end
 		else
-			-- never register a module without a config match: it would stay inactive forever
 			if #config_values == 0 then
-				HTTP.prepare_content("application/json")
-				HTTP.write_json({status="error", message="Config file match cannot be empty"})
-				return
+				config_values = { "all" }
 			end
 			sid = uci:add("openclash", "config_overwrite")
 			uci:set("openclash", sid, "name", section_name)
+			uci:delete("openclash", sid, "dedicated")
 		end
 		uci:set("openclash", sid, "type", typ)
-		uci:set("openclash", sid, "url", url)
+		if typ == "http" then
+			uci:set("openclash", sid, "url", stored_url)
+			if stored_extract then
+				uci:set("openclash", sid, "extract", stored_extract)
+			else
+				uci:delete("openclash", sid, "extract")
+			end
+			if stored_ua and stored_ua ~= "" then
+				uci:set("openclash", sid, "ua", stored_ua)
+			else
+				uci:delete("openclash", sid, "ua")
+			end
+		else
+			uci:set("openclash", sid, "url", "")
+			uci:delete("openclash", sid, "extract")
+			uci:delete("openclash", sid, "ua")
+		end
 		uci:set("openclash", sid, "update_days", update_days)
 		uci:set("openclash", sid, "update_hour", update_hour)
 		uci:set("openclash", sid, "param", param)
@@ -6582,42 +6777,37 @@ function action_overwrite_subscribe_info()
 	end
 end
 
--- Reads the head of a remote module file so the add dialog can prefill its fields from the #! markers.
+-- Reads and classifies remote module content so the add dialog can prefill its fields.
 function action_overwrite_module_preview()
 	local url = HTTP.formvalue("url") or ""
+	local parsed_links, invalid_links = fs.parse_sub_overwrite_links(url)
 
-	if not url:match("^https?://") or url:find("%s") or url:find("|") then
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({status = "error", message = "Invalid subscribe URL format, only single HTTP/HTTPS link is supported"})
+	HTTP.prepare_content("text/plain; charset=utf-8")
+	if #parsed_links == 0 or invalid_links > 0 then
+		stream_line(json.stringify({type = "result", status = "error", message = "Invalid subscription URL format"}))
 		return
 	end
 
-	HTTP.prepare_content("text/plain; charset=utf-8")
-	local tmp_file = "/tmp/openclash_overwrite_preview"
-	local ret = stream_curl_download(url, tmp_file, 524288, true)
-	local stat = fs.stat(tmp_file)
-	if ret ~= 0 or not stat or stat.type ~= "regular" or stat.size == 0 then
-		SYS.call("rm -f " .. tmp_file)
-		stream_line(json.stringify({type = "result", status = "error", message = "Download failed"}))
+	local on_progress = function(received, total)
+		stream_line(json.stringify({type = "progress", received = received, total = total}))
+	end
+	local rc, content, content_type = fs.fetch_sub_overwrite_content(url, "clash-verge/v2.5.10", "", on_progress)
+	if rc ~= 0 then
+		local message = "Download failed"
+		if rc == 2 then
+			message = "Invalid subscription URL format"
+		elseif rc == 4 or rc == 5 then
+			message = "Invalid overwrite module content"
+		end
+		stream_line(json.stringify({type = "result", status = "error", message = message}))
 		return
 	end
 
 	-- only the head is needed: the markers live at the top of the file
-	local f = io.open(tmp_file, "r")
-	local head = f and f:read(131072) or nil
-	if f then
-		f:close()
-	end
-	SYS.call("rm -f " .. tmp_file)
-
-	if not head then
-		stream_line(json.stringify({type = "result", status = "error", message = "Failed to read the downloaded file"}))
-		return
-	end
-
+	local head = (content or ""):sub(1, 131072)
 	-- raw control bytes would break the JSON response; whitespace stays intact
 	head = head:gsub("[%z\1-\8\11\12\14-\31\127]", "")
-	stream_line(json.stringify({type = "result", status = "success", content = head}))
+	stream_line(json.stringify({type = "result", status = "success", content = head, content_type = content_type}))
 end
 
 function action_overwrite_file_list()
@@ -6924,6 +7114,7 @@ function action_add_age_config()
 	local age_secret = HTTP.formvalue("age_secret") or ""
 	local age_public = HTTP.formvalue("age_public") or ""
 	local age_algo = HTTP.formvalue("age_algo") or ""
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	local age_section_id, age_section_hidden, age_section_secret
 
 	HTTP.prepare_content("application/json")
@@ -7005,6 +7196,10 @@ function action_add_age_config()
 			end
 		end
 		uci:commit("openclash")
+	end
+
+	if sub_overwrite_url ~= "" then
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "clash-verge/v2.5.10")
 	end
 
 	HTTP.write_json({status = "success"})

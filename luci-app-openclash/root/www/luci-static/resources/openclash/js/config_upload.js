@@ -48,6 +48,13 @@ var UrlValidator = {
         return urls;
     },
 
+    // Dedicated-module inputs accept plain HTTP(S) URLs, while converted subscription
+    // addresses wrap each URL as "provider:HK,https://...". Extract URLs first so the
+    // provider prefix never enters the dedicated-module field.
+    extractModuleUrls: function(input) {
+        return ocExtractDedicatedUrls(input);
+    },
+
     validateUrl: function(url, allowNonHttp) {
         var urlPart = url.replace(/#.*$/, '');
         if (!urlPart) return { valid: false, reason: '<%:Empty URL%>' };
@@ -76,6 +83,19 @@ var UrlValidator = {
         return false;
     }
 };
+
+// Keep the dedicated-module block last inside every advanced-options container even
+// when the shared age block moves between the subscription and file tabs.
+function ocPlaceAgeGroup(ageNode, container, beforeNode) {
+    if (!ageNode || !container) return;
+    if (beforeNode && beforeNode.parentNode === container) {
+        if (ageNode.parentNode !== container || ageNode.nextElementSibling !== beforeNode) {
+            container.insertBefore(ageNode, beforeNode);
+        }
+    } else if (ageNode.parentNode !== container) {
+        container.appendChild(ageNode);
+    }
+}
 
 var SubscriptionUrlSetter = {
     filename: '',
@@ -179,16 +199,11 @@ var SubscriptionUrlSetter = {
         if (urlresult.type && urlresult.type === "multiple") {
             for (var data in urlresult.providers) {
                 var provider = urlresult.providers[data] || {};
-                var providerUrl = String(provider.url || '').split('#')[0];
-                var line = providerUrl + '#name=' + provider.name;
-                if (provider.ua) {
-                    line += '&ua=' + provider.ua;
-                }
-                urls += line + '\n';
+                urls += ocBuildDedicatedLink(provider.url, provider.name, provider.ua) + '\n';
             }
         }
         if (urlresult.type && urlresult.type === "single") {
-            urls = urlresult.url ? urlresult.url + (urlresult.ua ? '#ua=' + urlresult.ua : '') : '';
+            urls = urlresult.url ? ocBuildDedicatedLink(urlresult.url, '', urlresult.ua) : '';
         }
         textarea.value = urls;
     },
@@ -2539,6 +2554,27 @@ var ConfigUploader = {
         );
     },
 
+    getDedicatedDefaults: function() {
+        var addressInput = document.getElementById('subscribe-url-input');
+        var filenameInput = document.getElementById('config-filename-input');
+        var uaSelect = document.getElementById('subscribe-ua-input');
+        var uaCustom = document.getElementById('subscribe-ua-custom');
+        var address = addressInput ? addressInput.value : '';
+        return ocBuildDefaultDedicatedLinks(address, {
+            subscriptionName: filenameInput ? filenameInput.value.trim() : '',
+            subscriptionUrl: address,
+            ua: uaSelect ? uaSelect.value : '',
+            customUa: uaCustom ? uaCustom.value : ''
+        });
+    },
+
+    refreshDedicatedDefaults: function() {
+        var input = document.getElementById('sub-overwrite-url-input');
+        if (!input || input.dataset.manual === '1') return;
+        input.value = this.getDedicatedDefaults();
+        this.updateFoldSummaries();
+    },
+
     bindEvents: function() {
         var self = this;
         var uploadZone = document.getElementById('upload-zone');
@@ -2582,6 +2618,8 @@ var ConfigUploader = {
         var advancedOptionsContainer = document.getElementById('advanced-options-container');
         var advancedOptionsEnableFile = document.getElementById('advanced-options-enable-file');
         var advancedOptionsContainerFile = document.getElementById('advanced-options-container-file');
+        var subOverwriteInput = document.getElementById('sub-overwrite-url-input');
+        var subOverwriteInputFile = document.getElementById('sub-overwrite-url-input-file');
         var ageFormNode = document.getElementById('age-encryption-group');
         var subVersionStatus = document.getElementById('subconverter-version-status-upload');
         var keywordOptionsEnable = document.getElementById('keyword-options-enable');
@@ -2611,6 +2649,7 @@ var ConfigUploader = {
             self.autoFillConfigName();
             self.updateUrlFeedback();
             self.updateSubmitButton();
+            self.refreshDedicatedDefaults();
 
             var convertEnable = document.getElementById('sub-convert-enable');
             if (convertEnable && !convertEnable.checked && /(?:^|[\s|,;"'<(])(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i.test(subscribeUrlInput.value)) {
@@ -2623,10 +2662,16 @@ var ConfigUploader = {
             self.setFilenameError('');
             self.updateSubmitButton();
             self.updateUrlFeedback();
+            self.refreshDedicatedDefaults();
         });
 
         subscribeUaSelect.addEventListener('change', function() {
             subscribeUaCustom.classList.toggle('oc-hidden', this.value !== 'custom');
+            self.refreshDedicatedDefaults();
+        });
+
+        subscribeUaCustom.addEventListener('input', function() {
+            self.refreshDedicatedDefaults();
         });
 
         advancedOptionsEnable.addEventListener('change', function() {
@@ -2636,30 +2681,26 @@ var ConfigUploader = {
                 advancedOptionsContainer.classList.add('oc-hidden');
                 self.updateSubmitButton();
             }
-            if (ageFormNode && advancedOptionsContainer && ageFormNode.parentNode !== advancedOptionsContainer) {
-                advancedOptionsContainer.appendChild(ageFormNode);
-            }
+            ocPlaceAgeGroup(ageFormNode, advancedOptionsContainer, document.getElementById('sub-overwrite-options'));
+            self.updateFoldSummaries();
         });
 
         if (advancedOptionsEnableFile) {
             advancedOptionsEnableFile.addEventListener('change', function() {
                 if (this.checked) {
                     advancedOptionsContainerFile.classList.remove('oc-hidden');
-                    if (ageFormNode && advancedOptionsContainerFile && ageFormNode.parentNode !== advancedOptionsContainerFile) {
-                        advancedOptionsContainerFile.appendChild(ageFormNode);
-                    }
+                    ocPlaceAgeGroup(ageFormNode, advancedOptionsContainerFile, document.getElementById('sub-overwrite-options-file'));
                 } else {
                     advancedOptionsContainerFile.classList.add('oc-hidden');
                     self.updateSubmitButton();
-                    if (ageFormNode && advancedOptionsContainer && ageFormNode.parentNode === advancedOptionsContainerFile) {
-                        advancedOptionsContainer.appendChild(ageFormNode);
-                    }
+                    ocPlaceAgeGroup(ageFormNode, advancedOptionsContainer, document.getElementById('sub-overwrite-options'));
                 }
             });
         }
 
         subConvertEnable.addEventListener('change', function() {
             subConvertOptions.classList.toggle('oc-hidden', !this.checked);
+            self.refreshDedicatedDefaults();
             self.updateSubconverterVersionStatus();
             self.updateUrlFeedback();
             self.updateSubmitButton();
@@ -2668,6 +2709,30 @@ var ConfigUploader = {
         keywordOptionsEnable.addEventListener('change', function() {
             keywordOptionsContainer.classList.toggle('oc-hidden', !this.checked);
         });
+
+        if (subOverwriteInput) {
+            var defaultSubOverwriteUrls = self.getDedicatedDefaults();
+            var extractedAddressUrls = ocExtractDedicatedUrls(subscribeUrlInput.value).join('\n');
+            var currentDefaultValue = subOverwriteInput.value.trim();
+            if (!currentDefaultValue || currentDefaultValue === extractedAddressUrls) {
+                subOverwriteInput.value = defaultSubOverwriteUrls;
+                subOverwriteInput.dataset.manual = '0';
+            } else {
+                subOverwriteInput.dataset.manual = (currentDefaultValue === defaultSubOverwriteUrls) ? '0' : '1';
+            }
+            subOverwriteInput.addEventListener('input', function() {
+                subOverwriteInput.dataset.manual = subOverwriteInput.value.trim() ? '1' : '0';
+                self.setSubOverwriteError('');
+                self.updateFoldSummaries();
+            });
+        }
+        if (subOverwriteInputFile) {
+            subOverwriteInputFile.dataset.manual = '0';
+            subOverwriteInputFile.addEventListener('input', function() {
+                self.setSubOverwriteError('', subOverwriteInputFile, document.getElementById('sub-overwrite-url-error-file'));
+                self.updateFoldSummaries();
+            });
+        }
 
         var autoUpdateEnable = document.getElementById('auto-update-enable');
         var autoUpdateOptions = document.getElementById('auto-update-options');
@@ -2985,7 +3050,7 @@ var ConfigUploader = {
                         advFileEnable.checked = true;
                         advFileContainer.classList.remove('oc-hidden');
 
-                        if (ageNode && ageNode.parentNode !== advFileContainer) advFileContainer.appendChild(ageNode);
+                        ocPlaceAgeGroup(ageNode, advFileContainer, document.getElementById('sub-overwrite-options-file'));
                     }
                     if (hasAge) {
                         var advEnable = document.getElementById('advanced-options-enable');
@@ -3082,6 +3147,18 @@ var ConfigUploader = {
         if (keyOptContainer) keyOptContainer.classList.add('oc-hidden');
         document.getElementById('age-secret-input').value = '';
         document.getElementById('age-public-input').value = '';
+        var subOverwriteInputEl = document.getElementById('sub-overwrite-url-input');
+        if (subOverwriteInputEl) {
+            subOverwriteInputEl.value = this.getDedicatedDefaults();
+            subOverwriteInputEl.dataset.manual = '0';
+        }
+        var subOverwriteInputFileEl = document.getElementById('sub-overwrite-url-input-file');
+        if (subOverwriteInputFileEl) {
+            subOverwriteInputFileEl.value = '';
+            subOverwriteInputFileEl.dataset.manual = '0';
+        }
+        this.setSubOverwriteError('');
+        this.setSubOverwriteError('', subOverwriteInputFileEl, document.getElementById('sub-overwrite-url-error-file'));
         var advFileEnable = document.getElementById('advanced-options-enable-file');
         if (advFileEnable) advFileEnable.checked = false;
         var advFileContainer = document.getElementById('advanced-options-container-file');
@@ -3143,7 +3220,8 @@ var ConfigUploader = {
         }
 
         if (this.progressBar) this.progressBar.hide();
-        var resetStatus = document.getElementById('config-upload-status-text');        resetStatus.textContent = '<%:Ready to add config%>';
+        var resetStatus = document.getElementById('config-upload-status-text');
+        resetStatus.textContent = '<%:Ready to add config%>';
         resetStatus.classList.remove('is-error');
         document.getElementById('config-upload-submit').textContent = '<%:Add Config%>';
         this.setFilenameError('');
@@ -3192,12 +3270,12 @@ var ConfigUploader = {
         }
 
         var hasAge = data.config_age_secret || data.config_age_public || data.config_age_algo;
-        if (data.sub_headers || hasAge) {
+        if (data.sub_headers || hasAge || data.sub_overwrite_url) {
             var advContainer = document.getElementById('advanced-options-container');
             var ageNode = document.getElementById('age-encryption-group');
             document.getElementById('advanced-options-enable').checked = true;
             if (advContainer) advContainer.classList.remove('oc-hidden');
-            if (ageNode && advContainer && ageNode.parentNode !== advContainer) advContainer.appendChild(ageNode);
+            ocPlaceAgeGroup(ageNode, advContainer, document.getElementById('sub-overwrite-options'));
             if (ageNode) ageNode.style.display = '';
         }
         if (hasAge) {
@@ -3292,6 +3370,21 @@ var ConfigUploader = {
             }
         }
 
+        var subOverwriteInput = document.getElementById('sub-overwrite-url-input');
+        if (subOverwriteInput) {
+            var subscribeAddress = document.getElementById('subscribe-url-input').value;
+            var defaultSubOverwriteUrls = this.getDedicatedDefaults();
+            var storedDedicated = data.sub_overwrite_url ? String(data.sub_overwrite_url).trim() : '';
+            var legacyBareDedicated = ocExtractDedicatedUrls(subscribeAddress).join('\n');
+            if (storedDedicated && storedDedicated !== defaultSubOverwriteUrls && storedDedicated !== legacyBareDedicated) {
+                subOverwriteInput.value = storedDedicated;
+                subOverwriteInput.dataset.manual = '1';
+            } else {
+                subOverwriteInput.value = defaultSubOverwriteUrls;
+                subOverwriteInput.dataset.manual = '0';
+            }
+        }
+
         var autoUpdateEnableEl = document.getElementById('auto-update-enable');
         var autoUpdateOptionsEl = document.getElementById('auto-update-options');
         var autoUpdateModeEl = document.getElementById('auto-update-mode');
@@ -3365,14 +3458,12 @@ var ConfigUploader = {
         if (ageNode) {
             if (mode === 'file') {
                 if (advancedOptionsEnableFileEl && advancedOptionsEnableFileEl.checked && advancedOptionsContainerFileEl) {
-                    if (ageNode.parentNode !== advancedOptionsContainerFileEl) advancedOptionsContainerFileEl.appendChild(ageNode);
+                    ocPlaceAgeGroup(ageNode, advancedOptionsContainerFileEl, document.getElementById('sub-overwrite-options-file'));
                 } else if (advancedOptionsContainerEl) {
-                    if (ageNode.parentNode !== advancedOptionsContainerEl) advancedOptionsContainerEl.appendChild(ageNode);
+                    ocPlaceAgeGroup(ageNode, advancedOptionsContainerEl, document.getElementById('sub-overwrite-options'));
                 }
             } else if (mode === 'subscribe') {
-                if (advancedOptionsContainerEl) {
-                    if (ageNode.parentNode !== advancedOptionsContainerEl) advancedOptionsContainerEl.appendChild(ageNode);
-                }
+                ocPlaceAgeGroup(ageNode, advancedOptionsContainerEl, document.getElementById('sub-overwrite-options'));
             }
         }
 
@@ -3576,6 +3667,13 @@ var ConfigUploader = {
             var advParts = [];
             if (headerCount > 0) advParts.push('<%:Custom Headers%> ' + headerCount);
             if (ageSecret || agePublic) advParts.push('<%:Age Key%>');
+            var subOverwriteSummaryInput = document.getElementById('sub-overwrite-url-input');
+            var advancedSummaryEnable = document.getElementById('advanced-options-enable');
+            if (advancedSummaryEnable && advancedSummaryEnable.checked && subOverwriteSummaryInput && subOverwriteSummaryInput.value.trim()) {
+                var parsedSubLinks = (typeof ocParseOverwriteLinks === 'function') ? ocParseOverwriteLinks(subOverwriteSummaryInput.value) : null;
+                var subLinkCount = parsedSubLinks ? parsedSubLinks.links.length : 0;
+                if (subLinkCount > 0) advParts.push('<%:Create Dedicated Module%> ' + subLinkCount);
+            }
             sumAdvanced.textContent = advParts.length > 0 ? advParts.join(' · ') : '<%:Default%>';
         }
     },
@@ -3605,6 +3703,19 @@ var ConfigUploader = {
         }
     },
 
+    setSubOverwriteError: function(message, inputEl, errorEl) {
+        var errEl = errorEl || document.getElementById('sub-overwrite-url-error');
+        var input = inputEl || document.getElementById('sub-overwrite-url-input');
+        if (!errEl) return;
+        if (message) {
+            errEl.textContent = message;
+            errEl.classList.remove('oc-hidden');
+        } else {
+            errEl.classList.add('oc-hidden');
+        }
+        if (input) input.classList.toggle('oc-invalid', !!message);
+    },
+
     finishUpload: function(filename) {
         this.isProcessing = false;
         this.lastParams = { name: filename, plain: true };
@@ -3630,18 +3741,23 @@ var ConfigUploader = {
         }
         this.setFilenameError('');
 
+        var advFileEnableEl = document.getElementById('advanced-options-enable-file');
+        var advFileChecked = advFileEnableEl ? advFileEnableEl.checked : false;
+        var subOverwriteFileInput = document.getElementById('sub-overwrite-url-input-file');
+        var subOverwriteFileUrls = (advFileChecked && subOverwriteFileInput) ? subOverwriteFileInput.value.trim() : '';
+
         if (this.editFilename || this.selectedFile) {
-            var advFileEnableEl = document.getElementById('advanced-options-enable-file');
-            var advFileChecked = advFileEnableEl ? advFileEnableEl.checked : false;
             var ageSecret = advFileChecked ? (document.getElementById('age-secret-input').value || '') : '';
             var agePublic = advFileChecked ? (document.getElementById('age-public-input').value || '') : '';
             var ageAlgoEl = document.getElementById('age-algo-select'), ageAlgo = advFileChecked ? (ageAlgoEl ? ageAlgoEl.value : '') : '';
+            var editSubOverwriteUrls = (!this.selectedFile && this.editFilename) ? subOverwriteFileUrls : '';
 
             XHR.get('<%=url("admin", "services", "openclash", "add_age_config")%>', {
                 name: filename,
                 age_secret: ageSecret,
                 age_public: agePublic,
-                age_algo: ageAlgo
+                age_algo: ageAlgo,
+                sub_overwrite_url: editSubOverwriteUrls
             }, function(x3, data3) {
 
             });
@@ -3667,7 +3783,8 @@ var ConfigUploader = {
             var targetName = /\.ya?ml$/i.test(filename) ? filename : filename + '.yaml';
             XHR.get('<%=url("admin", "services", "openclash", "create_file")%>', {
                 filename: targetName,
-                filepath: '/etc/openclash/config/'
+                filepath: '/etc/openclash/config/',
+                sub_overwrite_url: subOverwriteFileUrls
             }, function(x, status) {
                 if (x && x.status == 200) {
                     self.finishUpload(targetName);
@@ -3682,24 +3799,22 @@ var ConfigUploader = {
 
         var formData = new FormData();
         formData.append('config_file', this.selectedFile, filename);
+        formData.append('sub_overwrite_url', subOverwriteFileUrls);
 
-        fetch('<%=url("admin", "services", "openclash", "upload_config")%>', {
-            method: 'POST',
-            body: formData
-        })
-        .then(function(response) {
-            if (!response.ok) {
-                throw new Error('HTTP error! status: ' + response.status);
+        ocPostFormWithProgress(
+            '<%=url("admin", "services", "openclash", "upload_config")%>',
+            formData,
+            ocProgressBarUpdater(self.progressBar, '<%:Uploading...%>')
+        )
+        .then(function(res) {
+            if (!res.ok) {
+                throw new Error('HTTP error! status: ' + res.status);
             }
-            return response.json();
-        })
-        .then(function(data) {
             self.progressBar.done('<%:Upload completed%>');
-
-            if (data.status === 'success') {
+            if (res.data && res.data.status === 'success') {
                 self.finishUpload(filename);
             } else {
-                throw new Error(data.message || '<%:Upload failed%>');
+                throw new Error((res.data && res.data.message) || '<%:Upload failed%>');
             }
         })
         .catch(function(error) {
@@ -3810,6 +3925,10 @@ var ConfigUploader = {
             return;
         }
 
+        var subOverwriteInputEl = document.getElementById('sub-overwrite-url-input');
+        var subOverwriteUrls = (advancedEnable && subOverwriteInputEl) ? subOverwriteInputEl.value.trim() : '';
+        this.setSubOverwriteError('');
+
         var self = this;
         this.isProcessing = true;
 
@@ -3871,6 +3990,8 @@ var ConfigUploader = {
             ex_keyword: excludeKeywords,
             de_ex_keyword: excludeDefaults.join(' '),
             sub_headers: customHeaders,
+            sub_overwrite_url: subOverwriteUrls,
+            ad_option: advancedEnable ? '1' : '0',
             auto_update: autoUpdate ? '1' : '0',
             config_auto_update_mode: autoUpdateModeEl ? autoUpdateModeEl.value : '0',
             config_update_week_time: autoUpdateWeekEl ? autoUpdateWeekEl.value : '0',

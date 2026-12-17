@@ -18,18 +18,18 @@ html[data-darkmode="true"] .oc .overwrite-banner span {
 
 html[data-darkmode="true"] .oc .overwrite-banner svg circle {
     stroke: var(--error-color);
-    fill: rgba(255, 110, 110, 0.22);
+    fill: var(--oc-color-rgba-255-110-110-0-22);
 }
 
 .oc .config-editor-model-overlay {
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
     background: var(--overlay-bg);
-    z-index: 1000;
+    z-index: var(--oc-z-1000);
     display: none;
     align-items: center;
     justify-content: center;
-    backdrop-filter: blur(2px);
+    backdrop-filter: blur(var(--oc-px-2));
 }
 
 .oc .config-editor-model-overlay.show {
@@ -40,28 +40,28 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
     background: var(--bg-white);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
-    width: 90vw;
-    height: 85vh;
-    max-width: 1200px;
-    min-width: 600px;
-    min-height: 400px;
+    width: var(--oc-vw-90);
+    height: var(--oc-vh-85);
+    max-width: var(--oc-px-1200);
+    min-width: var(--oc-px-600);
+    min-height: var(--oc-px-400);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     position: relative;
     transition: var(--transition-ui);
 }
 
 .oc .config-editor-model.maximized {
-    width: 98vw !important;
-    height: 95vh !important;
+    width: var(--oc-vw-98) !important;
+    height: var(--oc-vh-95) !important;
     max-width: none !important;
 }
 
 .oc .config-editor-model.minimized {
-    width: 70vw !important;
-    height: 70vh !important;
+    width: var(--oc-vw-70) !important;
+    height: var(--oc-vh-70) !important;
 }
 
 .oc .config-editor-body {
@@ -85,7 +85,7 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
     border: none;
     outline: none;
     resize: none;
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     line-height: 1.5;
     padding: var(--card-outer-padding);
     background: var(--bg-white);
@@ -94,7 +94,7 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
 
 /* Overrides for config-editor inline tabs — inherits .mode-tabs/.mode-tab base */
 .oc #config-mode-tabs {
-    padding: 8px 0;
+    padding: var(--oc-px-8) 0;
     background: transparent;
     border: none;
     box-shadow: none;
@@ -105,9 +105,9 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
     justify-content: center;
     align-items: center;
     gap: var(--section-gap);
-    padding: 10px 20px;
+    padding: var(--oc-px-10) var(--oc-px-20);
     background: var(--error-a12);
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     text-align: center;
 }
 
@@ -140,13 +140,13 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
 
 .oc .overwrite-config-dropdown-btn {
     width: 100%;
-    min-height: 34px;
+    min-height: var(--oc-px-34);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
+    padding: var(--oc-px-6) var(--oc-px-10);
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     line-height: 1.4;
 }
 
@@ -154,33 +154,33 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: calc(100% - 20px);
+    max-width: calc(100% - var(--oc-px-20));
     text-align: left;
 }
 
 .oc .overwrite-config-dropdown-arrow {
-    margin-left: 8px;
+    margin-left: var(--oc-px-8);
     width: 0;
     height: 0;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 4px solid var(--text-secondary);
+    border-left: var(--oc-px-4) solid transparent;
+    border-right: var(--oc-px-4) solid transparent;
+    border-top: var(--oc-px-4) solid var(--text-secondary);
     flex-shrink: 0;
 }
 
 .oc .overwrite-config-dropdown-panel {
     display: none;
     position: absolute;
-    top: calc(100% + 4px);
+    top: calc(100% + var(--oc-px-4));
     left: 0;
     right: 0;
-    max-height: 220px;
+    max-height: var(--oc-px-220);
     overflow-y: auto;
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--bg-white);
     box-shadow: var(--shadow-md);
-    z-index: 10003;
+    z-index: var(--oc-z-10003);
 }
 
 .oc .overwrite-config-dropdown.open .overwrite-config-dropdown-panel {
@@ -192,8 +192,8 @@ html[data-darkmode="true"] .oc .overwrite-banner svg circle {
     align-items: center;
     justify-content: space-between;
     gap: var(--card-grid-gap);
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border-light);
+    padding: var(--oc-px-8) var(--oc-px-10);
+    border-bottom: var(--oc-px-1) solid var(--border-light);
     background: var(--bg-white);
     color: var(--text-primary);
     cursor: pointer;
@@ -256,21 +256,21 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 13px;
+    font-size: var(--oc-px-13);
 }
 
 .oc .overwrite-config-option-state {
     flex-shrink: 0;
-    width: 16px;
-    height: 16px;
-    border: 1px solid var(--border-color);
-    border-radius: 3px;
+    width: var(--oc-px-16);
+    height: var(--oc-px-16);
+    border: var(--oc-px-1) solid var(--border-color);
+    border-radius: var(--oc-px-3);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     color: transparent;
     background: var(--bg-white);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     line-height: normal;
 }
 
@@ -292,64 +292,64 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 .oc #overwrite-upload-status-text.is-error::before {
     content: "";
     display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-right: 6px;
+    width: var(--oc-px-6);
+    height: var(--oc-px-6);
+    margin-right: var(--oc-px-6);
     border-radius: 50%;
-    vertical-align: 1px;
+    vertical-align: var(--oc-px-1);
     background: var(--error-color);
 }
 
 .oc #overwrite-add-step-info {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--oc-px-16);
 }
 
 .oc #overwrite-add-step-info .form-group label {
-    margin-top: 2px;
-    margin-bottom: 2px;
+    margin-top: var(--oc-px-2);
+    margin-bottom: var(--oc-px-2);
 }
 
 .oc .oc-sub-stepper.overwrite-add-stepper {
-    max-width: 440px;
-    margin: 0 auto 14px;
+    max-width: var(--oc-px-440);
+    margin: 0 auto var(--oc-px-14);
 }
 
 .oc #overwrite-add-model .config-upload-content {
-    padding-top: 14px;
+    padding-top: var(--oc-px-14);
 }
 
 .oc .overwrite-side {
     flex: 0 0 auto;
-    width: 240px;
+    width: var(--oc-px-240);
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
     background: var(--bg-white);
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-right: none;
     border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
 
 .oc .overwrite-side.rail {
-    width: 46px;
+    width: var(--oc-px-46);
 }
 
 /* The width steps only narrow the expanded panel. They used to outrank the rail rule
  * (four classes against three), so on a phone-sized editor body the collapsed strip
  * stayed 164px wide instead of 46px. */
 .oc .config-editor-body.oc-ce-w1 .overwrite-side:not(.rail) {
-    width: 208px;
+    width: var(--oc-px-208);
 }
 
 .oc .config-editor-body.oc-ce-w2 .overwrite-side:not(.rail) {
-    width: 184px;
+    width: var(--oc-px-184);
 }
 
 .oc .config-editor-body.oc-ce-w3 .overwrite-side:not(.rail) {
-    width: 164px;
+    width: var(--oc-px-164);
 }
 
 .oc .overwrite-side-head,
@@ -357,24 +357,24 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     display: flex;
     align-items: center;
     gap: var(--tight-gap);
-    height: 48px;
-    padding: 0 8px;
+    height: var(--oc-px-48);
+    padding: 0 var(--oc-px-8);
     box-sizing: border-box;
     background: var(--bg-gray);
 }
 
 .oc .overwrite-side-head {
-    border-bottom: 1px solid var(--border-light);
+    border-bottom: var(--oc-px-1) solid var(--border-light);
 }
 
 .oc .overwrite-side-foot {
-    border-top: 1px solid var(--border-light);
+    border-top: var(--oc-px-1) solid var(--border-light);
 }
 
 .oc .overwrite-side-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     font-weight: 600;
     color: var(--text-title);
     overflow: hidden;
@@ -384,25 +384,25 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 
 .oc .overwrite-side-count {
     flex: 0 0 auto;
-    font-size: 11px;
-    line-height: 16px;
-    padding: 0 6px;
-    border: 1px solid var(--border-light);
-    border-radius: 9px;
+    font-size: var(--oc-px-11);
+    line-height: var(--oc-px-16);
+    padding: 0 var(--oc-px-6);
+    border: var(--oc-px-1) solid var(--border-light);
+    border-radius: var(--oc-px-9);
     background: var(--bg-white);
     color: var(--text-secondary);
 }
 
 .oc .overwrite-side-foot .footer-btn {
-    height: 32px;
-    padding: 0 10px;
+    height: var(--oc-px-32);
+    padding: 0 var(--oc-px-10);
 }
 
 .oc .overwrite-side-body {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: var(--oc-px-1);
     flex: 1 1 auto;
     min-height: 0;
     padding: var(--tight-gap);
@@ -415,17 +415,17 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 }
 
 .oc .overwrite-side-body::-webkit-scrollbar {
-    width: 6px;
+    width: var(--oc-px-6);
 }
 
 .oc .overwrite-side-body::-webkit-scrollbar-track {
     background: var(--bg-gray);
-    border-radius: 3px;
+    border-radius: var(--oc-px-3);
 }
 
 .oc .overwrite-side-body::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
-    border-radius: 3px;
+    border-radius: var(--oc-px-3);
 }
 
 .oc .overwrite-side-body::-webkit-scrollbar-thumb:hover {
@@ -434,22 +434,22 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 
 .oc .overwrite-drag-line {
     position: absolute;
-    left: 4px;
+    left: var(--oc-px-4);
     width: 0;
-    height: 2px;
-    border-radius: 2px;
+    height: var(--oc-px-2);
+    border-radius: var(--oc-px-2);
     background: var(--primary-color);
     pointer-events: none;
-    z-index: 5;
+    z-index: var(--oc-z-5);
 }
 
 .oc .overwrite-item-tag {
     flex: 0 0 auto;
-    padding: 0 4px;
-    font-size: 10px;
-    line-height: 14px;
-    border: 1px solid var(--border-light);
-    border-radius: 7px;
+    padding: 0 var(--oc-px-4);
+    font-size: var(--oc-px-10);
+    line-height: var(--oc-px-14);
+    border: var(--oc-px-1) solid var(--border-light);
+    border-radius: var(--oc-px-7);
     background: var(--bg-gray);
     color: var(--text-secondary);
     white-space: nowrap;
@@ -460,7 +460,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     display: flex;
     align-items: center;
     gap: var(--tight-gap);
-    padding: 4px 6px;
+    padding: var(--oc-px-4) var(--oc-px-6);
     border-radius: var(--radius-sm);
     cursor: pointer;
     transition: background var(--transition-fast);
@@ -482,16 +482,16 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     content: "";
     position: absolute;
     left: 0;
-    top: 5px;
-    bottom: 5px;
-    width: 3px;
-    border-radius: 2px;
+    top: var(--oc-px-5);
+    bottom: var(--oc-px-5);
+    width: var(--oc-px-3);
+    border-radius: var(--oc-px-2);
     background: var(--primary-color);
 }
 
 .oc .overwrite-item.dragging {
     opacity: 0.55;
-    box-shadow: 0 6px 14px var(--overlay-bg);
+    box-shadow: 0 var(--oc-px-6) var(--oc-px-14) var(--overlay-bg);
 }
 
 .oc .overwrite-item-grip {
@@ -499,7 +499,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    width: 16px;
+    width: var(--oc-px-16);
     color: var(--text-secondary);
     opacity: 0.45;
     cursor: grab;
@@ -519,23 +519,24 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: var(--oc-px-24);
+    height: var(--oc-px-24);
     border-radius: var(--radius-sm);
     background: var(--bg-gray);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     line-height: normal;
     font-weight: 600;
     text-transform: uppercase;
 }
 
 .oc .overwrite-item-avatar.cjk {
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 500;
 }
 
-.oc .overwrite-item-tag.builtin {
+.oc .overwrite-item-tag.builtin,
+.oc .overwrite-item-tag.dedicated {
     border-color: transparent;
     background: var(--primary-a30);
     color: var(--primary-color);
@@ -544,7 +545,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 .oc .overwrite-item-main {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--oc-px-2);
     flex: 1 1 auto;
     min-width: 0;
 }
@@ -560,7 +561,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 .oc .overwrite-item-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 600;
     color: var(--text-primary);
     overflow: hidden;
@@ -571,7 +572,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 .oc .overwrite-item-sub {
     flex: 0 1 auto;
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--oc-px-11);
     color: var(--text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -589,7 +590,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 
 .oc .overwrite-item.unconfigured .overwrite-item-avatar {
     background: transparent;
-    border: 1px dashed var(--border-color);
+    border: var(--oc-px-1) dashed var(--border-color);
 }
 
 .oc .overwrite-item.unconfigured .overwrite-item-extra {
@@ -605,7 +606,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 .oc .overwrite-item-actions {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--oc-px-2);
     flex: 0 0 auto;
     opacity: 0.7;
     transition: opacity var(--transition-fast);
@@ -617,16 +618,16 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 }
 
 .oc .overwrite-item-actions .icon-btn {
-    width: 18px !important;
-    height: 18px !important;
-    min-width: 18px !important;
+    width: var(--oc-px-18) !important;
+    height: var(--oc-px-18) !important;
+    min-width: var(--oc-px-18) !important;
     border: none;
     background: transparent;
 }
 
 .oc .overwrite-item-actions .icon-btn svg {
-    width: 11px !important;
-    height: 11px !important;
+    width: var(--oc-px-11) !important;
+    height: var(--oc-px-11) !important;
 }
 
 .oc .overwrite-side.rail .overwrite-side-title,
@@ -638,11 +639,11 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 
 .oc .overwrite-side.rail .overwrite-side-head {
     justify-content: center;
-    padding: 0 4px;
+    padding: 0 var(--oc-px-4);
 }
 
 .oc .overwrite-side.rail .overwrite-side-foot {
-    padding: 0 8px;
+    padding: 0 var(--oc-px-8);
 }
 
 .oc .overwrite-side.rail .overwrite-side-foot .footer-btn {
@@ -655,7 +656,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 
 .oc .overwrite-side.rail .overwrite-item {
     justify-content: center;
-    padding: 4px 0;
+    padding: var(--oc-px-4) 0;
 }
 
 .oc .overwrite-side.rail .overwrite-item-grip {
@@ -682,8 +683,8 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
 .oc .oc-switch {
     position: relative;
     display: inline-block;
-    width: 36px;
-    height: 20px;
+    width: var(--oc-px-36);
+    height: var(--oc-px-20);
     vertical-align: middle;
     font-size: 0;
     line-height: 0;
@@ -700,7 +701,7 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     top: 0;
     left: 0;
     cursor: pointer;
-    z-index: 1;
+    z-index: var(--oc-z-1);
 }
 
 .oc .oc-switch-slider {
@@ -708,26 +709,26 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     cursor: pointer;
     top: 0; left: 0; right: 0; bottom: 0;
     background-color: var(--switch-off-bg);
-    border-radius: 20px;
-    transition: background-color 160ms var(--ease-standard), border-color 160ms var(--ease-standard);
+    border-radius: var(--oc-px-20);
+    transition: background-color var(--oc-ms-160) var(--ease-standard), border-color var(--oc-ms-160) var(--ease-standard);
 }
 
 .oc .oc-switch-slider:before {
     position: absolute;
     content: "";
-    height: 16px; width: 16px;
-    left: 2px; bottom: 2px;
+    height: var(--oc-px-16); width: var(--oc-px-16);
+    left: var(--oc-px-2); bottom: var(--oc-px-2);
     background-color: var(--switch-knob-bg);
     border-radius: 50%;
-    transition: transform 160ms var(--ease-standard);
+    transition: transform var(--oc-ms-160) var(--ease-standard);
 }
 
 .oc .oc-switch input:checked + .oc-switch-slider {
-    background-color: var(--primary-color, #2196F3);
+    background-color: var(--primary-color, var(--oc-color-2196f3));
 }
 
 .oc .oc-switch input:checked + .oc-switch-slider:before {
-    transform: translateX(16px);
+    transform: translateX(var(--oc-px-16));
 }
 
 /* ==========================================================================
@@ -735,10 +736,10 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
  * ========================================================================== */
 @media (max-width: 768px) {
     /* config_edit.htm */
-    .oc .config-editor-model { width: 95vw; height: 80vh; min-width: 320px; }
-    .oc .overwrite-side.rail { width: 42px; }
+    .oc .config-editor-model { width: var(--oc-vw-95); height: var(--oc-vh-80); min-width: var(--oc-px-320); }
+    .oc .overwrite-side.rail { width: var(--oc-px-42); }
     .oc .overwrite-side-head,
-        .oc .overwrite-side-foot { height: 44px; }
+        .oc .overwrite-side-foot { height: var(--oc-px-44); }
 }
 
 @media (hover: none) {
@@ -746,12 +747,12 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
             opacity: 1;
         }
     .oc .overwrite-item-actions .icon-btn {
-            width: 22px !important;
-            height: 22px !important;
-            min-width: 22px !important;
+            width: var(--oc-px-22) !important;
+            height: var(--oc-px-22) !important;
+            min-width: var(--oc-px-22) !important;
         }
     .oc .overwrite-item-actions .icon-btn svg {
-            width: 13px !important;
-            height: 13px !important;
+            width: var(--oc-px-13) !important;
+            height: var(--oc-px-13) !important;
         }
 }

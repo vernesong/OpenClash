@@ -172,7 +172,7 @@ sys_dns_append()
 PROXY_GROUPS=$(OC_CONFIG_FILE="$CONFIG_FILE" ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
    Value = YAML.load_file_cached(ENV['OC_CONFIG_FILE'], '/tmp/yaml_change_marshal') rescue nil
    if Value.is_a?(Hash) && Value['proxy-groups'].is_a?(Array)
-      Value['proxy-groups'].each { |x| puts x['name'] if x.key?('name') }
+      Value['proxy-groups'].each { |x| puts x['name'] if x.is_a?(Hash) && x.key?('name') }
    end
 " 2>/dev/null)
 
@@ -352,6 +352,11 @@ rescue
    nil
 end
 
+def ensure_mapping(hash, key)
+   hash[key] = {} unless hash[key].is_a?(Hash)
+   hash[key]
+end
+
 def merge_list_from_file(dns_hash, key, file_path)
    return unless File.exist?(file_path)
    lines = File.readlines(file_path).map { |l| l.gsub(/#.*$/, '').strip }.reject(&:empty?)
@@ -498,7 +503,7 @@ begin
    custom_host = ENV['OC_custom_host'].to_s == '1'
    enable_redirect_dns = ENV['OC_enable_redirect_dns'].to_s
 
-   Value['dns'] ||= {}
+   ensure_mapping(Value, 'dns')
    threads = []
 
    threads << YAML::Inline.new do
@@ -547,9 +552,9 @@ begin
          Value['unified-delay'] = true if unified_delay
          Value['find-process-mode'] = find_process_mode if find_process_mode != '0'
 
-         (Value['experimental'] ||= {})['quic-go-disable-gso'] = true if quic_gso
+         ensure_mapping(Value, 'experimental')['quic-go-disable-gso'] = true if quic_gso
          if cors_origin
-            (Value['external-controller-cors'] ||= {})['allow-origins'] = [cors_origin]
+            ensure_mapping(Value, 'external-controller-cors')['allow-origins'] = [cors_origin]
             Value['external-controller-cors']['allow-private-network'] = true
          end
 
@@ -560,10 +565,10 @@ begin
          end
 
          if smart_collect
-            (Value['profile'] ||= {})['smart-collector-size'] = smart_collect_size.to_f
+            ensure_mapping(Value, 'profile')['smart-collector-size'] = smart_collect_size.to_f
          end
 
-         Value['geox-url'] ||= {}
+         ensure_mapping(Value, 'geox-url')
          if geo_custom_url != '0'
             Value['geox-url']['mmdb'] = geo_custom_url
          end
@@ -604,11 +609,15 @@ begin
             sniffer_config['force-dns-mapping'] = true if fake_ip_mode == 'redir-host'
             sniffer_config['parse-pure-ip'] = true if sniffer_parse_pure_ip
             Value['sniffer'] = sniffer_config
-            if append_sniffer_config && (custom_sniffer = safe_load_yaml('/etc/openclash/custom/openclash_custom_sniffer.yaml'))
-               Value['sniffer'].merge!(custom_sniffer['sniffer']) if custom_sniffer && custom_sniffer['sniffer']
+            if append_sniffer_config && (custom_sniffer = safe_load_yaml('/etc/openclash/custom/openclash_custom_sniffer.yaml')) && custom_sniffer.is_a?(Hash) && custom_sniffer['sniffer'].is_a?(Hash)
+               Value['sniffer'].merge!(custom_sniffer['sniffer'])
             end
-         else
-            Value['sniffer']['enable'] = false if Value.key?('sniffer')
+         elsif Value.key?('sniffer')
+            if Value['sniffer'].is_a?(Hash)
+               Value['sniffer']['enable'] = false
+            else
+               Value['sniffer'] = {'enable' => false}
+            end
          end
 
          if en_mode_tun != '0' || ['2', '3'].include?(ipv6_mode)
@@ -625,7 +634,7 @@ begin
          end
 
          Value.delete('iptables')
-         (Value['profile'] ||= {})['store-selected'] = true
+         ensure_mapping(Value, 'profile')['store-selected'] = true
          Value['profile']['store-fake-ip'] = true if store_fake_ip
          Value.delete('ebpf')
 
@@ -636,7 +645,7 @@ begin
          end
          Value.delete('auto-redir')
 
-         (Value['ntp'] ||= {})['enable'] = true
+         ensure_mapping(Value, 'ntp')['enable'] = true
          Value['ntp']['server'] = 'time.apple.com' if !Value['ntp'].key?('server')
          Value['ntp']['port'] = 123 if !Value['ntp'].key?('port')
          Value['ntp']['interval'] = 30 if !Value['ntp'].key?('interval')
@@ -842,9 +851,9 @@ begin
             if (hosts_content = safe_load_yaml('/etc/openclash/custom/openclash_custom_hosts.list')) && !hosts_content.empty?
                Value['dns']['use-hosts'] = true
                if hosts_content.is_a?(Hash) && hosts_content.key?('hosts')
-                  (Value['hosts'] ||= {}).merge!(hosts_content['hosts'])
+                  ensure_mapping(Value, 'hosts').merge!(hosts_content['hosts'])
                else
-                  (Value['hosts'] ||= {}).merge!(hosts_content)
+                  ensure_mapping(Value, 'hosts').merge!(hosts_content)
                end
                YAML.LOG_WARN('You May Need to Turn off The Rebinding Protection Option of Dnsmasq When Hosts Has Set a Reserved Address...')
             end
@@ -872,7 +881,7 @@ begin
 
       # Built-in hosts for common OpenWrt router hostnames, resolve to router LAN IP
       begin
-         Value['hosts'] ||= {}
+         ensure_mapping(Value, 'hosts')
          builtin_hosts = {
             'openwrt.lan' => 'lan',
             'immortalwrt.lan' => 'lan',
@@ -977,7 +986,7 @@ begin
    end
 rescue Exception => e
    YAML.LOG_ERROR('Config File Overwrite Failed,【%s】' % [e.message])
-ensure
+else
    begin
       YAML.dump(Value, config_file)
       YAML.cache_write(config_file, Value, '/tmp/yaml_change_marshal')

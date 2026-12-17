@@ -3435,7 +3435,7 @@ var ocLang = window.ocLang || '';
     }
 
     function acEscape(s) {
-        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        return ocEscapeHtml(s);
     }
 
     function acRateBucket(v) {

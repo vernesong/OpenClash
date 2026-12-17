@@ -3,10 +3,7 @@
 
 ocRegisterEditorHotkeys();
 
-var ocIcons = {
-    SVG_COMPARE: '<svg width="24" height="24"><use href="#oc-icon-compare"/></svg>',
-    SVG_RESTORE: '<svg width="24" height="24"><use href="#oc-icon-restore"/></svg>'
-};
+var ocIcons = ocEditorIcons(24);
 
 var OC_CUSTOM_OVERWRITE = 'openclash_custom_overwrite.sh';
 
@@ -684,7 +681,6 @@ var ConfigEditor = {
             var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
             var extA = [CM6.baseExtensions([], { holdRows: 150 }), themeExt, CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
             var extB = [CM6.baseExtensions([], { holdRows: 150 }), themeExt, CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];
-            var mergeDefaults = CM6.mergeDefaultConfig || {};
             if (topSearch) {
                 extA.push(topSearch);
                 extB.push(topSearch);
@@ -697,7 +693,7 @@ var ConfigEditor = {
                 }
             }));
 
-            self.editorInstance = new CM6.MergeView({
+            self.editorInstance = new CM6.MergeView(Object.assign({
                 a: {
                     doc: original,
                     extensions: extA
@@ -706,13 +702,8 @@ var ConfigEditor = {
                     doc: runtime,
                     extensions: extB
                 },
-                parent: container,
-                diffConfig: mergeDefaults.diffConfig || { scanLimit: 5000 },
-                gutter: mergeDefaults.gutter !== false,
-                revertControls: mergeDefaults.revertControls || 'b-to-a',
-                highlightChanges: self.mergeShowDifferences,
-                collapseUnchanged: mergeDefaults.collapseUnchanged || false
-            });
+                parent: container
+            }, ocMergeViewOptions({ highlightChanges: self.mergeShowDifferences })));
 
             self.mergeViewActive = true;
             window.mergeViewInstance = self.editorInstance;
@@ -1075,8 +1066,9 @@ var ConfigEditor = {
             var registered = !!self.overwriteSubInfo[name];
             var enable = typeof sub.enable !== 'undefined' ? sub.enable : 0;
             var builtin = sub.official == 1;
-            var tagText = !registered ? '<%:Unset%>' : (builtin ? '<%:Builtin%>' : '');
-            var tagClass = (registered && builtin) ? 'builtin' : '';
+            var dedicated = sub.dedicated == 1;
+            var tagText = !registered ? '<%:Unset%>' : (builtin ? '<%:Builtin%>' : (dedicated ? '<%:Dedicated%>' : ''));
+            var tagClass = registered ? (builtin ? 'builtin' : (dedicated ? 'dedicated' : '')) : '';
 
             var item = document.createElement('div');
             item.className = 'overwrite-item';
@@ -1756,12 +1748,7 @@ var ConfigEditor = {
     },
 
     escapeOverwriteHtml: function(value) {
-        return String(value === undefined || value === null ? '' : value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        return ocEscapeHtml(value);
     },
 
     renderOverwriteConfigDropdown: function(configValue, dropdownId) {
@@ -2167,8 +2154,10 @@ var ConfigEditor = {
         var tabSub = model.querySelector('#overwrite-upload-mode-subscribe');
         var subscribe = !!(tabSub && tabSub.classList.contains('active'));
         var urlInput = model.querySelector('#overwrite-subscribe-url');
+        var parsedLinks = subscribe && urlInput ? ocParseOverwriteLinks(urlInput.value) : null;
         // a local module without a file is created from the blank skeleton
-        var ready = !subscribe || !!(urlInput && ocIsHttpUrl(urlInput.value));
+        var ready = !subscribe || !!(parsedLinks && parsedLinks.links.length > 0 && parsedLinks.invalid.length === 0);
+        var invalidLink = subscribe && urlInput && urlInput.value.trim() && parsedLinks && parsedLinks.invalid.length > 0;
         var nameInput = model.querySelector('#overwrite-add-filename');
         var name = nameInput ? nameInput.value.trim() : '';
         var valid = !!name && name !== OC_CUSTOM_OVERWRITE;
@@ -2181,6 +2170,9 @@ var ConfigEditor = {
             statusText.classList.remove('is-error');
             if (model.dataset.notice) {
                 statusText.textContent = model.dataset.notice;
+                statusText.classList.add('is-error');
+            } else if (step === 'source' && invalidLink) {
+                statusText.textContent = '<%:Invalid URL format%>';
                 statusText.classList.add('is-error');
             } else if (step === 'source') {
                 statusText.textContent = subscribe ? '<%:Pick a file or paste a link%>' : '<%:Ready to add module%>';
@@ -2325,6 +2317,7 @@ var ConfigEditor = {
         var subscribeConfigDropdown = this.renderOverwriteConfigDropdown(sub.config || '', 'overwrite-subscribe-config-dropdown');
         var descValue = this.escapeOverwriteHtml(sub.desc || '');
         var nameValue = this.escapeOverwriteHtml(name || '');
+        var urlValue = this.escapeOverwriteHtml(sub.url || '');
 
         return `
             <form id="overwrite-upload-form-subscribe" class="subscribe-form">
@@ -2351,7 +2344,8 @@ var ConfigEditor = {
                 </div>
                 <div class="form-group" id="overwrite-subscribe-url-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                    <input type="text" class="form-input" name="url" id="overwrite-subscribe-url" value="${sub.url||''}">
+                    <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>'}">${urlValue}</textarea>
+                    <div class="form-help">${'<%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%>'}</div>
                 </div>
                 <div class="form-group" id="overwrite-subscribe-update-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Update Time%>'}:</label>
@@ -2454,7 +2448,8 @@ var ConfigEditor = {
                     <div id="overwrite-source-subscribe" class="oc-hidden">
                         <div class="form-group">
                             <label for="overwrite-subscribe-url">${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                            <input type="text" class="form-input" id="overwrite-subscribe-url">
+                            <textarea class="form-textarea" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>'}"></textarea>
+                            <div class="form-help">${'<%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%>'}</div>
                         </div>
                     </div>
                 </div>
@@ -2604,7 +2599,8 @@ var ConfigEditor = {
         // The link is read on demand: Next starts the download instead of typing.
         function startSubscribeDownload() {
             var url = urlInput.value.trim();
-            if (!url || !ocIsHttpUrl(url) || overlay.dataset.busy === '1') return;
+            var parsed = ocParseOverwriteLinks(url);
+            if (!url || parsed.links.length === 0 || parsed.invalid.length > 0 || overlay.dataset.busy === '1') return;
             if (!document.body.contains(ocDiv)) return;
             var seq = ++previewSeq;
             failedUrl = '';
@@ -2613,13 +2609,9 @@ var ConfigEditor = {
             bar.start('<%:Downloading...%>');
             var formData = new FormData();
             formData.append('url', url);
+            var progress = ocProgressBarUpdater(bar, '<%:Downloading...%>');
             ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_module_preview', formData, function(received, total) {
-                if (seq !== previewSeq) return;
-                if (total > 0) {
-                    bar.set('<%:Downloading...%>', received * 100 / total);
-                } else {
-                    bar.bytes('<%:Downloading...%>', received);
-                }
+                if (seq === previewSeq) progress(received, total);
             }).then(function(data) {
                 overlay.dataset.busy = '0';
                 if (seq !== previewSeq || !document.body.contains(ocDiv) || urlInput.value.trim() !== url) {
@@ -2629,8 +2621,9 @@ var ConfigEditor = {
                 }
                 if (!data || data.status !== 'success') {
                     failedUrl = url;
-                    overlay.dataset.notice = '<%:Download failed%>';
-                    bar.fail('<%:Download failed%>');
+                    var failMessage = (data && data.message) ? data.message : '<%:Download failed%>';
+                    overlay.dataset.notice = failMessage;
+                    bar.fail(failMessage);
                     setTimeout(function() { bar.hide(); }, 1500);
                     self.refreshAddWizard();
                     return;
@@ -2643,22 +2636,24 @@ var ConfigEditor = {
         }
 
         urlInput.addEventListener('input', function() {
-            var url = urlInput.value.trim();
-            if ((!nameInput.value.trim() || nameInput.dataset.auto === '1') && ocIsCompleteHttpUrl(url)) {
-                try {
-                    var candidate = url.split('?')[0].split('/').pop();
-                    if (self.isValidOverwriteModuleName(candidate)) {
-                        nameInput.value = candidate;
-                        nameInput.dataset.auto = '1';
-                    }
-                } catch (e) {}
+            var parsedLinks = ocParseOverwriteLinks(urlInput.value);
+            var firstLink = parsedLinks.links[0];
+            if ((!nameInput.value.trim() || nameInput.dataset.auto === '1') && firstLink) {
+                var candidate = ocResolveDedicatedModuleName({
+                    explicit: firstLink.name,
+                    url: firstLink.url
+                });
+                if (candidate && self.isValidOverwriteModuleName(candidate)) {
+                    nameInput.value = candidate;
+                    nameInput.dataset.auto = '1';
+                }
             }
             delete overlay.dataset.notice;
             failedUrl = '';
             self.refreshAddWizard();
         });
         urlInput.addEventListener('keydown', function(e) {
-            if (e.key === 'Enter' && !nextBtn.disabled) {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !nextBtn.disabled) {
                 e.preventDefault();
                 nextBtn.click();
             }
@@ -2745,8 +2740,9 @@ var ConfigEditor = {
                     ocAlert('<%:Please enter subscription URL%>');
                     return;
                 }
-                if (!ocIsHttpUrl(url)) {
-                    ocAlert('<%:Invalid subscription URL format, only single HTTP/HTTPS link is supported%>');
+                var parsedSubmitLinks = ocParseOverwriteLinks(url);
+                if (parsedSubmitLinks.links.length === 0 || parsedSubmitLinks.invalid.length > 0) {
+                    ocAlert('<%:Invalid URL format%>');
                     return;
                 }
             }
@@ -2793,16 +2789,18 @@ var ConfigEditor = {
                 formData.append('param', param);
                 formData.append('desc', desc);
                 bar.start('<%:Uploading...%>');
-                fetch('/cgi-bin/luci/admin/services/openclash/upload_overwrite', {
-                    method: 'POST',
-                    body: formData
-                }).then(function(r) { return r.json(); }).then(function(data) {
-                    if (data.status === 'success') {
+                ocPostFormWithProgress(
+                    '/cgi-bin/luci/admin/services/openclash/upload_overwrite',
+                    formData,
+                    ocProgressBarUpdater(bar, '<%:Uploading...%>')
+                ).then(function(res) {
+                    var data = res.data;
+                    if (data && data.status === 'success') {
                         bar.done('<%:Upload completed%>');
                         statusText.textContent = '<%:Upload successful%>';
                         openAddedModule();
                     } else {
-                        fail('<%:Upload failed:%> ' + (data.message || ''));
+                        fail('<%:Upload failed:%> ' + ((data && data.message) || ''));
                     }
                 }).catch(function() {
                     fail('<%:Upload failed:%>');
@@ -2824,13 +2822,9 @@ var ConfigEditor = {
             formData.append('update_hour', model.querySelector('#overwrite-add-update-hour').value);
             statusText.textContent = '<%:Downloading subscription content...%>';
             bar.start('<%:Downloading...%>');
-            ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData, function(received, total) {
-                if (total > 0) {
-                    bar.set('<%:Downloading...%>', received * 100 / total);
-                } else {
-                    bar.bytes('<%:Downloading...%>', received);
-                }
-            }).then(function(data) {
+            ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData,
+                ocProgressBarUpdater(bar, '<%:Downloading...%>')
+            ).then(function(data) {
                 if (!data || data.status !== 'success') {
                     bar.fail('<%:Download failed%>');
                     fail('<%:Failed to save subscription info:%> ' + ((data && data.message) || ''));
@@ -2944,7 +2938,8 @@ var ConfigEditor = {
             const url = form.querySelector('#overwrite-subscribe-url').value.trim();
             let valid = !!filename && filename !== 'openclash_custom_overwrite.sh';
             if (type === 'http') {
-                valid = valid && ocIsHttpUrl(url);
+                var parsed = ocParseOverwriteLinks(url);
+                valid = valid && parsed.links.length > 0 && parsed.invalid.length === 0;
             }
             submitBtn.disabled = !valid;
         }
@@ -2984,8 +2979,9 @@ var ConfigEditor = {
                     ocAlert('<%:Please enter subscription URL%>');
                     return;
                 }
-                if (!ocIsHttpUrl(url)) {
-                    ocAlert('<%:Invalid subscription URL format, only single HTTP/HTTPS link is supported%>');
+                var parsedEditLinks = ocParseOverwriteLinks(url);
+                if (parsedEditLinks.links.length === 0 || parsedEditLinks.invalid.length > 0) {
+                    ocAlert('<%:Invalid URL format%>');
                     return;
                 }
             }
@@ -3018,15 +3014,15 @@ var ConfigEditor = {
                 form.querySelector('#overwrite-progress-text')
             );
             var statusText = model.querySelector('#overwrite-edit-status-text');
+            var progress = null;
             if (type === 'http') {
                 statusText.textContent = '<%:Downloading subscription content...%>';
                 editBar.start('<%:Downloading...%>');
+                formData.append('stream', '1');
+                progress = ocProgressBarUpdater(editBar, '<%:Downloading...%>');
             }
-            fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
-                method: 'POST',
-                body: formData
-            }).then(r=>r.json()).then(function(data){
-                if (data.status === 'success') {
+            ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData, progress).then(function(data) {
+                if (data && data.status === 'success') {
                     if (type === 'http') {
                         editBar.done('<%:Download completed%>');
                         statusText.textContent = '<%:Subscription saved successfully%>';
@@ -3035,11 +3031,9 @@ var ConfigEditor = {
                     }
                     setTimeout(function() {
                         document.body.removeChild(ocDiv);
-
                         if (newName !== name) {
                             self.currentConfigFile = '/etc/openclash/overwrite/' + newName;
                         }
-
                         self.loadOverwriteFiles();
                         setTimeout(function() {
                             self.loadConfigContent();
@@ -3048,23 +3042,15 @@ var ConfigEditor = {
                                 configNameElement.textContent = self.formatDisplayName(self.currentConfigFile);
                             }
                         }, 300);
-
                     }, 800);
                 } else {
                     if (type === 'http') {
                         editBar.fail('<%:Download failed%>');
                         setTimeout(function() { editBar.hide(); }, 1500);
                     }
-                    statusText.textContent = '<%:Failed to save subscription info:%> ' + (data.message || '');
+                    statusText.textContent = '<%:Failed to save subscription info:%> ' + ((data && data.message) || '');
                     validateEditOverwriteForm();
                 }
-            }).catch(function() {
-                if (type === 'http') {
-                    editBar.fail('<%:Download failed%>');
-                    setTimeout(function() { editBar.hide(); }, 1500);
-                }
-                statusText.textContent = '<%:Failed to save subscription info:%>';
-                validateEditOverwriteForm();
             });
         };
     },

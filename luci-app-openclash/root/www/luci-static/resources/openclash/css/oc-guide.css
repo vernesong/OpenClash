@@ -7,34 +7,34 @@
  * shadow below, so the rounded hole stays free of corner gaps */
 .oc .guide-tour-mask {
     position: fixed;
-    z-index: 20000;
+    z-index: var(--oc-z-20000);
     background: transparent;
-    transition: opacity 180ms var(--ease-standard);
+    transition: opacity var(--oc-ms-180) var(--ease-standard);
 }
 
 .oc.guide-tour.full-dim .guide-tour-mask {
-    background: var(--overlay-bg, rgba(15, 23, 42, 0.5));
+    background: var(--overlay-bg, var(--oc-color-rgba-15-23-42-0-5));
 }
 
 .oc .guide-spot {
     position: fixed;
-    z-index: 20001;
-    border-radius: 10px;
-    box-shadow: 0 0 0 3px var(--primary-color), 0 0 0 9999px var(--overlay-bg, rgba(15, 23, 42, 0.5));
+    z-index: var(--oc-z-20001);
+    border-radius: var(--oc-px-10);
+    box-shadow: 0 0 0 var(--oc-px-3) var(--primary-color), 0 0 0 var(--oc-px-9999) var(--overlay-bg, var(--oc-color-rgba-15-23-42-0-5));
     pointer-events: none;
-    transition: top 220ms var(--ease-standard), left 220ms var(--ease-standard), width 220ms var(--ease-standard), height 220ms var(--ease-standard), opacity 180ms var(--ease-standard);
+    transition: top var(--oc-ms-220) var(--ease-standard), left var(--oc-ms-220) var(--ease-standard), width var(--oc-ms-220) var(--ease-standard), height var(--oc-ms-220) var(--ease-standard), opacity var(--oc-ms-180) var(--ease-standard);
 }
 
 .oc .guide-spot::after {
     content: '';
     position: absolute;
-    top: -7px;
-    right: -7px;
-    bottom: -7px;
-    left: -7px;
-    border: 3px solid var(--primary-a50);
-    border-radius: 14px;
-    animation: guide-spot-pulse 1.8s ease-out 3;
+    top: var(--oc-px-neg-7);
+    right: var(--oc-px-neg-7);
+    bottom: var(--oc-px-neg-7);
+    left: var(--oc-px-neg-7);
+    border: var(--oc-px-3) solid var(--primary-a50);
+    border-radius: var(--oc-px-14);
+    animation: guide-spot-pulse var(--oc-s-1-8) ease-out 3;
 }
 
 @keyframes guide-spot-pulse {
@@ -45,7 +45,7 @@
 
 /* the dialog already dims the page, and its content must stay above the spotlight shadow */
 .oc.guide-tour.dialog .guide-spot {
-    box-shadow: 0 0 0 3px var(--primary-color);
+    box-shadow: 0 0 0 var(--oc-px-3) var(--primary-color);
 }
 
 .oc .guide-spot.hidden {
@@ -97,20 +97,20 @@
 .oc.guide-tour.closing .guide-spot,
 .oc.guide-tour.closing .guide-pop {
     opacity: 0;
-    transition: opacity 180ms var(--ease-standard);
+    transition: opacity var(--oc-ms-180) var(--ease-standard);
 }
 
 .oc .guide-pop {
     position: fixed;
-    z-index: 20002;
-    width: 390px;
-    max-width: calc(100vw - 24px);
-    padding: 16px;
-    border: 1px solid var(--border-light);
+    z-index: var(--oc-z-20002);
+    width: var(--oc-px-390);
+    max-width: calc(var(--oc-vw-100) - var(--oc-px-24));
+    padding: var(--oc-px-16);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-lg);
     background: var(--bg-white);
-    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.34);
-    transition: opacity 180ms var(--ease-standard);
+    box-shadow: 0 var(--oc-px-18) var(--oc-px-40) var(--oc-color-rgba-15-23-42-0-34);
+    transition: opacity var(--oc-ms-180) var(--ease-standard);
 }
 
 /* the step copy is read in three levels and each level gets one kind of frame: the lead is a strip
@@ -118,14 +118,14 @@
  * One container per level (NN/g: add borders or backgrounds sparingly), so a long step on a phone
  * never turns into a stack of frames */
 .oc .guide-pop-body > p:first-of-type:not(.guide-sub):not(.guide-wait):not(.guide-tip):not(.guide-info):not(.guide-careful):not(.guide-note) {
-    margin: 0 0 10px;
-    padding: 0 0 0 9px;
+    margin: 0 0 var(--oc-px-10);
+    padding: 0 0 0 var(--oc-px-9);
     border: 0;
-    border-left: 3px solid var(--primary-color);
+    border-left: var(--oc-px-3) solid var(--primary-color);
     border-radius: 0;
     background: none;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 600;
     line-height: 1.6;
 }
@@ -136,25 +136,25 @@
 }
 
 .oc .guide-pop-body p {
-    margin: 0 0 6px;
+    margin: 0 0 var(--oc-px-6);
 }
 
 /* a term row is one "name: explanation" pair; a heading over a list is not a term row */
 .oc .guide-pop-body > p:not(:first-of-type):not(.guide-sub):not(.guide-tip):not(.guide-info):not(.guide-careful):not(.guide-note):not(.guide-wait) {
-    margin: 6px 0 0;
-    padding: 5px 10px;
-    border: 1px solid var(--border-light);
-    border-radius: 8px;
+    margin: var(--oc-px-6) 0 0;
+    padding: var(--oc-px-5) var(--oc-px-10);
+    border: var(--oc-px-1) solid var(--border-light);
+    border-radius: var(--oc-px-8);
     background: none;
 }
 
 .oc .guide-pop-body .guide-sub {
-    margin: 12px 0 0;
-    padding: 0 2px;
+    margin: var(--oc-px-12) 0 0;
+    padding: 0 var(--oc-px-2);
     border: 0;
     background: none;
     color: var(--text-primary);
-    font-size: 12.5px;
+    font-size: var(--oc-px-12-5);
     font-weight: 600;
     line-height: 1.5;
 }
@@ -183,11 +183,11 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 }
 
 .oc .guide-pop-body code {
-    padding: 1px 6px;
-    border-radius: 5px;
+    padding: var(--oc-px-1) var(--oc-px-6);
+    border-radius: var(--oc-px-5);
     background: var(--primary-a10);
     color: var(--primary-color);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
 }
 
 /* the run of copy a trailing tag belongs to, glued by js so the tag never starts a line on its own */
@@ -198,17 +198,17 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 /* a tag is a quiet label on the fact it belongs to, not another frame */
 .oc .guide-pop-body .guide-tag {
     display: inline-block;
-    margin-left: 6px;
-    padding: 0 5px;
+    margin-left: var(--oc-px-6);
+    padding: 0 var(--oc-px-5);
     border: 0;
-    border-radius: 4px;
-    font-size: 10px;
+    border-radius: var(--oc-px-4);
+    font-size: var(--oc-px-10);
     font-weight: 600;
-    line-height: 15px;
-    letter-spacing: 0.02em;
+    line-height: var(--oc-px-15);
+    letter-spacing: var(--oc-em-0-02);
     /* middle lands a 15px label 2px under the glyph centre of the 13px line, the nudge puts it back */
     vertical-align: middle;
-    transform: translateY(-2px);
+    transform: translateY(var(--oc-px-neg-2));
     white-space: nowrap;
 }
 
@@ -218,18 +218,18 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 }
 
 .oc .guide-pop-body .guide-tag.opt {
-    background: rgba(100, 116, 139, 0.16);
-    color: #475569;
+    background: var(--oc-color-rgba-100-116-139-0-16);
+    color: var(--oc-color-475569);
 }
 
 .oc .guide-pop-body .guide-tag.rec {
-    background: rgba(16, 185, 129, 0.16);
-    color: #047857;
+    background: var(--oc-color-rgba-16-185-129-0-16);
+    color: var(--oc-color-047857);
 }
 
 .oc .guide-pop-body .guide-tag.care {
-    background: rgba(245, 158, 11, 0.2);
-    color: #b45309;
+    background: var(--oc-color-rgba-245-158-11-0-2);
+    color: var(--oc-color-b45309);
 }
 
 /* an aside is one small paragraph behind a hairline: a tip explains a consequence, an info states a
@@ -238,50 +238,50 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 .oc .guide-pop-body .guide-tip,
 .oc .guide-pop-body .guide-info,
 .oc .guide-pop-body .guide-careful {
-    margin: 8px 0 0;
-    padding: 0 0 0 8px;
+    margin: var(--oc-px-8) 0 0;
+    padding: 0 0 0 var(--oc-px-8);
     border: 0;
-    border-left: 2px solid var(--border-light);
+    border-left: var(--oc-px-2) solid var(--border-light);
     border-radius: 0;
     background: none;
-    font-size: 11.5px;
+    font-size: var(--oc-px-11-5);
     line-height: 1.6;
     color: var(--text-secondary);
 }
 
 /* a state line (current config, run state, mode in use) is meta type like the asides, not body copy */
 .oc .guide-pop-body > .guide-note:not(.oc-hidden) {
-    margin: 8px 0 0;
-    padding: 0 0 0 8px;
+    margin: var(--oc-px-8) 0 0;
+    padding: 0 0 0 var(--oc-px-8);
     border: 0;
-    border-left: 2px solid var(--border-light);
+    border-left: var(--oc-px-2) solid var(--border-light);
     border-radius: 0;
     background: none;
-    font-size: 11.5px;
+    font-size: var(--oc-px-11-5);
     line-height: 1.6;
 }
 
 .oc .guide-pop-body .guide-tip {
-    border-left-color: rgba(16, 185, 129, 0.65);
+    border-left-color: var(--oc-color-rgba-16-185-129-0-65);
 }
 
 .oc .guide-pop-body .guide-info {
-    border-left-color: rgba(99, 102, 241, 0.5);
+    border-left-color: var(--oc-color-rgba-99-102-241-0-5);
 }
 
 .oc .guide-pop-body .guide-careful {
-    border-left-color: #f59e0b;
-    color: #b45309;
+    border-left-color: var(--oc-color-f59e0b);
+    color: var(--oc-color-b45309);
 }
 
 /* the facts of a step share one outline, the rows are told apart by a hairline: a list of five
  * buttons then reads as one block instead of five loose lines */
 .oc .guide-pop-body ol,
 .oc .guide-pop-body ul {
-    margin: 2px 0 6px;
-    padding: 4px 10px 4px 24px;
-    border: 1px solid var(--border-light);
-    border-radius: 8px;
+    margin: var(--oc-px-2) 0 var(--oc-px-6);
+    padding: var(--oc-px-4) var(--oc-px-10) var(--oc-px-4) var(--oc-px-24);
+    border: var(--oc-px-1) solid var(--border-light);
+    border-radius: var(--oc-px-8);
     background: none;
 }
 
@@ -304,11 +304,11 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 
 .oc .guide-pop-body li {
     margin: 0;
-    padding: 4px 0;
+    padding: var(--oc-px-4) 0;
 }
 
 .oc .guide-pop-body li + li {
-    border-top: 1px solid var(--border-light);
+    border-top: var(--oc-px-1) solid var(--border-light);
 }
 
 /* the three-task opening of the tour counts its rows instead of marking them with a bullet. The badge
@@ -317,13 +317,13 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 .oc .guide-pop-body ol.guide-steps {
     list-style: none;
     counter-reset: guide-step;
-    margin: 2px 0 6px;
-    padding: 4px 10px;
+    margin: var(--oc-px-2) 0 var(--oc-px-6);
+    padding: var(--oc-px-4) var(--oc-px-10);
 }
 
 .oc .guide-pop-body ol.guide-steps li {
     position: relative;
-    padding: 6px 0 6px 25px;
+    padding: var(--oc-px-6) 0 var(--oc-px-6) var(--oc-px-25);
     counter-increment: guide-step;
     /* the shared ol rule puts a decimal marker on every item, the badge already counts the rows */
     list-style: none;
@@ -335,32 +335,32 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     left: 0;
     /* 6px row padding plus 2.2px, the gap that centres a 17px badge on the 21.45px line box of the
      * 13px body: the body size is the same at every width, so a px offset is safe here */
-    top: 8px;
-    width: 17px;
-    height: 17px;
+    top: var(--oc-px-8);
+    width: var(--oc-px-17);
+    height: var(--oc-px-17);
     border-radius: 50%;
     background: var(--primary-a10);
     color: var(--primary-color);
-    font-size: 10.5px;
+    font-size: var(--oc-px-10-5);
     font-weight: 600;
-    line-height: 17px;
+    line-height: var(--oc-px-17);
     text-align: center;
 }
 
 .oc .guide-pop-body code {
-    padding: 1px 4px;
-    border-radius: 4px;
+    padding: var(--oc-px-1) var(--oc-px-4);
+    border-radius: var(--oc-px-4);
     background: var(--bg-gray);
 }
 
 .oc .guide-pop-foot {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--oc-px-8);
     flex-wrap: wrap;
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px solid var(--border-light);
+    margin-top: var(--oc-px-12);
+    padding-top: var(--oc-px-10);
+    border-top: var(--oc-px-1) solid var(--border-light);
 }
 
 .oc .guide-actions {
@@ -368,19 +368,19 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     flex: 0 1 auto;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--oc-px-8);
     max-width: 100%;
     margin-left: auto;
 }
 
 .oc .guide-pop.compact {
-    padding: 8px 10px;
+    padding: var(--oc-px-8) var(--oc-px-10);
 }
 
 /* a callout that is narrow on its own (a side placement on a wide screen, or any phone) stacks its
  * footer and centres the buttons */
 .oc .guide-pop.narrow .guide-pop-foot {
-    gap: 6px;
+    gap: var(--oc-px-6);
     justify-content: center;
 }
 
@@ -388,36 +388,36 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     flex: 1 0 100%;
     flex-wrap: nowrap;
     justify-content: center;
-    gap: 6px;
+    gap: var(--oc-px-6);
     margin-left: 0;
 }
 
 .oc .guide-pop.narrow .guide-pop-foot .guide-actions .btn {
     flex: 1 1 auto;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 var(--oc-px-8);
 }
 
 /* compact only trades vertical room for the callout, the progress bar keeps its size: it moves in
  * with the smaller padding instead */
 .oc .guide-pop.compact .guide-pop-head {
-    margin-bottom: 4px;
+    margin-bottom: var(--oc-px-4);
 }
 
 .oc .guide-pop.compact .guide-progress {
-    top: 2px;
-    left: 10px;
-    right: 10px;
+    top: var(--oc-px-2);
+    left: var(--oc-px-10);
+    right: var(--oc-px-10);
 }
 
 .oc .guide-pop.compact .guide-pop-foot {
-    margin-top: 4px;
-    padding-top: 4px;
-    gap: 6px;
+    margin-top: var(--oc-px-4);
+    padding-top: var(--oc-px-4);
+    gap: var(--oc-px-6);
 }
 
 .oc .guide-pop.compact .guide-actions {
-    gap: 6px;
+    gap: var(--oc-px-6);
 }
 
 .oc .guide-pop.compact .guide-pop-body {
@@ -426,7 +426,7 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 
 .oc .guide-pop.compact .guide-note,
 .oc .guide-pop.compact .guide-wait {
-    margin-top: 4px;
+    margin-top: var(--oc-px-4);
 }
 
 .oc .guide-pop.compact .guide-pop-section {
@@ -436,29 +436,29 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 /* between two steps of the same group the callout follows the ring over, while the first
  * placement of a step stays instant (that is the no-anim state) */
 .oc.guide-tour:not(.no-anim) .guide-pop {
-    transition: top 220ms var(--ease-standard), left 220ms var(--ease-standard), opacity 180ms var(--ease-standard);
+    transition: top var(--oc-ms-220) var(--ease-standard), left var(--oc-ms-220) var(--ease-standard), opacity var(--oc-ms-180) var(--ease-standard);
 }
 
 .oc .guide-pop.wide,
 .oc .guide-pop.long-tour {
-    width: 530px;
+    width: var(--oc-px-530);
 }
 
 .oc .guide-pop.from-next {
-    animation: guide-pop-in-next 0.24s ease;
+    animation: guide-pop-in-next var(--oc-s-0-24) ease;
 }
 
 .oc .guide-pop.from-prev {
-    animation: guide-pop-in-prev 0.24s ease;
+    animation: guide-pop-in-prev var(--oc-s-0-24) ease;
 }
 
 @keyframes guide-pop-in-next {
-    from { opacity: 0; translate: 0 7px; }
+    from { opacity: 0; translate: 0 var(--oc-px-7); }
     to { opacity: 1; translate: 0 0; }
 }
 
 @keyframes guide-pop-in-prev {
-    from { opacity: 0; translate: 0 -7px; }
+    from { opacity: 0; translate: 0 var(--oc-px-neg-7); }
     to { opacity: 1; translate: 0 0; }
 }
 
@@ -471,10 +471,10 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 .oc .guide-pop .guide-arrow {
     position: absolute;
     /* keeps a freshly rebuilt arrow off the title until the script places it */
-    top: -6px;
-    left: 32px;
-    width: 12px;
-    height: 12px;
+    top: var(--oc-px-neg-6);
+    left: var(--oc-px-32);
+    width: var(--oc-px-12);
+    height: var(--oc-px-12);
     background: var(--bg-white);
     transform: rotate(45deg);
 }
@@ -484,16 +484,16 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 .oc .guide-pop-head {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
-    margin-bottom: 10px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--border-light);
+    gap: var(--oc-px-8);
+    margin-bottom: var(--oc-px-10);
+    padding-bottom: var(--oc-px-8);
+    border-bottom: var(--oc-px-1) solid var(--border-light);
 }
 
 .oc .guide-pop-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 14.5px;
+    font-size: var(--oc-px-14-5);
     font-weight: 600;
     line-height: 1.35;
     color: var(--text-primary);
@@ -502,18 +502,18 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 .oc .guide-pop-meta {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--oc-px-6);
     flex: 0 0 auto;
     /* a wrapped title drops the two badges to a row of their own, still at the right edge */
     margin-left: auto;
-    margin-top: 1px;
+    margin-top: var(--oc-px-1);
 }
 
 .oc .guide-pop-section,
 .oc .guide-pop-count {
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 10.5px;
+    padding: var(--oc-px-2) var(--oc-px-6);
+    border-radius: var(--oc-px-4);
+    font-size: var(--oc-px-10-5);
     font-weight: 600;
     line-height: 1.45;
     white-space: nowrap;
@@ -522,18 +522,18 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 /* a neutral badge: --bg-gray turns blue on the dark theme, so the tint is spelled out here to keep the
  * counter and an ungrouped section label grey in both themes */
 .oc .guide-pop-section {
-    background: rgba(148, 163, 184, 0.18);
+    background: var(--oc-color-rgba-148-163-184-0-18);
     color: var(--text-secondary);
 }
 
 .oc .guide-pop-count {
-    background: rgba(148, 163, 184, 0.18);
+    background: var(--oc-color-rgba-148-163-184-0-18);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }
 
 .oc .guide-pop-body {
-    max-height: 52vh;
+    max-height: var(--oc-vh-52);
     /* a long step scrolls its own text area, so the space for that bar is reserved up front: the copy
      * keeps the width it was measured with and never ends up under the scrollbar. The bar itself is
      * thin, and long words wrap instead of asking for a sideways scroll */
@@ -543,14 +543,14 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) transparent;
     overflow-wrap: break-word;
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     line-height: 1.65;
     color: var(--text-secondary);
     text-align: left;
 }
 
 .oc .guide-pop-body::-webkit-scrollbar {
-    width: 6px;
+    width: var(--oc-px-6);
 }
 
 .oc .guide-pop-body::-webkit-scrollbar-track {
@@ -558,7 +558,7 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 }
 
 .oc .guide-pop-body::-webkit-scrollbar-thumb {
-    border-radius: 999px;
+    border-radius: var(--oc-px-999);
     background: var(--scrollbar-thumb);
 }
 
@@ -571,10 +571,10 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
-    height: 30px;
-    padding: 0 10px;
+    height: var(--oc-px-30);
+    padding: 0 var(--oc-px-10);
     border-radius: var(--radius-sm);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     font-weight: 500;
     line-height: 1.2;
     white-space: normal;
@@ -584,7 +584,7 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 
 .oc .guide-pop-foot .cancel-btn,
 .oc .guide-pop-foot .guide-skip {
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     background: var(--bg-white);
     color: var(--text-secondary);
 }
@@ -596,14 +596,14 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 }
 
 .oc .guide-pop-foot .upload-btn {
-    border: 1px solid var(--primary-color);
+    border: var(--oc-px-1) solid var(--primary-color);
     background: var(--primary-color);
     color: var(--text-on-primary);
 }
 
 .oc .guide-pop-foot .upload-btn:hover:not(:disabled) {
-    border-color: var(--btn-primary-hover, #2563eb);
-    background: var(--btn-primary-hover, #2563eb);
+    border-color: var(--btn-primary-hover, var(--oc-color-2563eb));
+    background: var(--btn-primary-hover, var(--oc-color-2563eb));
 }
 
 .oc .guide-pop-foot .btn:disabled {
@@ -612,14 +612,14 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 }
 
 .oc .guide-note code {
-    padding: 1px 4px;
-    border-radius: 4px;
+    padding: var(--oc-px-1) var(--oc-px-4);
+    border-radius: var(--oc-px-4);
     background: var(--bg-gray);
 }
 
 .oc .guide-note {
-    margin: 10px 0 0;
-    font-size: 12px;
+    margin: var(--oc-px-10) 0 0;
+    font-size: var(--oc-px-12);
     color: var(--text-secondary);
 }
 
@@ -628,12 +628,12 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
  * the pointer, and the tooltip of each button names the step */
 .oc .guide-pop .guide-progress {
     position: absolute;
-    top: 4px;
-    left: 16px;
-    right: 16px;
-    height: 4px;
+    top: var(--oc-px-4);
+    left: var(--oc-px-16);
+    right: var(--oc-px-16);
+    height: var(--oc-px-4);
     display: flex;
-    gap: 4px;
+    gap: var(--oc-px-4);
 }
 
 .oc .guide-pop .guide-progress button {
@@ -643,10 +643,10 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     height: 100%;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--oc-px-999);
     background: var(--bg-gray);
     cursor: pointer;
-    transition: flex-grow 220ms var(--ease-standard), background-color 220ms var(--ease-standard);
+    transition: flex-grow var(--oc-ms-220) var(--ease-standard), background-color var(--oc-ms-220) var(--ease-standard);
 }
 
 .oc .guide-pop .guide-progress button::after {
@@ -654,12 +654,12 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
     position: absolute;
     left: 0;
     right: 0;
-    top: -4px;
-    bottom: -4px;
+    top: var(--oc-px-neg-4);
+    bottom: var(--oc-px-neg-4);
 }
 
 .oc .guide-pop .guide-progress button.done {
-    background: var(--primary-a20, #dbeafe);
+    background: var(--primary-a20, var(--oc-color-dbeafe));
 }
 
 /* the current mark takes more of the line than the others, so the bar reads as "you are here" and
@@ -675,29 +675,29 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
 }
 
 .oc .guide-pop .guide-progress button:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
+    outline: var(--oc-px-2) solid var(--primary-color);
+    outline-offset: var(--oc-px-2);
 }
 
 /* the live wait hint is the last line of a step and follows the aside pattern, so a step that is
  * still driving the page does not grow a second frame under its copy */
 .oc .guide-pop .guide-wait {
-    margin: 10px 0 0;
-    padding: 0 0 0 8px;
+    margin: var(--oc-px-10) 0 0;
+    padding: 0 0 0 var(--oc-px-8);
     border: 0;
-    border-left: 2px solid var(--primary-color);
+    border-left: var(--oc-px-2) solid var(--primary-color);
     border-radius: 0;
     background: none;
-    font-size: 11.5px;
+    font-size: var(--oc-px-11-5);
     line-height: 1.6;
     color: var(--text-secondary);
 }
 
 .oc .guide-pop .guide-live {
     position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
+    width: var(--oc-px-1);
+    height: var(--oc-px-1);
+    margin: var(--oc-px-neg-1);
     padding: 0;
     overflow: hidden;
     clip: rect(0 0 0 0);
@@ -709,19 +709,19 @@ html[lang^="zh"] .oc .guide-pop-body .guide-sep::after {
  * spotlight so the ring of the step before is hidden behind it, while the callout stays readable
  * and the tips of its own steps go above the window again */
 body.oc-guide-open #overwrite-add-model {
-    z-index: 20080 !important;
+    z-index: var(--oc-z-20080) !important;
 }
 
 body.oc-guide-open .guide-pop {
-    z-index: 20095 !important;
+    z-index: var(--oc-z-20095) !important;
 }
 
 body.oc-guide-open .guide-tour.inadd .guide-spot {
-    z-index: 20090;
+    z-index: var(--oc-z-20090);
 }
 
 .oc .guide-arch {
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     color: var(--text-secondary);
 }
 
@@ -731,10 +731,10 @@ body.oc-guide-open .guide-tour.inadd .guide-spot {
 .oc .guide-pref {
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-top: 12px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-light);
+    gap: var(--oc-px-10);
+    margin-top: var(--oc-px-12);
+    padding: var(--oc-px-8) var(--oc-px-10);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--bg-gray);
     cursor: pointer;
@@ -743,29 +743,29 @@ body.oc-guide-open .guide-tour.inadd .guide-spot {
 .oc .guide-pref-main {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--oc-px-2);
     flex: 1 1 auto;
     min-width: 0;
 }
 
 .oc .guide-pref-main b {
-    font-size: 12.5px;
+    font-size: var(--oc-px-12-5);
     font-weight: 500;
     line-height: 1.5;
     color: var(--text-primary);
 }
 
 .oc .guide-pref-main small {
-    font-size: 11.5px;
+    font-size: var(--oc-px-11-5);
     line-height: 1.5;
     color: var(--text-secondary);
 }
 
 .oc .guide-pref input[type="checkbox"] {
     position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
+    width: var(--oc-px-1);
+    height: var(--oc-px-1);
+    margin: var(--oc-px-neg-1);
     padding: 0;
     overflow: hidden;
     clip: rect(0 0 0 0);
@@ -778,28 +778,28 @@ body.oc-guide-open .guide-tour.inadd .guide-spot {
     flex: 0 0 auto;
     /* the switch stays on the right edge whatever the length of the copy beside it */
     margin-left: auto;
-    width: 34px;
-    height: 18px;
-    border-radius: 999px;
-    background: rgba(100, 116, 139, 0.45);
-    transition: background-color 160ms var(--ease-standard);
+    width: var(--oc-px-34);
+    height: var(--oc-px-18);
+    border-radius: var(--oc-px-999);
+    background: var(--oc-color-rgba-100-116-139-0-45);
+    transition: background-color var(--oc-ms-160) var(--ease-standard);
 }
 
 .oc .guide-switch::after {
     content: '';
     position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    border-radius: 999px;
-    background: #fff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.3);
-    transition: transform 160ms var(--ease-standard);
+    top: var(--oc-px-2);
+    left: var(--oc-px-2);
+    width: var(--oc-px-14);
+    height: var(--oc-px-14);
+    border-radius: var(--oc-px-999);
+    background: var(--oc-color-ffffff);
+    box-shadow: 0 var(--oc-px-1) var(--oc-px-2) var(--oc-color-rgba-15-23-42-0-3);
+    transition: transform var(--oc-ms-160) var(--ease-standard);
 }
 
 .oc .guide-pref:hover .guide-switch {
-    background: rgba(100, 116, 139, 0.6);
+    background: var(--oc-color-rgba-100-116-139-0-6);
 }
 
 .oc .guide-pref input:checked + .guide-switch {
@@ -807,12 +807,12 @@ body.oc-guide-open .guide-tour.inadd .guide-spot {
 }
 
 .oc .guide-pref input:checked + .guide-switch::after {
-    transform: translateX(16px);
+    transform: translateX(var(--oc-px-16));
 }
 
 .oc .guide-pref input:focus-visible + .guide-switch {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
+    outline: var(--oc-px-2) solid var(--primary-color);
+    outline-offset: var(--oc-px-2);
 }
 
 html[data-darkmode=true] .oc .guide-pop-count {
@@ -821,7 +821,7 @@ html[data-darkmode=true] .oc .guide-pop-count {
 }
 
 html[data-darkmode=true] .oc .guide-pop-section {
-    background: rgba(148, 163, 184, 0.22);
+    background: var(--oc-color-rgba-148-163-184-0-22);
     color: var(--text-secondary);
 }
 
@@ -837,45 +837,45 @@ html[data-darkmode=true] .oc .guide-pop-body .guide-tag.req {
 }
 
 html[data-darkmode=true] .oc .guide-pop-body .guide-tag.opt {
-    background: rgba(148, 163, 184, 0.22);
-    color: #cbd5e1;
+    background: var(--oc-color-rgba-148-163-184-0-22);
+    color: var(--oc-color-cbd5e1);
 }
 
 html[data-darkmode=true] .oc .guide-pop-body .guide-tag.rec {
-    background: rgba(52, 211, 153, 0.2);
-    color: #34d399;
+    background: var(--oc-color-rgba-52-211-153-0-2);
+    color: var(--oc-color-34d399);
 }
 
 html[data-darkmode=true] .oc .guide-pop-body .guide-tag.care {
-    background: rgba(251, 191, 36, 0.22);
-    color: #fbbf24;
+    background: var(--oc-color-rgba-251-191-36-0-22);
+    color: var(--oc-color-fbbf24);
 }
 
 /* the asides carry colour only in the hairline on the dark panel, a filled block would glow */
 html[data-darkmode=true] .oc .guide-pop-body .guide-tip {
-    border-left-color: rgba(52, 211, 153, 0.6);
+    border-left-color: var(--oc-color-rgba-52-211-153-0-6);
 }
 
 html[data-darkmode=true] .oc .guide-pop-body .guide-info {
-    border-left-color: rgba(129, 140, 248, 0.6);
+    border-left-color: var(--oc-color-rgba-129-140-248-0-6);
 }
 
 html[data-darkmode=true] .oc .guide-pop-body .guide-careful {
-    border-left-color: #fbbf24;
-    color: #fbbf24;
+    border-left-color: var(--oc-color-fbbf24);
+    color: var(--oc-color-fbbf24);
 }
 
 html[data-darkmode=true] .oc .guide-spot {
-    box-shadow: 0 0 0 3px var(--primary-color), 0 0 0 9999px rgba(2, 6, 23, 0.66);
+    box-shadow: 0 0 0 var(--oc-px-3) var(--primary-color), 0 0 0 var(--oc-px-9999) var(--oc-color-rgba-2-6-23-0-66);
 }
 
 html[data-darkmode=true] .oc.guide-tour.full-dim .guide-tour-mask {
-    background: rgba(2, 6, 23, 0.66);
+    background: var(--oc-color-rgba-2-6-23-0-66);
 }
 
 /* dialogs opened from inside the tour have to sit above the mask and the callout */
 body.oc-guide-open .config-upload-model-overlay {
-    z-index: 20060;
+    z-index: var(--oc-z-20060);
 }
 
 /* inside a dialog the tour drops its own mask (the dialog already dims the page) and lifts the
@@ -885,24 +885,24 @@ body.oc-guide-open .config-upload-model-overlay {
 }
 
 .oc.guide-tour.dialog .guide-spot {
-    z-index: 20070;
+    z-index: var(--oc-z-20070);
 }
 
 .oc.guide-tour.dialog .guide-pop {
-    z-index: 20071;
+    z-index: var(--oc-z-20071);
 }
 
 .oc .guide-pop.bottom-sheet {
     top: auto !important;
-    left: 12px !important;
-    right: 12px;
-    bottom: 12px;
+    left: var(--oc-px-12) !important;
+    right: var(--oc-px-12);
+    bottom: var(--oc-px-12);
     width: auto;
     max-width: none;
 }
 
 .oc .guide-pop.bottom-sheet.sheet-top {
-    top: 12px !important;
+    top: var(--oc-px-12) !important;
     bottom: auto;
 }
 
@@ -912,19 +912,19 @@ body.oc-guide-open .config-upload-model-overlay {
 
 .oc .guide-pop.bottom-sheet .guide-pop-body,
 .oc .guide-pop.bottom-sheet.log .guide-pop-body {
-    max-height: 38vh;
+    max-height: var(--oc-vh-38);
 }
 
 .oc .guide-pop.guide-center .guide-pop-body {
-    max-height: 52vh;
+    max-height: var(--oc-vh-52);
 }
 
 /* the closing receipt is a facts group like any list: one outline, a hairline between the rows */
 .oc .guide-pop-body .guide-receipt {
-    margin: 2px 0 6px;
-    padding: 4px 10px;
-    border: 1px solid var(--border-light);
-    border-radius: 8px;
+    margin: var(--oc-px-2) 0 var(--oc-px-6);
+    padding: var(--oc-px-4) var(--oc-px-10);
+    border: var(--oc-px-1) solid var(--border-light);
+    border-radius: var(--oc-px-8);
     background: none;
     list-style: none;
 }
@@ -936,16 +936,16 @@ body.oc-guide-open .config-upload-model-overlay {
 .oc .guide-pop-body .guide-receipt li {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 0;
+    gap: var(--oc-px-8);
+    padding: var(--oc-px-4) 0;
     list-style: none;
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     line-height: 1.6;
 }
 
 .oc .guide-pop-body .guide-receipt li::before {
     content: '○';
-    width: 13px;
+    width: var(--oc-px-13);
     color: var(--text-secondary);
     font-weight: 600;
     text-align: center;
@@ -953,7 +953,7 @@ body.oc-guide-open .config-upload-model-overlay {
 
 .oc .guide-pop-body .guide-receipt li.ok::before {
     content: '✓';
-    color: #10b981;
+    color: var(--oc-color-10b981);
 }
 
 .oc .guide-pop-body .guide-receipt li.miss {
@@ -965,15 +965,15 @@ body.oc-guide-open .config-upload-model-overlay {
 .oc .guide-pop-body .guide-more {
     display: block;
     width: 100%;
-    margin: 10px 0 0;
-    border: 1px solid var(--primary-a50, #bfdbfe);
-    background: var(--primary-a10, #eff6ff);
+    margin: var(--oc-px-10) 0 0;
+    border: var(--oc-px-1) solid var(--primary-a50, var(--oc-color-bfdbfe));
+    background: var(--primary-a10, var(--oc-color-eff6ff));
     color: var(--primary-color);
 }
 
 .oc .guide-pop-body .guide-more:hover:not(:disabled) {
     border-color: var(--primary-color);
-    background: var(--primary-a20, #dbeafe);
+    background: var(--primary-a20, var(--oc-color-dbeafe));
 }
 
 html[data-darkmode=true] .oc .guide-pop-body .guide-more {
@@ -989,7 +989,7 @@ html[data-darkmode=true] .oc .guide-pop-body .guide-more {
     .oc .guide-pop,
         .oc .guide-pop.wide,
         .oc .guide-pop.long-tour {
-            width: min(520px, calc(100vw - 24px));
+            width: min(var(--oc-px-520), calc(var(--oc-vw-100) - var(--oc-px-24)));
         }
 }
 
@@ -997,27 +997,27 @@ html[data-darkmode=true] .oc .guide-pop-body .guide-more {
     .oc .guide-pop,
         .oc .guide-pop.wide,
         .oc .guide-pop.long-tour {
-            width: calc(100vw - 24px);
+            width: calc(var(--oc-vw-100) - var(--oc-px-24));
         }
-    .oc .guide-pop-body { max-height: 42vh; }
+    .oc .guide-pop-body { max-height: var(--oc-vh-42); }
 }
 
 @media (max-width: 480px) {
     /* a phone shows the sheet over the page it explains, so the text keeps a little more room than
      * the desktop cap: the longest step is worth scrolling, the target above stays visible */
-    .oc .guide-pop.bottom-sheet .guide-pop-body { max-height: 38vh; }
+    .oc .guide-pop.bottom-sheet .guide-pop-body { max-height: var(--oc-vh-38); }
     /* a 17-step tour leaves 15px per mark in the bar, a tighter gap keeps each one reachable */
-    .oc .guide-pop .guide-progress { gap: 2px; }
-    .oc .guide-pop-head { flex-wrap: wrap; row-gap: 4px; }
-    .oc .guide-pop-title { font-size: 13.5px; }
-    .oc .guide-pop-foot { gap: 6px; justify-content: center; }
-    .oc .guide-actions { flex: 1 0 100%; flex-wrap: nowrap; justify-content: center; gap: 6px; margin-left: 0; }
-    .oc .guide-pop-foot .guide-actions .btn { flex: 1 1 0; min-width: 0; padding: 0 5px; font-size: 11px; }
-    .oc .guide-pop-foot .btn { min-width: 0; height: 28px; padding: 0 9px; font-size: 11.5px; }
+    .oc .guide-pop .guide-progress { gap: var(--oc-px-2); }
+    .oc .guide-pop-head { flex-wrap: wrap; row-gap: var(--oc-px-4); }
+    .oc .guide-pop-title { font-size: var(--oc-px-13-5); }
+    .oc .guide-pop-foot { gap: var(--oc-px-6); justify-content: center; }
+    .oc .guide-actions { flex: 1 0 100%; flex-wrap: nowrap; justify-content: center; gap: var(--oc-px-6); margin-left: 0; }
+    .oc .guide-pop-foot .guide-actions .btn { flex: 1 1 0; min-width: 0; padding: 0 var(--oc-px-5); font-size: var(--oc-px-11); }
+    .oc .guide-pop-foot .btn { min-width: 0; height: var(--oc-px-28); padding: 0 var(--oc-px-9); font-size: var(--oc-px-11-5); }
 }
 
 @media (max-width: 320px) {
-    .oc .guide-pop { padding: 10px 12px; }
-    .oc .guide-pop-body { max-height: 34vh; }
-    .oc .guide-pop-foot .btn { padding: 0 7px; font-size: 11px; }
+    .oc .guide-pop { padding: var(--oc-px-10) var(--oc-px-12); }
+    .oc .guide-pop-body { max-height: var(--oc-vh-34); }
+    .oc .guide-pop-foot .btn { padding: 0 var(--oc-px-7); font-size: var(--oc-px-11); }
 }

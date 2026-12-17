@@ -74,16 +74,17 @@ begin
    servers_to_process = Array.new
 
    # Servers from proxies
-   if Value.key?('proxies') and not Value['proxies'].nil?
+   if Value['proxies'].is_a?(Array)
       Value['proxies'].each do |p|
-         servers_to_process.push(p['server']) if p.key?('server')
+         servers_to_process.push(p['server']) if p.is_a?(Hash) and p.key?('server')
       end
    end
 
    # Servers from proxy-providers
-   if Value.key?('proxy-providers') and not Value['proxy-providers'].nil?
+   if Value['proxy-providers'].is_a?(Hash)
       Value['proxy-providers'].each do |name, provider|
-         if provider.key?('path') and not provider['path'].empty?
+         next unless provider.is_a?(Hash)
+         if provider.key?('path') and not provider['path'].to_s.empty?
             path = provider['path'].start_with?('./') ? '/etc/openclash/' + provider['path'][2..-1] : provider['path']
             if File.exist?(path)
                if name == 'oixCloud'
@@ -108,9 +109,9 @@ begin
                      provider_config = YAML.load_file(path)
                   end
 
-                  if provider_config.is_a?(Hash) and provider_config.key?('proxies') and not provider_config['proxies'].nil?
+                  if provider_config.is_a?(Hash) and provider_config['proxies'].is_a?(Array)
                      provider_config['proxies'].each do |p|
-                        servers_to_process.push(p['server']) if p.key?('server')
+                        servers_to_process.push(p['server']) if p.is_a?(Hash) and p.key?('server')
                      end
                   end
                rescue StandardError
@@ -129,9 +130,9 @@ begin
                end
             end
          # Inline providers
-         elsif provider['type'] == 'inline' and provider.key?('payload') and not provider['payload'].empty?
+         elsif provider['type'] == 'inline' and provider['payload'].is_a?(Array)
             provider['payload'].each do |p|
-               servers_to_process.push(p['server']) if p.key?('server')
+               servers_to_process.push(p['server']) if p.is_a?(Hash) and p.key?('server')
             end
          end
       end

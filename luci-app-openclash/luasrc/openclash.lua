@@ -1009,6 +1009,379 @@ function render_page_head()
 ]], OC_VERSION, lang, OC_VERSION))
 end
 
+--- Config path of a subscription or config name, adding .yaml when missing.
+function config_file_path(name)
+	if not name or name == "" then return nil end
+	local base = name:match("([^/]+)$") or name
+	if base:match("%.ya?ml$") then
+		return "/etc/openclash/config/" .. base
+	end
+	return "/etc/openclash/config/" .. base .. ".yaml"
+end
+
+--- Parses one dedicated overwrite link line: url[#name=...][&ua=...].
+function parse_sub_overwrite_link(raw)
+	if not raw then return nil end
+	local line = tostring(raw):gsub("\r", ""):match("^%s*(.-)%s*$")
+	if line == "" then return nil end
+
+	local url = line
+	local name, ua
+	local hash = line:find("#", 1, true)
+	if hash then
+		local candidate = line:sub(1, hash - 1)
+		local fragment = line:sub(hash + 1)
+		local found = false
+		for item in fragment:gmatch("[^&]+") do
+			local key, value = item:match("^([^=]+)=(.*)$")
+			if key and value and value ~= "" then
+				if key == "name" then
+					name = value
+					found = true
+				elseif key == "ua" then
+					ua = value
+					found = true
+				end
+			end
+		end
+		if found then
+			url = candidate
+		else
+			name, ua = nil, nil
+		end
+	end
+
+	if url:find("[%s|]") or not url:lower():match("^https?://%S+$") then
+		return nil
+	end
+	local rest = url:match("^%a[%w+.-]*://(.*)$")
+	if not rest or rest == "" or rest:sub(1, 1) == "/" then
+		return nil
+	end
+	return { url = url, name = name, ua = ua }
+end
+
+--- Parses a multiline dedicated-module link input.
+function parse_sub_overwrite_links(raw)
+	local links, invalid = {}, 0
+	if type(raw) == "table" then raw = table.concat(raw, "\n") end
+	for line in tostring(raw or ""):gmatch("[^\r\n]+") do
+		if line:match("%S") then
+			local link = parse_sub_overwrite_link(line)
+			if link then
+				links[#links + 1] = link
+			else
+				invalid = invalid + 1
+			end
+		end
+	end
+	return links, invalid
+end
+
+local function is_dedicated_module_name(name)
+	return type(name) == "string" and name ~= "" and #name <= 255
+		and name:sub(1, 1) ~= "." and not name:find("[/\\|%z\1-\31\127]")
+end
+
+function sub_overwrite_name_from_url(url)
+	local path = tostring(url or ""):gsub("[?#].*$", ""):gsub("/+$", "")
+	local name = path:match("([^/]+)$") or ""
+	if name:find("%%") then
+		local decoded = HTTP.urldecode(name)
+		if decoded and decoded ~= "" then name = decoded end
+	end
+	return name
+end
+
+--- Default module name resolution: explicit UCI/form name first, then the subscription URL path.
+function resolve_sub_overwrite_name(name, raw_address)
+	local value = tostring(name or ""):match("^%s*(.-)%s*$") or ""
+	if value ~= "" then return value end
+	local address = tostring(raw_address or "")
+	local first = address:match("https?://[^%s|,]+") or address
+	return sub_overwrite_name_from_url(first)
+end
+
+--- Groups links by resolved module name (explicit #name=, then subscription name, then URL path).
+--- Links sharing a resolved name are merged into one module; order follows first appearance.
+function group_sub_overwrite_links(links, fallback_name)
+	local groups = {}
+	local order = {}
+	if not links or #links == 0 then return groups end
+	local fallback = tostring(fallback_name or "")
+	for _, link in ipairs(links) do
+		local name = link.name
+		if not name or name == "" then
+			name = fallback
+		end
+		if not name or name == "" then
+			name = sub_overwrite_name_from_url(link.url)
+		end
+		name = tostring(name or "")
+		local group = groups[name]
+		if not group then
+			group = { name = name, links = {} }
+			groups[name] = group
+			order[#order + 1] = group
+		end
+		table.insert(group.links, link)
+	end
+	return order
+end
+
+-- Rebuilds the dedicated link text for one module group, keeping explicit #name/#ua.
+local function dedicated_group_links(group)
+	local lines = {}
+	for _, link in ipairs(group.links or {}) do
+		local fragment = {}
+		if link.name and link.name ~= "" then
+			fragment[#fragment + 1] = "name=" .. link.name
+		end
+		if link.ua and link.ua ~= "" then
+			fragment[#fragment + 1] = "ua=" .. link.ua
+		end
+		local line = link.url
+		if #fragment > 0 then
+			line = line .. "#" .. table.concat(fragment, "&")
+		end
+		lines[#lines + 1] = line
+	end
+	return table.concat(lines, "\n")
+end
+
+--- Ensures dedicated module files and config_overwrite sections on the given UCI cursor.
+-- The caller commits the cursor; the module body is filled by the next subscription update.
+-- Existing sections refresh type/url/enable/dedicated but keep the config list and schedule.
+function sync_sub_overwrite_modules(cursor, options)
+	if not cursor or not options then return false, {} end
+	local config_path = options.config_path
+	if not config_path or config_path == "" then
+		config_path = options.sub_name and fs.config_file_path(options.sub_name) or nil
+	end
+	if not config_path then return false, {} end
+	local links = parse_sub_overwrite_links(options.raw)
+	if #links == 0 then return true, {} end
+
+	local fallback_name = options.fallback_name or options.sub_name
+	if (not fallback_name or fallback_name == "") and options.address then
+		fallback_name = resolve_sub_overwrite_name("", options.address)
+	end
+	local groups = group_sub_overwrite_links(links, fallback_name)
+	local module_dir = "/etc/openclash/overwrite"
+	local max_order = -1
+	cursor:foreach("openclash", "config_overwrite", function(s)
+		local order = tonumber(s.order)
+		if order and order > max_order then max_order = order end
+	end)
+
+	local names = {}
+	local ok = true
+	for _, group in ipairs(groups) do
+		local name = group.name
+		if not is_dedicated_module_name(name) then
+			ok = false
+		else
+			local file = module_dir .. "/" .. name
+			if not fs.access(file) then
+				fs.writefile(file, "#!NAME = " .. name .. "\n")
+			end
+
+			local section_id, official
+			cursor:foreach("openclash", "config_overwrite", function(s)
+				if s.name == name then
+					section_id = s[".name"]
+					official = tonumber(s.official) == 1
+					return false
+				end
+			end)
+
+			if official then
+				ok = false
+			elseif section_id then
+				local group_url = dedicated_group_links(group)
+				if cursor:get("openclash", section_id, "type") ~= "http" then
+					cursor:set("openclash", section_id, "type", "http")
+				end
+				if cursor:get("openclash", section_id, "url") ~= group_url then
+					cursor:set("openclash", section_id, "url", group_url)
+				end
+				if tostring(cursor:get("openclash", section_id, "enable") or "") ~= "1" then
+					cursor:set("openclash", section_id, "enable", "1")
+				end
+				if cursor:get("openclash", section_id, "dedicated") ~= "1" then
+					cursor:set("openclash", section_id, "dedicated", "1")
+				end
+				names[#names + 1] = name
+			else
+				section_id = cursor:add("openclash", "config_overwrite")
+				if not section_id then
+					ok = false
+				else
+					max_order = max_order + 1
+					cursor:set("openclash", section_id, "name", name)
+					cursor:set("openclash", section_id, "type", "http")
+					cursor:set("openclash", section_id, "url", dedicated_group_links(group))
+					cursor:set("openclash", section_id, "enable", "1")
+					cursor:set("openclash", section_id, "dedicated", "1")
+					cursor:set_list("openclash", section_id, "config", { config_path })
+					cursor:set("openclash", section_id, "order", tostring(max_order))
+					names[#names + 1] = name
+				end
+			end
+		end
+	end
+	return ok, names
+end
+
+local function sub_overwrite_temp(prefix)
+	local pid = tostring((nixio.getpid and nixio.getpid()) or 0)
+	return string.format("/tmp/%s_%s_%d", prefix, pid, math.random(100000, 999999))
+end
+
+--- Runs the dedicated module fetcher/classifier for raw link input.
+-- Returns curl/script exit code, processed content, content type ("config"/"module")
+-- and the fetched url/etag when etag_target is supplied.
+-- When on_progress is given the shell runs in a child while this function polls the
+-- active download path and reports byte progress to the streaming controller.
+function fetch_sub_overwrite_content(raw_links, default_ua, module_name, on_progress, etag_target)
+	local links_file = sub_overwrite_temp("oc_ow_links")
+	local out_file = sub_overwrite_temp("oc_ow_out")
+	local type_file = sub_overwrite_temp("oc_ow_type")
+	local state_file = sub_overwrite_temp("oc_ow_state")
+	local rc_file = sub_overwrite_temp("oc_ow_rc")
+	local etag_file = sub_overwrite_temp("oc_ow_etag")
+	local etag_meta = etag_target and etag_target ~= "" and etag_file or ""
+	fs.writefile(links_file, tostring(raw_links or ""))
+	local process_cmd = string.format(
+		"sh /usr/share/openclash/openclash_sub_overwrite.sh process %s %s %s %s %s %s > %s 2>/dev/null",
+		UTIL.shellquote(links_file), UTIL.shellquote(out_file),
+		UTIL.shellquote(default_ua or ""), UTIL.shellquote(module_name or ""),
+		UTIL.shellquote(etag_target or ""), UTIL.shellquote(etag_meta),
+		UTIL.shellquote(type_file)
+	)
+	local rc
+	local progress_seen = false
+	if type(on_progress) ~= "function" then
+		rc = SYS.call(process_cmd)
+	else
+		local cmd = string.format("OC_PROGRESS_STATE=%s %s; echo $? > %s",
+			UTIL.shellquote(state_file), process_cmd, UTIL.shellquote(rc_file))
+		local pid = nixio.fork()
+		if pid == 0 then
+			nixio.exec("/bin/sh", "-c", cmd)
+			os.exit(127)
+		elseif pid and pid > 0 then
+			local deadline = os.time() + 300
+			local last_path, last_received, last_total = nil, -1, -1
+			local function read_trim(path)
+				local value = fs.readfile(path)
+				if not value then return "" end
+				return (value:gsub("^%s+", ""):gsub("%s+$", ""))
+			end
+			local function emit_state()
+				local active = read_trim(state_file)
+				if active == "" then return end
+				local st = fs.stat(active)
+				if not st then return end
+				local received = tonumber(st.size) or 0
+				local total = 0
+				local headers = fs.readfile(active .. ".hdr")
+				if headers then
+					for line in headers:gmatch("[^\r\n]+") do
+						if line:match("^HTTP/") then
+							total = 0
+						else
+							local length = line:match("[Cc][Oo][Nn][Tt][Ee][Nn][Tt]%-[Ll][Ee][Nn][Gg][Tt][Hh]:%s*(%d+)")
+							if length then total = tonumber(length) or total end
+						end
+					end
+				end
+				-- the header file is removed once curl finishes; keep the last known total so the
+				-- final byte update does not flash an unknown-length display
+				if total == 0 and active == last_path and last_total > 0 then
+					total = last_total
+				end
+				if active ~= last_path or received ~= last_received or total ~= last_total then
+					last_path, last_received, last_total = active, received, total
+					progress_seen = true
+					on_progress(received, total)
+				end
+			end
+			while true do
+				emit_state()
+				if nixio.waitpid(pid, "nohang") then break end
+				if os.time() > deadline then
+					pcall(nixio.kill, pid, 9)
+					pcall(nixio.waitpid, pid, "nohang")
+					break
+				end
+				nixio.nanosleep(0, 100000000)
+			end
+			emit_state()
+			rc = tonumber(read_trim(rc_file))
+			if not rc then rc = 1 end
+		else
+			rc = SYS.call(process_cmd)
+		end
+	end
+	local content = fs.readfile(out_file) or ""
+	local content_type = (fs.readfile(type_file) or ""):match("^%s*([%w_]+)") or ""
+	local etag_url, etag
+	if etag_meta ~= "" then
+		local meta = fs.readfile(etag_file) or ""
+		etag_url, etag = meta:match("^([^\r\n]+)\r?\n([^\r\n]+)")
+	end
+	if type(on_progress) == "function" and not progress_seen and content ~= "" then
+		on_progress(#content, 0)
+	end
+	fs.unlink(links_file)
+	fs.unlink(out_file)
+	fs.unlink(type_file)
+	fs.unlink(state_file)
+	fs.unlink(rc_file)
+	fs.unlink(etag_file)
+	return rc, content, content_type, etag_url, etag
+end
+
+--- Writes a module file atomically below /etc/openclash/overwrite.
+function save_overwrite_module(filename, content)
+	if not is_safe_filename(filename) then return false end
+	local dir = "/etc/openclash/overwrite"
+	if not fs.access(dir) then fs.mkdir(dir) end
+	local tmp = string.format("%s/.%s.tmp.%s", dir, filename, tostring((nixio.getpid and nixio.getpid()) or 0))
+	local file = io.open(tmp, "wb")
+	if not file then return false end
+	file:write(content or "")
+	file:close()
+	SYS.call("chmod 644 " .. UTIL.shellquote(tmp))
+	if os.rename(tmp, dir .. "/" .. filename) then return true end
+	fs.unlink(tmp)
+	return false
+end
+
+--- Downloads links and creates/updates their dedicated config_overwrite sections.
+function apply_sub_overwrite_links(raw_links, fallback_name, config_path, default_ua)
+	local links = parse_sub_overwrite_links(raw_links)
+	if #links == 0 then return true, 0 end
+	if not fallback_name or fallback_name == "" then
+		fallback_name = sub_overwrite_name_from_url(links[1].url)
+	end
+	if not fallback_name or fallback_name == "" or not config_path or config_path == ""
+		or not is_safe_filename(fallback_name) then
+		return false, 1
+	end
+	local links_file = sub_overwrite_temp("oc_ow_sync")
+	fs.writefile(links_file, tostring(raw_links or ""))
+	local cmd = string.format(
+		"sh /usr/share/openclash/openclash_sub_overwrite.sh sync-links %s %s %s %s >/dev/null 2>&1",
+		UTIL.shellquote(links_file), UTIL.shellquote(fallback_name),
+		UTIL.shellquote(config_path), UTIL.shellquote(default_ua or "clash-verge/v2.5.10")
+	)
+	local rc = SYS.call(cmd)
+	fs.unlink(links_file)
+	return rc == 0 or rc == 2, rc
+end
+
 function IsYamlExt(e)
 	e = e or ""
 	local lower = string.lower(e)

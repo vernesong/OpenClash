@@ -764,21 +764,15 @@ function export_url(btn, urlname, sid) {
         }
 
         if (url) {
-            var textarea = document.createElement("textarea");
-            textarea.textContent = url;
-            textarea.style.position = "fixed";
-            document.body.appendChild(textarea);
-            textarea.select();
-            try {
-                document.execCommand("copy");
-                s.className = 'oc-status-ok';
-                s.textContent = '<%:Copy%>' + " " + type.toUpperCase() + " " + '<%:to clipboard successfully%>';
-            } catch (ex) {
-                s.className = 'oc-status-err';
-                s.textContent = '<%:Unable to copy%>' + " " + type.toUpperCase() + " " + '<%:to clipboard%>';
-            } finally {
-                document.body.removeChild(textarea);
-            }
+            ocCopyText(url).then(function(ok) {
+                if (ok) {
+                    s.className = 'oc-status-ok';
+                    s.textContent = '<%:Copy%>' + " " + type.toUpperCase() + " " + '<%:to clipboard successfully%>';
+                } else {
+                    s.className = 'oc-status-err';
+                    s.textContent = '<%:Unable to copy%>' + " " + type.toUpperCase() + " " + '<%:to clipboard%>';
+                }
+            });
         } else {
             s.className = 'oc-status-err';
             s.textContent = '<%:Export failed%>';

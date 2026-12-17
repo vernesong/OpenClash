@@ -157,7 +157,7 @@
     }
 
     function escAttr(s) {
-        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        return ocEscapeHtml(s);
     }
 
     function makeVerCell(addrUrl, type, version) {

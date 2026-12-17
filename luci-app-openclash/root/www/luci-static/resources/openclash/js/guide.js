@@ -1705,8 +1705,7 @@ var Guide = {
         // of the overview steps
         for (var i = 0; i < active.length; i++) {
             var isDone = inDialog ? (i < pos) : !!done[active[i].key];
-            var label = String((i + 1) + '. ' + (typeof active[i].title === 'function' ? active[i].title() : active[i].title))
-                .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            var label = ocEscapeHtml(String((i + 1) + '. ' + (typeof active[i].title === 'function' ? active[i].title() : active[i].title)));
             segments += '<button type="button" class="' + ((i < pos) ? 'done' : ((i === pos) ? 'on' : '')) + '"'
                 + ' title="' + label + '" aria-label="' + label + '"' + (i === pos ? ' aria-current="step"' : '')
                 + ' data-step="' + i + '" onclick="Guide.jump(this.getAttribute(\'data-step\'))"></button>';

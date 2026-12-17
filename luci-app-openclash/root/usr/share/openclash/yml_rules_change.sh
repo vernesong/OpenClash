@@ -128,11 +128,11 @@ yml_other_set()
             CUSTOM_RULE_2 = File::exist?('/etc/openclash/custom/openclash_custom_rules_2.list') ? YAML.load_file('/etc/openclash/custom/openclash_custom_rules_2.list') : {};
 
             CONFIG_GROUP = (['DIRECT', 'REJECT', 'GLOBAL', 'REJECT-DROP', 'PASS', 'COMPATIBLE'] +
-            (Value['proxy-groups']&.map { |x| x['name'] } || []) +
-            (Value['proxies']&.map { |x| x['name'] } || []) +
-            (Value['sub-rules']&.keys || []) +
-            (CUSTOM_RULE.is_a?(Hash) ? CUSTOM_RULE['sub-rules']&.keys || [] : []) +
-            (CUSTOM_RULE_2.is_a?(Hash) ? CUSTOM_RULE_2['sub-rules']&.keys || [] : [])).uniq;
+            (Value['proxy-groups'].is_a?(Array) ? Value['proxy-groups'].select { |x| x.is_a?(Hash) }.map { |x| x['name'] } : []) +
+            (Value['proxies'].is_a?(Array) ? Value['proxies'].select { |x| x.is_a?(Hash) }.map { |x| x['name'] } : []) +
+            (Value['sub-rules'].is_a?(Hash) ? Value['sub-rules'].keys : []) +
+            (CUSTOM_RULE.is_a?(Hash) && CUSTOM_RULE['sub-rules'].is_a?(Hash) ? CUSTOM_RULE['sub-rules'].keys : []) +
+            (CUSTOM_RULE_2.is_a?(Hash) && CUSTOM_RULE_2['sub-rules'].is_a?(Hash) ? CUSTOM_RULE_2['sub-rules'].keys : [])).uniq;
          rescue Exception => e
             CONFIG_GROUP = ['DIRECT', 'REJECT', 'GLOBAL', 'REJECT-DROP', 'PASS', 'COMPATIBLE'];
          end;
@@ -310,6 +310,7 @@ yml_other_set()
             provider_configs.each do |provider_type, path_prefix|
                if Value.key?(provider_type) && Value[provider_type].is_a?(Hash) then
                   Value[provider_type].each{|name, config|
+                     next unless config.is_a?(Hash);
                      threads << YAML::Inline.new {
                         # CDN
                         if ENV['OC_github_address_mod'].to_s != '0' and config['url'] then
@@ -341,6 +342,7 @@ yml_other_set()
          begin
             if ENV['OC_tolerance'].to_s.to_i > 0 and Value.key?('proxy-groups') and Value['proxy-groups'].is_a?(Array) then
                Value['proxy-groups'].each{|group|
+                  next unless group.is_a?(Hash);
                   threads << YAML::Inline.new {
                      if group['type'] == 'url-test' then
                         group['tolerance'] = ENV['OC_tolerance'].to_s.to_i;
@@ -357,6 +359,7 @@ yml_other_set()
             if ENV['OC_urltest_interval_mod'].to_s.to_i > 0 then
                if Value.key?('proxy-groups') and Value['proxy-groups'].is_a?(Array) then
                   Value['proxy-groups'].each{|group|
+                     next unless group.is_a?(Hash);
                      threads << YAML::Inline.new {
                         if ['url-test', 'fallback', 'load-balance', 'smart'].include?(group['type']) then
                            group['interval'] = ENV['OC_urltest_interval_mod'].to_s.to_i;
@@ -364,10 +367,11 @@ yml_other_set()
                      };
                   };
                end;
-               if Value.key?('proxy-providers') then
+               if Value['proxy-providers'].is_a?(Hash) then
                   Value['proxy-providers'].each{|name, provider|
+                     next unless provider.is_a?(Hash);
                      threads << YAML::Inline.new {
-                        if provider['health-check'] and provider['health-check']['enable'] then
+                        if provider['health-check'].is_a?(Hash) and provider['health-check']['enable'] then
                            provider['health-check']['interval'] = ENV['OC_urltest_interval_mod'].to_s.to_i;
                         end;
                      };
@@ -381,10 +385,11 @@ yml_other_set()
          # health-check url
          begin
             if ENV['OC_urltest_address_mod'].to_s != '0' and not ENV['OC_urltest_address_mod'].to_s.empty? then
-               if Value.key?('proxy-providers') then
+               if Value['proxy-providers'].is_a?(Hash) then
                   Value['proxy-providers'].each{|name, provider|
+                     next unless provider.is_a?(Hash);
                      threads << YAML::Inline.new {
-                        if provider['health-check'] and provider['health-check']['enable'] then
+                        if provider['health-check'].is_a?(Hash) and provider['health-check']['enable'] then
                            provider['health-check']['url'] = ENV['OC_urltest_address_mod'].to_s;
                         end;
                      };
@@ -392,6 +397,7 @@ yml_other_set()
                end;
                if Value.key?('proxy-groups') and Value['proxy-groups'].is_a?(Array) then
                   Value['proxy-groups'].each{|group|
+                     next unless group.is_a?(Hash);
                      threads << YAML::Inline.new {
                         if ['url-test', 'fallback', 'load-balance', 'smart'].include?(group['type']) then
                            group['url'] = ENV['OC_urltest_address_mod'].to_s;
@@ -408,6 +414,7 @@ yml_other_set()
          begin
             if (ENV['OC_ARG_8'].to_s == '1' or ENV['OC_ARG_9'].to_s == '1' or ENV['OC_ARG_11'].to_s != '0' or ENV['OC_ARG_12'].to_s != '0' or ENV['OC_ARG_12'].to_s == '1' or ENV['OC_ARG_13'].to_s == '1' or ENV['OC_ARG_14'].to_s != '0') and Value.key?('proxy-groups') and Value['proxy-groups'].is_a?(Array) then
                Value['proxy-groups'].each{|group|
+                  next unless group.is_a?(Hash);
                   threads << YAML::Inline.new {
                      if ENV['OC_ARG_8'].to_s == '1' and ['url-test', 'load-balance'].include?(group['type']) then
                         group['type'] = 'smart';
@@ -443,14 +450,15 @@ yml_other_set()
       thread_pool.each(&:join);
 
    rescue Exception => e
-      YAML.LOG_ERROR('Config File Overwrite Failed,【%s】' % [e.message])
-   ensure
+      YAML.LOG_ERROR('Config File Overwrite Failed,【%s】' % [e.message]);
+   else
       begin
          YAML.dump(Value, ENV['OC_ARG_2'].to_s);
       rescue Exception => e
-         YAML.LOG_ERROR('Write file failed:【%s】' % [e.message])
-      end
-      File.delete('/tmp/yaml_change_marshal') rescue nil
+         YAML.LOG_ERROR('Write file failed:【%s】' % [e.message]);
+      end;
+   ensure
+      File.delete('/tmp/yaml_change_marshal') rescue nil;
    end" 2>/dev/null >> $LOG_FILE
 }
 
