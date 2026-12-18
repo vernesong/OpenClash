@@ -3219,8 +3219,8 @@ msgstr "Enlace de suscripción"
 msgid "Click to select file or drag and drop"
 msgstr "Haz clic para seleccionar el archivo o arrástralo aquí"
 
-msgid "Support YAML file"
-msgstr "Se admiten archivos YAML"
+msgid "Support config files"
+msgstr "Se admiten archivos de configuración"
 
 msgid "Support txt,conf files"
 msgstr "Se admiten archivos .txt y .conf"
@@ -4470,8 +4470,8 @@ msgstr "Atajos"
 msgid "How to add a config"
 msgstr "Cómo añadir una configuración"
 
-msgid "Click this area to pick a YAML file, or drop one onto it"
-msgstr "Haz clic para elegir un archivo YAML o arrástralo aquí"
+msgid "Click this area to pick a config file, or drop one onto it"
+msgstr "Haz clic para elegir un archivo de configuración o arrástralo aquí"
 
 msgid "Save the config"
 msgstr "Guarda la configuración"
@@ -4665,8 +4665,8 @@ msgstr "memoria y CPU utilizadas por el núcleo"
 msgid "which release line to follow, the default is fine"
 msgstr "qué línea de releases seguir; el valor por defecto está bien"
 
-msgid "an existing YAML file, copied in as it is"
-msgstr "un archivo YAML existente, se copia tal cual"
+msgid "an existing config file, copied in as it is"
+msgstr "un archivo de configuración existente, se copia tal cual"
 
 msgid "content written manually, or uploaded from a txt or conf file"
 msgstr "contenido escrito a mano o subido desde un archivo txt/conf"
@@ -5154,8 +5154,8 @@ msgstr "apunta la configuración a otro enlace de suscripción"
 msgid "steps through the config files and previews each one"
 msgstr "recorre las configuraciones y las previsualiza"
 
-msgid "A plain YAML file shows only its name and the last modified time"
-msgstr "Un archivo YAML simple solo muestra su nombre y la última modificación"
+msgid "A plain config file shows only its name and the last modified time"
+msgstr "Un archivo de configuración simple solo muestra su nombre y la última modificación"
 
 msgid "Empty until the first config is added"
 msgstr "Vacío hasta que se añada la primera configuración"
@@ -6039,6 +6039,15 @@ msgstr "Plan de equipo finalizado"
 msgid "No available routes"
 msgstr "Sin rutas disponibles"
 
+msgid "Could not confirm the selected plan. Refresh the page and check your plan"
+msgstr "No se pudo confirmar el plan seleccionado. Actualice la página y compruebe su plan"
+
+msgid "Signed in. Subscription update and node connectivity have not been confirmed"
+msgstr "Sesión iniciada. No se han confirmado la actualización de la suscripción ni la conectividad de los nodos"
+
+msgid "Configuration saved. Node connectivity has not been confirmed"
+msgstr "Configuración guardada. No se ha confirmado la conectividad de los nodos"
+
 msgid "Paused"
 msgstr "En pausa"
 
@@ -6071,3 +6080,6 @@ msgstr "La URL de suscripción no puede estar vacía"
 
 msgid "Failed to save downloaded file"
 msgstr "Fallo al guardar el archivo descargado"
+
+msgid "Restore settings from a full backup or a backup excluding cores"
+msgstr "Restaure la configuración desde una copia de seguridad completa o una que excluya los núcleos"

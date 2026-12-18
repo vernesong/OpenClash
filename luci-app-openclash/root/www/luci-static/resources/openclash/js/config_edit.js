@@ -15,7 +15,10 @@ var ConfigEditor = {
     model: null,
     editorInstance: null,
     currentEditorMode: null,
-    originalContent: '',
+    originalContent: null,
+    sourceDraft: null,
+    loadId: 0,
+    saving: false,
     isModified: false,
     currentZoom: 100,
     currentConfigFile: '',
@@ -167,8 +170,8 @@ var ConfigEditor = {
         if (layoutBtn) {
             layoutBtn.addEventListener('click', function() {
                 if (!self.mergeViewActive) {
+                    if (!self.editorInstance) return;
                     self.showMergeView();
-                    self.currentViewMode = 'original';
                     layoutBtn.title = '<%:Restore%>';
                     layoutBtn.setAttribute('aria-label', '<%:Restore%>');
                     layoutBtn.innerHTML = ocIcons.SVG_RESTORE;
@@ -205,7 +208,10 @@ var ConfigEditor = {
         this.isOverwrite = false;
         this.currentViewMode = 'original';
         this.currentConfigFile = '';
-        this.originalContent = '';
+        this.originalContent = null;
+        this.sourceDraft = null;
+        this.saving = false;
+        this.loadId++;
         this.runtimeContent = '';
         this.isModified = false;
         this.mergeViewActive = false;
@@ -259,7 +265,7 @@ var ConfigEditor = {
             configNameElement.textContent = this.formatDisplayName(configFile);
         }
 
-        this.hideMergeView();
+        this.hideMergeView(true);
         this.updateModeTabs();
         self.loadConfigContent();
     },
@@ -268,7 +274,10 @@ var ConfigEditor = {
         var self = this;
         this.isOverwrite = true;
         this.currentViewMode = 'original';
-        this.originalContent = '';
+        this.originalContent = null;
+        this.sourceDraft = null;
+        this.saving = false;
+        this.loadId++;
         this.runtimeContent = '';
         this.isModified = false;
         this.mergeViewActive = false;
@@ -323,7 +332,7 @@ var ConfigEditor = {
             configNameElement.textContent = this.formatDisplayName(this.currentConfigFile);
         }
 
-        this.hideMergeView();
+        this.hideMergeView(true);
         self.loadConfigContent();
     },
 
@@ -373,11 +382,15 @@ var ConfigEditor = {
         this.lastFocus = null;
 
         this.destroyEditor();
+        this.overwriteTarget = null;
         this.finishOverwriteDrag();
         window.mergeViewInstance = null;
 
         this.isModified = false;
-        this.originalContent = '';
+        this.originalContent = null;
+        this.sourceDraft = null;
+        this.saving = false;
+        this.loadId++;
         if (this.overwriteSidePanel) this.overwriteSidePanel.classList.add('oc-hidden');
         if (!this.isOverwrite) {
             this.currentConfigFile = '';
@@ -446,7 +459,7 @@ var ConfigEditor = {
                 tabRuntime.classList.remove('active');
             }
             if (saveBtn) {
-                saveBtn.disabled = !this.isModified;
+                saveBtn.disabled = !!this.saving || !this.isModified;
             }
             return;
         }
@@ -455,7 +468,7 @@ var ConfigEditor = {
                 tabOriginal.classList.add('active');
                 tabRuntime.classList.remove('active');
                 if (saveBtn) {
-                    saveBtn.disabled = !this.isModified;
+                    saveBtn.disabled = !!this.saving || !this.isModified;
                 }
             } else {
                 tabOriginal.classList.remove('active');
@@ -467,7 +480,26 @@ var ConfigEditor = {
         }
     },
 
+    // Only writable documents can update the draft, including the left side of a comparison.
+    trackSource: function(update) {
+        if (!update.docChanged) return;
+        this.sourceDraft = update.state.doc.toString();
+        this.isModified = this.sourceDraft !== this.originalContent;
+        this.updateSaveButtonState();
+    },
+
     loadConfigContent: function() {
+        var loadId = ++this.loadId;
+        if (this.isOverwrite && this.overwriteTarget !== this.currentConfigFile) {
+            this.overwriteTarget = this.currentConfigFile;
+            if (this.editorInstance) this.destroyEditor();
+            document.getElementById('config-editor-textarea').value = '';
+            this.originalContent = null;
+            this.sourceDraft = null;
+            this.saving = false;
+            this.isModified = false;
+            this.updateSaveButtonState();
+        }
         var self = this;
         var statusText = document.getElementById('config-editor-status-text');
         var textarea = document.getElementById('config-editor-textarea');
@@ -497,6 +529,7 @@ var ConfigEditor = {
         }
 
         function renderEditor(content, mode, readOnly, lint) {
+            if (loadId !== self.loadId) return;
             if (typeof CM6 === 'undefined') {
                 ocRequireCM6(function() { renderEditor(content, mode, readOnly, lint); });
                 return;
@@ -506,11 +539,9 @@ var ConfigEditor = {
             var editorKey = mode + '|' + (readOnly ? 'r' : 'w') + '|' + (lint ? 'l' : 'n');
 
             if (self.editorInstance && self.currentEditorMode === editorKey && !self.mergeViewActive) {
-                self.originalContent = content;
                 self.editorInstance.dispatch({
                     changes: { from: 0, to: self.editorInstance.state.doc.length, insert: content }
                 });
-                self.isModified = false;
                 self.updateSaveButtonState();
                 textarea.classList.add('oc-hidden');
                 ocHideLoading(textarea.parentNode);
@@ -563,12 +594,7 @@ var ConfigEditor = {
             ]));
 
             if (!readOnly) {
-                exts.push(CM6.EditorView.updateListener.of(function(update) {
-                    if (update.docChanged) {
-                        self.isModified = update.state.doc.toString() !== self.originalContent;
-                        self.updateSaveButtonState();
-                    }
-                }));
+                exts.push(CM6.EditorView.updateListener.of(self.trackSource.bind(self)));
             }
 
             var parent = textarea.parentNode;
@@ -589,8 +615,8 @@ var ConfigEditor = {
         }
 
         if (!this.isOverwrite) {
-            if (this.currentViewMode === 'original' && this.originalContent) {
-                renderEditor(this.originalContent, "text/yaml", false, true);
+            if (this.currentViewMode === 'original' && this.originalContent !== null) {
+                renderEditor(this.sourceDraft !== null ? this.sourceDraft : this.originalContent, "text/yaml", false, true);
                 statusText.textContent = '<%:Ready%>';
                 self.updateModeTabs();
                 return;
@@ -609,18 +635,22 @@ var ConfigEditor = {
                 return r.text();
             })
             .then(function(content) {
+                if (loadId !== self.loadId) return;
                 if (self.currentViewMode === 'runtime' && !self.isOverwrite) {
                     self.runtimeContent = content;
                     renderEditor(self.runtimeContent, "text/yaml", true, false);
                     statusText.textContent = '<%:Runtime config (read only)%>';
                 } else {
                     self.originalContent = content;
+                    self.sourceDraft = null;
+                    self.isModified = false;
                     renderEditor(self.originalContent, mode, false, !self.isOverwrite);
                     statusText.textContent = '<%:Ready%>';
                 }
                 self.updateModeTabs();
             })
             .catch(function(err) {
+                if (loadId !== self.loadId) return;
                 ocHideLoading(textarea.parentNode);
                 statusText.textContent = '<%:Load failed%>';
             });
@@ -628,7 +658,7 @@ var ConfigEditor = {
 
     showMergeView: function() {
         var self = this;
-        if (this.isOverwrite) return;
+        if (this.isOverwrite || !this.editorInstance) return;
         if (typeof CM6 === 'undefined') {
             ocRequireCM6(function() { self.showMergeView(); });
             return;
@@ -648,31 +678,30 @@ var ConfigEditor = {
         if (statusText) statusText.textContent = '<%:Loading...%>';
         if (editor_help) editor_help.innerHTML = ocEditorHelpHtml(true);
 
-        var getOriginal = function() {
-            return new Promise(function(resolve, reject) {
-                if (self.originalContent) return resolve(self.originalContent);
-                var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + encodeURIComponent(self.currentConfigFile);
-                fetch(url).then(function(r){return r.ok ? r.text() : ''}).then(function(text){
-                    resolve(text || '');
-                }).catch(function(){resolve('')});
+        var loadId = ++this.loadId;
+        var readConfig = function(path, cached) {
+            if (cached !== null && cached !== '') return Promise.resolve(cached);
+            var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + encodeURIComponent(path);
+            return fetch(url).then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.text();
             });
         };
-        var getRuntime = function() {
-            return new Promise(function(resolve, reject) {
-                if (self.runtimeContent) return resolve(self.runtimeContent);
-                var runtimePath = '/etc/openclash/' + encodeURIComponent(self.formatDisplayName(self.currentConfigFile));
-                var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + runtimePath;
-                fetch(url).then(function(r){return r.ok ? r.text() : ''}).then(function(text){
-                    resolve(text || '');
-                }).catch(function(){resolve('')});
-            });
-        };
+        var target = self.currentConfigFile;
+        var runtimePath = '/etc/openclash/' + self.formatDisplayName(target);
 
         this.mergeShowDifferences = true;
 
-        Promise.all([getOriginal(), getRuntime()]).then(function(contents){
-            var original = contents[0] || '';
-            var runtime = contents[1] || '';
+        Promise.all([
+            readConfig(self.currentConfigFile, self.originalContent),
+            readConfig(runtimePath, self.runtimeContent)
+        ]).then(function(contents){
+            if (loadId !== self.loadId) return;
+            if (self.originalContent === null) self.originalContent = contents[0];
+            self.runtimeContent = contents[1];
+            var original = self.sourceDraft !== null ? self.sourceDraft : self.originalContent;
+            var runtime = self.runtimeContent;
+            self.currentViewMode = 'original';
             container.innerHTML = '';
             if (self.editorInstance) self.destroyEditor();
 
@@ -686,12 +715,7 @@ var ConfigEditor = {
                 extB.push(topSearch);
             }
 
-            extA.push(CM6.EditorView.updateListener.of(function(update) {
-                if (update.docChanged) {
-                    self.isModified = update.state.doc.toString() !== self.originalContent;
-                    self.updateSaveButtonState();
-                }
-            }));
+            extA.push(CM6.EditorView.updateListener.of(self.trackSource.bind(self)));
 
             self.editorInstance = new CM6.MergeView(Object.assign({
                 a: {
@@ -706,6 +730,7 @@ var ConfigEditor = {
             }, ocMergeViewOptions({ highlightChanges: self.mergeShowDifferences })));
 
             self.mergeViewActive = true;
+            self.updateSaveButtonState();
             window.mergeViewInstance = self.editorInstance;
 
             if (CM6.primeMergeLayout) CM6.primeMergeLayout(self.editorInstance);
@@ -715,10 +740,14 @@ var ConfigEditor = {
             if (statusText) statusText.textContent = '<%:Compare mode: left(Original Config), right(Runtime Config)%>';
             var layoutBtn = document.getElementById('config-editor-layout');
             if (layoutBtn) layoutBtn.classList.add('active');
+        }, function() {
+            if (loadId !== self.loadId) return;
+            self.hideMergeView(true);
+            if (statusText) statusText.textContent = '<%:Load failed%>';
         });
     },
 
-    hideMergeView: function() {
+    hideMergeView: function(keepEditor) {
         var container = document.getElementById('config-mergeview-container');
         var textarea = document.getElementById('config-editor-textarea');
         var tabs = document.getElementById('config-mode-tabs');
@@ -728,11 +757,11 @@ var ConfigEditor = {
             container.innerHTML = '';
             container.classList.add('oc-hidden');
         }
-        if (textarea) textarea.classList.remove('oc-hidden');
+        if (textarea && !keepEditor) textarea.classList.remove('oc-hidden');
         if (!this.isOverwrite && tabs) tabs.classList.remove('oc-hidden');
         this.mergeViewActive = false;
         window.mergeViewInstance = null;
-        this.loadConfigContent();
+        if (!keepEditor) this.loadConfigContent();
 
         if (layoutBtn) {
             layoutBtn.classList.remove('active');
@@ -745,7 +774,7 @@ var ConfigEditor = {
     },
 
     saveConfigContent: function(onDone) {
-        if (!this.editorInstance || !this.isModified) {
+        if (!this.editorInstance || !this.isModified || this.saving) {
             if (onDone) onDone(false);
             return;
         }
@@ -757,15 +786,7 @@ var ConfigEditor = {
         statusText.textContent = '<%:Saving...%>';
         saveBtn.disabled = true;
 
-        var content;
-        if (this.mergeViewActive && this.editorInstance && this.editorInstance.a) {
-            content = this.editorInstance.a.state.doc.toString();
-        } else if (this.editorInstance.state) {
-            content = this.editorInstance.state.doc.toString();
-        } else {
-            content = '';
-        }
-
+        var content = this.sourceDraft;
         if (!content) {
             saveBtn.disabled = false;
             statusText.textContent = '<%:Config file content is empty%>';
@@ -777,6 +798,7 @@ var ConfigEditor = {
         var formData = new FormData();
         formData.append('content', new Blob([content.replace(/\r\n?/g, '\n')], { type: 'text/plain' }), target.split('/').pop());
 
+        this.saving = formData;
         fetch('/cgi-bin/luci/admin/services/openclash/config_file_save?config_file=' + encodeURIComponent(target), {
             method: 'POST',
             body: formData
@@ -786,14 +808,16 @@ var ConfigEditor = {
             return r.json();
         })
         .then(function(data) {
-            saveBtn.disabled = false;
+            if (self.saving !== formData) return;
+            self.saving = false;
+            self.updateSaveButtonState();
 
             if (data.status === 'success') {
                 self.originalContent = content;
-                self.isModified = false;
+                self.isModified = self.sourceDraft !== content;
                 self.updateSaveButtonState();
                 statusText.textContent = '<%:Saved successfully%>';
-                if (onDone) onDone(true);
+                if (onDone) onDone(!self.isModified);
 
                 setTimeout(function() {
                     if (statusText && statusText.textContent === '<%:Saved successfully%>') {
@@ -812,7 +836,9 @@ var ConfigEditor = {
             }
         })
         .catch(function(err) {
-            saveBtn.disabled = false;
+            if (self.saving !== formData) return;
+            self.saving = false;
+            self.updateSaveButtonState();
             statusText.textContent = '<%:Failed to save config file:%> ' + err.message;
             if (onDone) onDone(false);
         });
@@ -3058,7 +3084,7 @@ var ConfigEditor = {
     closeEditor: function() {
         var self = this;
         var finish = function() {
-            self.hideMergeView();
+            self.hideMergeView(true);
             self.hide();
 
             if (window.OverwriteSubscribeManager && window.OverwriteSubscribeManager.load) {

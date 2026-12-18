@@ -101,8 +101,9 @@ var SubscriptionUrlSetter = {
     filename: '',
     onSuccess: '',
 
-    show: function(filename, onSuccess) {
+    show: function(filename, onSuccess, configFile) {
         this.filename = filename;
+        this.configFile = configFile.split('/').pop();
         this.onSuccess = onSuccess || '';
         var overlay = document.getElementById('subscription-url-overlay');
         var textarea = document.getElementById('subscription-url-textarea');
@@ -212,7 +213,7 @@ var SubscriptionUrlSetter = {
     loadUrls: function() {
         var self = this;
         var useCached = function() {
-            var existingData = localStorage.getItem('sub_info_' + self.filename);
+            var existingData = localStorage.getItem('oc_sub_info_by_file_' + self.configFile);
             if (!existingData) return;
             try {
                 existingData = JSON.parse(existingData);
@@ -223,7 +224,7 @@ var SubscriptionUrlSetter = {
         };
 
         XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_info_data")%>', {
-            filename: this.filename
+            filename: this.filename, config_file: this.configFile
         }, function(x, status) {
             if (x && x.status == 200 && status) {
                 self.handleSubURL(status);
@@ -319,7 +320,6 @@ var CHART_PROTO = {
     tuic: { name: 'TUIC', color: '#25b5b8' },
     anytls: { name: 'AnyTLS', color: '#ec4899' },
     snell: { name: 'Snell', color: '#8b5cf6' },
-    hollow: { name: 'Hollow', color: '#a855f7' },
     wireguard: { name: 'WireGuard', color: '#64748b' },
     socks5: { name: 'SOCKS5', color: '#0ea5e9' },
     http: { name: 'HTTP', color: '#14b8a6' },
@@ -1327,10 +1327,10 @@ var SubPanel = {
         return div;
     },
 
-    refreshSubInfo: function(name) {
+    refreshSubInfo: function(params) {
         var self = this;
         XHR.get('<%=url("admin", "services", "openclash", "sub_info_get")%>', {
-            filename: name
+            filename: params.name, config_file: params.config_file
         }, function(x, data) {
             self.resultLoadDone();
             var box = self.el('sub-subinfo');
@@ -1417,10 +1417,11 @@ var SubPanel = {
         this.startResultLoading();
         this.renderKernelResult();
         var nameEl = this.el('sub-result-name');
-        if (nameEl) nameEl.textContent = /\.ya?ml$/i.test(params.name) ? params.name : params.name + '.yaml';
+        if (!params.config_file) params.config_file = params.name + '.yaml';
+        if (nameEl) nameEl.textContent = params.config_file;
         this.renderChips(params);
         XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
-            filename: params.name
+            filename: params.config_file
         }, function(x, data) {
             if (x && x.status == 200 && data && data.status === 'success') {
                 self.renderFromStats(data, params);
@@ -1429,7 +1430,7 @@ var SubPanel = {
                 self.resultLoadDone();
             }
         });
-        this.refreshSubInfo(params.name);
+        this.refreshSubInfo(params);
     },
 
     // mask the result view until every pane's request is in; a hard timeout keeps a
@@ -1516,7 +1517,7 @@ var SubPanel = {
         var self = this;
         var params = this.lastParams;
         XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
-            filename: params ? params.name : '',
+            filename: params ? params.config_file : '',
             static: '1'
         }, function(x, data) {
             if (self.lastParams !== params) return;
@@ -1811,7 +1812,7 @@ var SubPanel = {
         this.streamEndAt = 0;
         this.startStream('sw-log-host', 'init');
         XHR.get('<%=url("admin", "services", "openclash", "switch_config")%>', {
-            config_file: '/etc/openclash/config/' + name + '.yaml'
+            config_file: '/etc/openclash/config/' + name
         }, function(x, data) {
             if (x && x.status == 200 && data && data.status === 'success') {
                 self.setSwitchStage(1);
@@ -2973,9 +2974,11 @@ var ConfigUploader = {
         }, 30);
     },
 
-    showSummary: function(filename, onSuccess) {
+    showSummary: function(configFile, onSuccess) {
         var self = this;
-        if (!filename) return;
+        if (!configFile) return;
+        var file = configFile.split('/').pop();
+        var filename = file.replace(/\.ya?ml$/i, '');
         SubPanel.kernelResult = null;
         this.isEditMode = false;
         this.onSuccess = onSuccess || '';
@@ -2986,9 +2989,9 @@ var ConfigUploader = {
         SubPanel.setView('result');
         SubPanel.startResultLoading();
         XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_data")%>', {
-            filename: filename
+            filename: filename, config_file: file
         }, function(x, data) {
-            var params = { name: filename, sub_convert: '0', plain: true };
+            var params = { name: filename, config_file: file, sub_convert: '0', plain: true };
             if (x && x.status == 200 && data && data.address) {
                 params.plain = false;
                 params.sub_convert = data.sub_convert === '1' ? '1' : '0';
@@ -3009,6 +3012,8 @@ var ConfigUploader = {
         this.overlay.classList.add('show');
         this.reset();
         this.editFilename = filename;
+        this.editConfigFile = subscribeData && subscribeData.config_file;
+        this.editHasAge = !!(subscribeData && (subscribeData.config_age_secret || subscribeData.config_age_public));
 
         var isSubscribe = subscribeData && subscribeData.address;
         var advFileEnable = document.getElementById('advanced-options-enable-file');
@@ -3193,6 +3198,8 @@ var ConfigUploader = {
         this.formDirty = false;
         this.submitAttempted = false;
         this.editFilename = null;
+        this.editConfigFile = null;
+        this.editHasAge = false;
 
         this.switchMode('file');
         document.getElementById('config-filename-input').value = '';
@@ -3468,7 +3475,7 @@ var ConfigUploader = {
         }
 
         this.selectedFile = null;
-        ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
+        ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support config files%>' });
 
         this.updateSubmitButton();
         this.updateFoldSummaries();
@@ -3483,26 +3490,16 @@ var ConfigUploader = {
         this.setFilenameError('');
 
         if (!file) {
-            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
+            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support config files%>' });
             this.updateSubmitButton();
             statusText.classList.remove('is-error');
             statusText.textContent = '<%:Ready to upload file%>';
             return;
         }
 
-        if (!file.name.match(/\.(yaml|yml)$/i)) {
-            this.selectedFile = null;
-            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
-            statusText.classList.add('is-error');
-            statusText.textContent = '<%:Please select a YAML file%>';
-            this.updateSubmitButton();
-            return;
-        }
-
         ocSetUploadZoneFile(uploadZone, file);
 
-        var defaultName = file.name.replace(/\.(yaml|yml)$/i, '');
-        filenameInput.value = defaultName;
+        filenameInput.value = this.editFilename || file.name;
 
         this.updateSubmitButton();
         statusText.classList.remove('is-error');
@@ -3510,7 +3507,16 @@ var ConfigUploader = {
     },
 
     updateSubmitButton: function() {
-        var filename = document.getElementById('config-filename-input').value.trim();
+        var input = document.getElementById('config-filename-input');
+        input.readOnly = !!this.editFilename && !this.selectedFile;
+        if (input.readOnly) input.value = this.editFilename;
+        var filename = input.value.trim();
+        var suffix = document.getElementById('config-filename-extension');
+        var editing = this.editFilename && filename === this.editFilename;
+        var hasExt = /\.[^.\/]+$/.test(filename);
+        input.placeholder = this.currentMode === 'subscribe' ? '<%:Enter config name (without extension)%>' : '<%:File Name%>';
+        suffix.textContent = editing ? '.' + this.editConfigFile.split('.').pop() : '.yaml';
+        suffix.classList.toggle('oc-hidden', this.currentMode === 'file' && !editing && hasExt);
         var submitBtn = document.getElementById('config-upload-submit');
         var isValidFormat = false;
 
@@ -3718,13 +3724,37 @@ var ConfigUploader = {
 
     finishUpload: function(filename) {
         this.isProcessing = false;
-        this.lastParams = { name: filename, plain: true };
+        this.lastParams = { name: filename.replace(/\.ya?ml$/i, ''), config_file: filename, plain: true };
         SubPanel.clearError();
         SubPanel.setView('result');
         var status = document.getElementById('sub-result-status');
         if (status) status.textContent = '<%:Config saved%>';
         SubPanel.showResult(this.lastParams);
         if (this.onSuccess) setTimeout(this.onSuccess, 0);
+    },
+
+    saveAgeConfig: function(filename, secret, publicKey, algo, done, create, subOverwriteUrl) {
+        var self = this;
+        var settings = new FormData();
+        settings.append('name', filename);
+        settings.append('age_secret', secret);
+        settings.append('age_public', publicKey);
+        settings.append('age_algo', algo);
+        if (create) settings.append('create', '1');
+        if (this.editConfigFile) settings.append('config_file', this.editConfigFile);
+        if (subOverwriteUrl) settings.append('sub_overwrite_url', subOverwriteUrl);
+        fetch('<%=url("admin", "services", "openclash", "add_age_config")%>', {
+            method: 'POST',
+            body: settings
+        }).then(function(response) {
+            if (!response.ok) throw new Error();
+            return response.json();
+        }).then(function(data) {
+            if (data.status !== 'success') throw new Error();
+            done();
+        }).catch(function() {
+            self.handleError('<%:Failed to save%>');
+        });
     },
 
     uploadFile: function() {
@@ -3741,27 +3771,19 @@ var ConfigUploader = {
         }
         this.setFilenameError('');
 
+        if (this.editFilename && !this.selectedFile && filename !== this.editFilename) {
+            this.setFilenameError('<%:Rename Failed%>');
+            return;
+        }
         var advFileEnableEl = document.getElementById('advanced-options-enable-file');
         var advFileChecked = advFileEnableEl ? advFileEnableEl.checked : false;
         var subOverwriteFileInput = document.getElementById('sub-overwrite-url-input-file');
-        var subOverwriteFileUrls = (advFileChecked && subOverwriteFileInput) ? subOverwriteFileInput.value.trim() : '';
-
-        if (this.editFilename || this.selectedFile) {
-            var ageSecret = advFileChecked ? (document.getElementById('age-secret-input').value || '') : '';
-            var agePublic = advFileChecked ? (document.getElementById('age-public-input').value || '') : '';
-            var ageAlgoEl = document.getElementById('age-algo-select'), ageAlgo = advFileChecked ? (ageAlgoEl ? ageAlgoEl.value : '') : '';
-            var editSubOverwriteUrls = (!this.selectedFile && this.editFilename) ? subOverwriteFileUrls : '';
-
-            XHR.get('<%=url("admin", "services", "openclash", "add_age_config")%>', {
-                name: filename,
-                age_secret: ageSecret,
-                age_public: agePublic,
-                age_algo: ageAlgo,
-                sub_overwrite_url: editSubOverwriteUrls
-            }, function(x3, data3) {
-
-            });
-        }
+        var subOverwriteFileUrls = (advFileChecked && subOverwriteFileInput && subOverwriteFileInput.value) ? subOverwriteFileInput.value.trim() : '';
+        var advanced = advFileChecked;
+        var ageSecret = advanced ? (document.getElementById('age-secret-input').value || '').trim() : '';
+        var agePublic = advanced ? (document.getElementById('age-public-input').value || '').trim() : '';
+        var ageAlgoEl = document.getElementById('age-algo-select');
+        var ageAlgo = advanced ? (ageAlgoEl ? ageAlgoEl.value : '') : '';
 
         var self = this;
         this.isProcessing = true;
@@ -3777,10 +3799,23 @@ var ConfigUploader = {
 
         if (!this.selectedFile) {
             if (this.editFilename) {
-                this.finishUpload(filename);
+                var file = this.editConfigFile.split('/').pop();
+                if (!this.editHasAge && !ageSecret && !agePublic && !subOverwriteFileUrls) {
+                    this.finishUpload(file);
+                    return;
+                }
+                this.saveAgeConfig(filename, ageSecret, agePublic, ageAlgo, function() {
+                    self.finishUpload(file);
+                }, false, subOverwriteFileUrls);
                 return;
             }
-            var targetName = /\.ya?ml$/i.test(filename) ? filename : filename + '.yaml';
+            var targetName = /\.[^.\/]+$/.test(filename) ? filename : filename + '.yaml';
+            if (ageSecret || agePublic) {
+                this.saveAgeConfig(targetName, ageSecret, agePublic, ageAlgo, function() {
+                    self.finishUpload(targetName);
+                }, true, subOverwriteFileUrls);
+                return;
+            }
             XHR.get('<%=url("admin", "services", "openclash", "create_file")%>', {
                 filename: targetName,
                 filepath: '/etc/openclash/config/',
@@ -3798,7 +3833,14 @@ var ConfigUploader = {
         self.progressBar.start('<%:Uploading...%>');
 
         var formData = new FormData();
-        formData.append('config_file', this.selectedFile, filename);
+        if (ageSecret || agePublic) {
+            formData.append('age_secret', ageSecret);
+            formData.append('age_public', agePublic);
+            formData.append('age_algo', ageAlgo);
+        }
+        var uploadName = this.editConfigFile && filename === this.editFilename
+            ? this.editConfigFile.split('/').pop() : filename;
+        formData.append('config_file', this.selectedFile, uploadName);
         formData.append('sub_overwrite_url', subOverwriteFileUrls);
 
         ocPostFormWithProgress(
@@ -3812,7 +3854,7 @@ var ConfigUploader = {
             }
             self.progressBar.done('<%:Upload completed%>');
             if (res.data && res.data.status === 'success') {
-                self.finishUpload(filename);
+                self.finishUpload(res.data.filename || uploadName);
             } else {
                 throw new Error((res.data && res.data.message) || '<%:Upload failed%>');
             }
@@ -3825,6 +3867,10 @@ var ConfigUploader = {
     processSubscription: function() {
         var url = document.getElementById('subscribe-url-input').value.trim();
         var filename = document.getElementById('config-filename-input').value.trim();
+        if (this.editFilename && filename !== this.editFilename) {
+            this.setFilenameError('<%:Rename Failed%>');
+            return;
+        }
         var userAgent = document.getElementById('subscribe-ua-input').value;
         var subscribeUaCustom = document.getElementById('subscribe-ua-custom');
 
@@ -4002,12 +4048,11 @@ var ConfigUploader = {
         };
         this.lastParams = params;
 
-        XHR.get('<%=url("admin", "services", "openclash", "add_age_config")%>', {
-            name: filename,
-            age_secret: ageSecret,
-            age_public: agePublic,
-            age_algo: ageAlgo
-        }, function(x3, data3) {
+        if (!this.editHasAge && !ageSecret && !agePublic) {
+            this.runSubscription(params);
+            return;
+        }
+        this.saveAgeConfig(filename, ageSecret, agePublic, ageAlgo, function() {
             if (!url) {
                 self.isProcessing = false;
                 finishSave();
@@ -4076,9 +4121,9 @@ var ConfigUploader = {
 
     openPendingResult: function() {
         if (!this.pendingResult) return;
-        var pending = this.pendingResult;
+        this.lastParams = this.pendingResult.params;
         this.pendingResult = null;
-        SubPanel.showResult(pending.params);
+        SubPanel.showResult(this.lastParams);
     },
 
     retryOperation: function(plain) {
@@ -4100,7 +4145,7 @@ var ConfigUploader = {
     },
 
     resultFilename: function() {
-        return this.lastParams ? this.lastParams.name : '';
+        return this.lastParams ? this.lastParams.config_file : '';
     },
 
     refreshResult: function() {
@@ -4108,7 +4153,7 @@ var ConfigUploader = {
         var self = this;
         SubPanel.startResultLoading();
         XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
-            filename: this.lastParams.name
+            filename: this.lastParams.config_file
         }, function(x, data) {
             if (x && x.status == 200 && data && data.status === 'success') {
                 SubPanel.renderFromStats(data, self.lastParams);
@@ -4117,7 +4162,7 @@ var ConfigUploader = {
                 SubPanel.resultLoadDone();
             }
         });
-        SubPanel.refreshSubInfo(this.lastParams.name);
+        SubPanel.refreshSubInfo(this.lastParams);
     },
 
     switchCurrent: function() {

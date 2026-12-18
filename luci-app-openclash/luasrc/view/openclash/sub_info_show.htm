@@ -1,11 +1,13 @@
 <%+cbi/valueheader%>
 <%
     local fs = require "luci.openclash"
-    local filename = fs.filename(self:cfgvalue(section))
+    local val = self:cfgvalue(section)
+    local filename = fs.filename(val)
+    local file = filename .. (val:match("%.[Yy][Aa]?[Mm][Ll]$") or "")
     local idname = math.random(1000) .. (string.match(filename, "[%w_]+") or "")
 %>
 
-<div class="oc oc-sub-info" id="oc-sub-info-<%=idname%>" data-sub-id="<%=idname%>" data-sub-file="<%=pcdata(filename)%>">
+<div class="oc oc-sub-info" id="oc-sub-info-<%=idname%>" data-sub-id="<%=idname%>" data-sub-name="<%=pcdata(filename)%>" data-sub-file="<%=pcdata(file)%>">
     <div class="sub_div">
         <span id="<%=idname%>" class="sub_tab"></span>
         <button type="button" class="sub_setting" title="<%:Refresh%>" onclick="return OcSubInfo.refresh(this, true)">

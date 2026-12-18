@@ -1,7 +1,6 @@
 <%+cbi/valueheader%>
 <%
-	local fs = require "luci.openclash"
-	local filename = fs.filename(self:cfgvalue(section)) or "config"
+	local filename = self:cfgvalue(section) or "config"
 	local display = self.display or ""
 %>
 <% if display == "" then %>

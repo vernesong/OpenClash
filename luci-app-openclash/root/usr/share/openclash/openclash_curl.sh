@@ -26,7 +26,13 @@ DOWNLOAD_FILE_CURL() {
     DOWNLOAD_PATH=$2
     FILE_PATH=$3
     DOWNLOAD_UA=$4
-    SECRET_KEY=$5
+    local age_public_key="$5"
+    case "$age_public_key" in
+        '' ) ;;
+        *[!a-z0-9]*) return 1 ;;
+        age1*) ;;
+        *) return 1 ;;
+    esac
     CUSTOM_HEADERS=$6
     [ -z "$DOWNLOAD_UA" ] && DOWNLOAD_UA="$DEFAULT_UA"
     HEADER_TMP="/tmp/openclash_curl_header_$$"
@@ -36,7 +42,7 @@ DOWNLOAD_FILE_CURL() {
     CACHED_ETAG=$(GET_ETAG_BY_PATH "$FILE_PATH")
     ETAG_HEADER=""
 
-    if [ -n "$CACHED_ETAG" ] && [ -e "$FILE_PATH" ]; then
+    if [ "${SKIP_ETAG:-0}" != 1 ] && [ -n "$CACHED_ETAG" ] && [ -e "$FILE_PATH" ]; then
         CACHED_URL=$(GET_ETAG_URL_BY_PATH "$FILE_PATH")
         CACHED_HASH=$(GET_ETAG_HASH_BY_PATH "$FILE_PATH")
         FILE_HASH=$(md5sum "$FILE_PATH" 2>/dev/null)
@@ -64,19 +70,19 @@ EOF
         LOG_OUT "Downloading:【${DOWNLOAD_NAME} - 0%】..."
 
         (
-            if [ -n "$SECRET_KEY" ] && [ -n "$ETAG_HEADER" ]; then
+            if [ -n "$age_public_key" ] && [ -n "$ETAG_HEADER" ]; then
                 curl -# -L --connect-timeout 30 -m 180 --speed-time 30 --speed-limit 1 --retry 2 \
                     -D "$HEADER_TMP" \
                     -H "User-Agent: ${DOWNLOAD_UA}" \
-                    -H "X-Age-Public-Key: ${SECRET_KEY}" \
+                    -H "X-Age-Public-Key: ${age_public_key}" \
                     -H "$ETAG_HEADER" \
                     "$@" \
                     "$DOWNLOAD_URL" -o "$DOWNLOAD_TMP" 2>"$TEMP_LOG"
-            elif [ -n "$SECRET_KEY" ]; then
+            elif [ -n "$age_public_key" ]; then
                 curl -# -L --connect-timeout 30 -m 180 --speed-time 30 --speed-limit 1 --retry 2 \
                     -D "$HEADER_TMP" \
                     -H "User-Agent: ${DOWNLOAD_UA}" \
-                    -H "X-Age-Public-Key: ${SECRET_KEY}" \
+                    -H "X-Age-Public-Key: ${age_public_key}" \
                     "$@" \
                     "$DOWNLOAD_URL" -o "$DOWNLOAD_TMP" 2>"$TEMP_LOG"
             elif [ -n "$ETAG_HEADER" ]; then
@@ -147,19 +153,19 @@ EOF
         while [ "$DOWNLOAD_TRY" -lt "$MAX_DOWNLOAD_RETRIES" ]; do
             DOWNLOAD_TRY=$((DOWNLOAD_TRY + 1))
             rm -f "$HEADER_TMP" "$DOWNLOAD_TMP"
-            if [ -n "$SECRET_KEY" ] && [ -n "$ETAG_HEADER" ]; then
+            if [ -n "$age_public_key" ] && [ -n "$ETAG_HEADER" ]; then
                 CURL_OUTPUT=$(curl -w "\n%{http_code}" -SsL --connect-timeout 30 -m 180 --speed-time 30 --speed-limit 1 --retry 2 \
                     -D "$HEADER_TMP" \
                     -H "User-Agent: ${DOWNLOAD_UA}" \
-                    -H "X-Age-Public-Key: ${SECRET_KEY}" \
+                    -H "X-Age-Public-Key: ${age_public_key}" \
                     -H "$ETAG_HEADER" \
                     "$@" \
                     "$DOWNLOAD_URL" -o "$DOWNLOAD_TMP" 2>&1)
-            elif [ -n "$SECRET_KEY" ]; then
+            elif [ -n "$age_public_key" ]; then
                 CURL_OUTPUT=$(curl -w "\n%{http_code}" -SsL --connect-timeout 30 -m 180 --speed-time 30 --speed-limit 1 --retry 2 \
                     -D "$HEADER_TMP" \
                     -H "User-Agent: ${DOWNLOAD_UA}" \
-                    -H "X-Age-Public-Key: ${SECRET_KEY}" \
+                    -H "X-Age-Public-Key: ${age_public_key}" \
                     "$@" \
                     "$DOWNLOAD_URL" -o "$DOWNLOAD_TMP" 2>&1)
             elif [ -n "$ETAG_HEADER" ]; then
@@ -206,6 +212,20 @@ EOF
         return 1
     fi
 
+    # Direct overwrite jobs can target the same databases as the resource updaters.
+    case "${DOWNLOAD_PATH%/*}" in
+        /etc/openclash|/tmp/etc/openclash)
+            case "$DOWNLOAD_NAME" in
+                Country.mmdb|GeoSite.dat|GeoIP.dat|ASN.mmdb|Model.bin|china_ip_route.ipset|china_ip6_route.ipset)
+                    if [ ! -s "$DOWNLOAD_TMP" ]; then
+                        LOG_OUT "【${DOWNLOAD_PATH}】Download Failed:【Empty resource】"
+                        rm -f "$HEADER_TMP" "$DOWNLOAD_TMP"
+                        return 1
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
     if ! mv -f "$DOWNLOAD_TMP" "$DOWNLOAD_PATH"; then
         LOG_OUT "【${DOWNLOAD_PATH}】Download Failed:【Unable to save download file】"
         rm -f "$HEADER_TMP" "$DOWNLOAD_TMP"
@@ -220,6 +240,18 @@ EOF
     rm -f "$HEADER_TMP" "$DOWNLOAD_TMP"
 
     return 0
+}
+
+# Resource updaters validate the body before saving its ETag against the installed file.
+install_downloaded_resource() {
+    local changed=0
+    [ -s "$1" ] || return 1
+    if ! cmp -s "$1" "$2"; then
+        replace_openclash_file mv "$1" "$2" || return 1
+        changed=1
+    fi
+    [ -z "$NEW_ETAG" ] || SAVE_ETAG_TO_CACHE "$DOWNLOAD_URL" "$NEW_ETAG" "$2"
+    [ "$changed" = 1 ] || return 2
 }
 
 CHECKSUM_RAW_PREFIX="https://raw.githubusercontent.com/vernesong/OpenClash"

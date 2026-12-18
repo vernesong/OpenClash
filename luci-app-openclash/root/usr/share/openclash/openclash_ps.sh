@@ -3,6 +3,19 @@
 
 JOB_REGISTRY_DIR="/tmp/openclash_jobs.d"
 
+replace_openclash_file() {
+   local source="$2" target="$3" staged
+   [ ! -d "$target" ] || return 1
+   staged=$(mktemp "${target%/*}/.openclash-file.XXXXXX") || return 1
+   if [ "$1" = cp ]; then
+      cp -p "$source" "$staged"
+   else
+      mv -f "$source" "$staged"
+   fi && mv -f "$staged" "$target" && return 0
+   rm -f "$staged"
+   return 1
+}
+
 unify_ps_status() {
    if [ "$(ps --version 2>&1 |grep -c procps-ng)" -eq 1 ]; then
       echo "$(ps -efw |grep -v grep |grep -c "$1")"

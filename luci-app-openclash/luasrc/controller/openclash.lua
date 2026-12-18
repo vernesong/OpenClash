@@ -153,12 +153,7 @@ else
 	opkg = nil
 end
 
-local core_path_mode = fs.uci_get_config("config", "small_flash_memory")
-if core_path_mode ~= "1" then
-	meta_core_path="/etc/openclash/core/clash_meta"
-else
-	meta_core_path="/tmp/etc/openclash/core/clash_meta"
-end
+meta_core_path = fs.meta_core_path()
 
 local function is_running()
 	return SYS.call("pidof clash >/dev/null") == 0
@@ -537,8 +532,21 @@ function action_update_config()
 
 	local no_restart = HTTP.formvalue("no_restart")
 	local restart_arg = no_restart == "1" and " norestart" or ""
+	local config_file = HTTP.formvalue("config_file")
+	local target_env = ""
+	if config_file and config_file ~= "" then
+		local base = config_file:match("^/etc/openclash/config/([^/]+)$")
+		if not base or not is_safe_filename(base) then
+			HTTP.write_json({
+				status = "error",
+				message = "Invalid config file path"
+			})
+			return
+		end
+		target_env = "OPENCLASH_TARGET_CONFIG=" .. UTIL.shellquote(config_file) .. " "
+	end
 
-	local update_result = SYS.call(string.format("/usr/share/openclash/openclash.sh %s%s >/dev/null 2>&1", UTIL.shellquote(filename), restart_arg))
+	local update_result = SYS.call(string.format("%s/usr/share/openclash/openclash.sh %s%s >/dev/null 2>&1", target_env, UTIL.shellquote(filename), restart_arg))
 
 	if update_result == 0 then
 		HTTP.write_json({
@@ -637,35 +645,10 @@ function action_switch_config()
 		return
 	end
 
-	-- only the config directory may be selected; the name itself is not restricted,
-	-- so files the filesystem accepts stay switchable
-	local config_base = config_file:match("^/etc/openclash/config/([^/]+)$")
-	if not config_base or config_base == "." or config_base == ".." then
+	local saved, message = fs.save_config_selection(uci, config_file, "1")
+	if not saved then
 		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			status = "error",
-			message = "Invalid config file path: " .. config_file
-		})
-		return
-	end
-
-	if not fs.access(config_file) then
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			status = "error",
-			message = "Config file does not exist: " .. config_file
-		})
-		return
-	end
-
-	uci:set("openclash", "config", "config_path", config_file)
-	uci:set("openclash", "config", "enable", "1")
-	if not uci:commit("openclash") then
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			status = "error",
-			message = "Failed to save settings, check router storage and try again"
-		})
+		HTTP.write_json({ status = "error", message = message })
 		return
 	end
 
@@ -885,10 +868,9 @@ local SUB_UA_DEFAULT = "clash-verge/v2.5.10"
 -- stored URL may carry no #ua marker; the subscription entry knows which UA it downloads with
 local function config_subscribe_ua(filename)
         local ua
-        local base = filename:gsub("%.ya?ml$", "")
         uci:foreach("openclash", "config_subscribe",
                 function(s)
-                        if s.name == filename or s.name == base then
+                        if s.name == filename then
                                 ua = s.sub_ua
                                 return false
                         end
@@ -913,7 +895,8 @@ local function with_config_ua(result, filename)
         return result
 end
 
-function get_sub_url(filename)
+function get_sub_url(filename, config_file)
+	if config_file and fs.age_config_name(config_file) ~= filename then return nil end
 	local sub_url, sub_url_ua = nil, nil
 	local info_tb = {}
 	local providers = {}
@@ -957,7 +940,7 @@ function get_sub_url(filename)
 	end
 
 	-- Priority 2: YAML proxy-providers (use actual config file content first)
-	local config_path = "/etc/openclash/config/" .. fs.basename(filename .. ".yaml")
+	local config_path = "/etc/openclash/config/" .. fs.basename(config_file or filename .. ".yaml")
 
 	if fs.access(config_path) then
 		local ruby_result = SYS.exec(string.format([[
@@ -1014,6 +997,7 @@ function get_sub_url(filename)
 	end
 
 	-- Priority 3: config_subscribe table (last fallback)
+	if config_file and fs.age_config_name(config_file) ~= filename then return nil end
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
 			if s.name == filename and s.address and string.find(s.address, "http") then
@@ -1049,14 +1033,13 @@ function sub_info_get()
 	local providers_data = {}
 
 	filename = HTTP.formvalue("filename")
+	local config_file = HTTP.formvalue("config_file")
 	sub_info = ""
 	sub_ua = SUB_UA_DEFAULT
 	sub_headers = ""
-	-- the config list passes the file name; subscription entries are keyed by the bare config name
-	local base = filename and filename:gsub("%.ya?ml$", "") or filename
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
-			if s.name == filename or s.name == base then
+			if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 				if s.sub_ua then
 					sub_ua = s.sub_ua
 				end
@@ -1078,8 +1061,8 @@ function sub_info_get()
 		if info then
 			providers_data[#providers_data + 1] = info
 		end
-	elseif base and not is_start() then
-		url_result = get_sub_url(base)
+	elseif filename and not is_start() then
+		url_result = get_sub_url(filename, config_file)
 
 		if url_result then
 			if url_result.type == "single" then
@@ -1422,6 +1405,7 @@ end
 function action_toolbar_show()
 	local pid = proc_find_core_pid()
 	local connection, up_total, down_total = "0", "0", "0"
+	local sample_valid = false
 	local mem, cpu_ticks = 0, 0
 	local load_avg = "0"
 	local cpu_count = proc_cpu_count()
@@ -1433,8 +1417,11 @@ function action_toolbar_show()
 		-- the totals are cumulative, the page turns two samples into the current rate
 		local connections_raw = core_api_get("/connections")
 		local connections = connections_raw and json.parse(connections_raw) or nil
-		if connections and connections.connections then
-			connection = #(connections.connections)
+		if type(connections) == "table" and type(connections.uploadTotal) == "number"
+			and type(connections.downloadTotal) == "number" and connections.uploadTotal >= 0
+			and connections.downloadTotal >= 0 then
+			connection = type(connections.connections) == "table" and #connections.connections or 0
+			sample_valid = true
 			up_total = connections.uploadTotal
 			down_total = connections.downloadTotal
 		end
@@ -1451,6 +1438,7 @@ function action_toolbar_show()
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
+		sample_valid = sample_valid,
 		connections = connection,
 		up_total = up_total,
 		down_total = down_total,
@@ -2437,8 +2425,6 @@ function action_get_debug_logs()
 end
 
 function action_backup()
-	-- a hard link keeps the archive member current even when an earlier attempt was interrupted
-	local config = SYS.call("ln -f /etc/config/openclash /etc/openclash/openclash >/dev/null 2>&1")
 	local reader = ltn12_popen(fs.backup_command("."))
 
 	HTTP.header(
@@ -2449,11 +2435,9 @@ function action_backup()
 	HTTP.prepare_content("application/x-targz")
 	luci.ltn12.pump.all(reader, HTTP.write)
 	reader.kill()
-	SYS.call("rm -f /etc/openclash/openclash >/dev/null 2>&1")
 end
 
 function action_backup_ex_core()
-	local config = SYS.call("ln -f /etc/config/openclash /etc/openclash/openclash >/dev/null 2>&1")
 	local reader = ltn12_popen(fs.backup_command(".", "core"))
 
 	HTTP.header(
@@ -2464,7 +2448,6 @@ function action_backup_ex_core()
 	HTTP.prepare_content("application/x-targz")
 	luci.ltn12.pump.all(reader, HTTP.write)
 	reader.kill()
-	SYS.call("rm -f /etc/openclash/openclash >/dev/null 2>&1")
 end
 
 function action_backup_only_config()
@@ -2594,29 +2577,25 @@ local plugin_file_dirs = {
 
 -- Creates the file only when the name is still free; an existing config must not be truncated.
 local function create_new_file(file_path)
-	if fs.access(file_path) then
-		HTTP.status(409, "A file with this name already exists")
-		return false
+	if file_path:match("^/etc/openclash/config/") then
+		local alias = fs.age_config_name(file_path)
+		local _, err = fs.get_age_keys(alias, uci, file_path)
+		if err then
+			HTTP.status(409, "A file with this name already exists")
+			return false
+		end
 	end
-	local file = nixio.open(file_path, nixio.open_flags("wronly", "creat", "excl"))
+	local file, err = nixio.open(file_path, nixio.open_flags("wronly", "creat", "excl"))
 	if file then
 		file:close()
 		return true
 	end
-	HTTP.status(500, "Create File Failed")
-	return false
-end
-
--- Uploads are staged beside the destination so readers only see complete files.
-local function open_upload_stage(dir)
-	local stage = (SYS.exec("mktemp " .. UTIL.shellquote(dir .. "/.openclash-upload.XXXXXX") .. " 2>/dev/null") or ""):match("^(%S+)")
-	if not stage then return nil end
-	local file = io.open(stage, "wb")
-	if not file then
-		fs.unlink(stage)
-		return nil
+	if err == nixio.const.EEXIST then
+		HTTP.status(409, "A file with this name already exists")
+	else
+		HTTP.status(500, "Create File Failed")
 	end
-	return file, stage
+	return false
 end
 
 function create_file()
@@ -2626,7 +2605,15 @@ function create_file()
 		HTTP.status(400, "Invalid file path")
 		return
 	end
-	if not create_new_file(file_dir .. file_name) then return end
+	local created
+	if file_dir == "/etc/openclash/config/" then
+		created = fs.with_config_lock(function()
+			return create_new_file(file_dir .. file_name)
+		end)
+	else
+		created = create_new_file(file_dir .. file_name)
+	end
+	if not created then return end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if file_dir == "/etc/openclash/config/" and sub_overwrite_url ~= "" then
 		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "clash-verge/v2.5.10")
@@ -2643,35 +2630,57 @@ function rename_file()
 	end
 	local old_file_path = file_path .. old_file_name
 	local new_file_path = file_path .. new_file_name
-	if not fs.isfile(old_file_path) then
-		HTTP.status(404, "File not found")
-		return
-	end
-	if old_file_path == new_file_path then
-		return
-	end
-	if not create_new_file(new_file_path) then return end
-	local old_run_file_path = "/etc/openclash/" .. old_file_name
-	local new_run_file_path = "/etc/openclash/" .. new_file_name
-	if fs.rename(old_file_path, new_file_path) then
-		if file_path == "/etc/openclash/config/" then
-			if fs.uci_get_config("config", "config_path") == old_file_path then
-				uci:set("openclash", "config", "config_path", new_file_path)
+	local config = file_path == "/etc/openclash/config/"
+	local function move()
+		if not fs.isfile(old_file_path) then
+			HTTP.status(404, "File not found")
+			return true
+		end
+		if old_file_path == new_file_path then return true end
+		if config then
+			-- Automatic updates always write <name>.yaml, including before the first download.
+			local target = fs.age_config_name(new_file_name)
+			local conflict = false
+			if target ~= fs.age_config_name(old_file_name) then
+				local keys, err = fs.get_age_keys(target, uci, new_file_name)
+				if err then return false end
+				conflict = keys.section ~= nil
 			end
-
+			local _, err = uci:foreach("openclash", "config_subscribe", function(s)
+				local download = (s.name or "config") .. ".yaml"
+				if (download == old_file_name and new_file_name ~= target .. ".yaml") or download == new_file_name then
+					conflict = true
+				end
+			end)
+			if err then return false end
+			if conflict then
+				HTTP.status(409, "A file with this name already exists")
+				return true
+			end
+		end
+		if not create_new_file(new_file_path) then return true end
+		if not os.rename(old_file_path, new_file_path) then
+			fs.unlink(new_file_path)
+			return false
+		end
+		if config then
+			if not fs.commit_config_change(uci, function()
+				return fs.migrate_config(uci, old_file_path, new_file_path, false)
+			end) then
+				os.rename(new_file_path, old_file_path)
+				return false
+			end
+			fs.rename_config_history(old_file_path, new_file_path)
+			local old_run_file_path = "/etc/openclash/" .. old_file_name
 			if fs.isfile(old_run_file_path) then
-				fs.rename(old_run_file_path, new_run_file_path)
+				fs.rename(old_run_file_path, "/etc/openclash/" .. new_file_name)
 			end
-
-			fs.config_refs(old_file_name, new_file_name)
 			SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 		end
 		HTTP.status(200, "Rename File Successful")
-	else
-		fs.unlink(new_file_path)
-		HTTP.status(500, "Rename File Failed")
+		return true
 	end
-	return
+	if not fs.with_config_lock(move) then HTTP.status(500, "Rename File Failed") end
 end
 
 -- The probe prints while curl children still hold stdout, so the stream must end on the
@@ -4874,69 +4883,46 @@ function FindProxyForURLEx(url, host) {
 	return pac_script
 end
 
-local function kill_process()
-	local cmd = string.format("%s |grep -E 'openclash|clash|mihomo' |grep -v grep |awk '{print $1}' |xargs -r kill -9 >/dev/null 2>&1", fs.ps_cmd())
-	SYS.call(cmd)
-end
-
 function action_oc_action()
 	local action = HTTP.formvalue("action")
-	local config_file = HTTP.formvalue("config_file")
-
-	if not action then
-		HTTP.status(500, "Missing action parameter")
+	if action ~= "start" and action ~= "restart" and action ~= "stop" then
+		HTTP.status(400, "Invalid action parameter")
 		return
 	end
 
-	if config_file and config_file ~= "" then
-		local config_path = "/etc/openclash/config/" .. config_file
-		if not fs.access(config_path) then
-			HTTP.status(500, "Config file not found")
-			return
-		end
-
-		if uci:get("openclash", "config", "config_path") ~= config_path then
-			uci:set("openclash", "config", "config_path", config_path)
-		end
-	end
-
-	if action == "start" then
-		if uci:get("openclash", "config", "enable") ~= "1" then
-			uci:set("openclash", "config", "enable", "1")
-			uci:commit("openclash")
-		end
-		if not is_running() then
-			kill_process()
-			SYS.call("/etc/init.d/openclash start >/dev/null 2>&1")
-		else
-			SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1")
-		end
-	elseif action == "stop" then
-		if uci:get("openclash", "config", "enable") ~= "0" then
-			uci:set("openclash", "config", "enable", "0")
-			uci:commit("openclash")
-		end
-		kill_process()
-		SYS.call("/etc/init.d/openclash stop >/dev/null 2>&1")
-	elseif action == "restart" then
-		if uci:get("openclash", "config", "enable") ~= "1" then
-			uci:set("openclash", "config", "enable", "1")
-			uci:commit("openclash")
-		end
-		kill_process()
-		SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1")
+	local config_path, enable
+	if action == "stop" then
+		enable = "0"
 	else
-		HTTP.status(500, "Invalid action parameter")
+		enable = "1"
+		local config_file = HTTP.formvalue("config_file")
+		if config_file and config_file ~= "" then
+			config_path = "/etc/openclash/config/" .. config_file
+		else
+			local active = uci:get("openclash", "config", "config_path")
+			if active and fs.access(active) then config_path = active end
+		end
+	end
+	local saved, message = fs.save_config_selection(uci, config_path, enable)
+	if not saved then
+		HTTP.status(500, "Unable to apply settings")
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({ status = "error", message = message })
 		return
 	end
 
+	local command = action
+	if command == "start" and is_running() then command = "restart" end
+	if SYS.call("/etc/init.d/openclash " .. command .. " >/dev/null 2>&1") ~= 0 then
+		HTTP.status(500, "Service action failed")
+		return
+	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({status = "success", action = action})
 end
 
 function action_config_file_list()
 	local config_files = {}
-	local age_files = {}
 	local current_config = ""
 	local config_path = fs.uci_get_config("config", "config_path")
 
@@ -4944,25 +4930,12 @@ function action_config_file_list()
 		current_config = config_path
 	end
 
-	uci:foreach("openclash", "config_age_secret", function(a)
-		if a.name and (a.secret or a.public) then
-			table.insert(age_files, {
-				name = a.name,
-				secret = a.secret or "",
-				public = a.public or ""
-			})
-		else
-			uci:delete("openclash", "config_age_secret", a[".name"])
-			uci:commit("openclash")
-		end
-	end)
-
 	local subscribe_schedules = {}
 	uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name and s.address and s.address ~= "" then
 			local schedule = fs.config_subscribe_schedule(s[".name"])
 			if schedule.auto_update == "1" then
-				subscribe_schedules[s.name:gsub("%.ya?ml$", "")] = {
+				subscribe_schedules[s.name .. ".yaml"] = {
 					mode = schedule.mode,
 					week = schedule.week,
 					hour = schedule.hour,
@@ -4990,9 +4963,13 @@ function action_config_file_list()
 		end
 	end
 	fingerprint_parts[#fingerprint_parts + 1] = table.concat(fingerprint_files, "|")
-	for _, a in ipairs(age_files) do
-		fingerprint_parts[#fingerprint_parts + 1] = "AGE:" .. a.name .. ":" .. (a.secret ~= "" and "1" or "0")
-	end
+	local has_age = false
+	uci:foreach("openclash", "config_age_secret", function(a)
+		if a.name and (a.secret or a.public) then
+			has_age = true
+			fingerprint_parts[#fingerprint_parts + 1] = "AGE:" .. a.name .. ":" .. (a.secret and a.secret ~= "" and "1" or "0")
+		end
+	end)
 	local fingerprint = table.concat(fingerprint_parts, "||")
 
 	if client_fp and client_fp == fingerprint then
@@ -5004,20 +4981,16 @@ function action_config_file_list()
 		local ok, stat = pcall(fs.stat, full_path)
 		local st = ok and stat or nil
 		if not st or st.type == "regular" then
-			local name_no_ext = file:match("^(.*)%.ya?ml$") or file
+			local name_no_ext = fs.age_config_name(file)
 			local is_age = false
-			if not cache_valid and #age_files > 0 then
+			if not cache_valid and has_age then
 				local cok, cfile = pcall(io.open, full_path, "r")
 				if cok and cfile then
 					local rok, content = pcall(cfile.read, cfile, 1024)
 					cfile:close()
-					if rok and content and content:find("BEGIN AGE ENCRYPTED FILE", 1, true) then
-						for _, age in ipairs(age_files) do
-							if age.name == name_no_ext and age.secret then
-								is_age = true
-								break
-							end
-						end
+					if rok and content and fs.is_age_encrypted(content) then
+						local key = fs.get_age_keys(name_no_ext, uci, file)
+						is_age = key.hidden or (key.secret ~= nil and key.secret ~= "")
 					end
 				end
 			end
@@ -5028,7 +5001,7 @@ function action_config_file_list()
 				size = (st and st.size) or 0,
 				mtime = (st and st.mtime) or 0,
 				age = is_age,
-				schedule = subscribe_schedules[name_no_ext] or nil
+				schedule = subscribe_schedules[file]
 			}
 		end
 	end
@@ -5046,144 +5019,91 @@ function action_config_file_list()
 	})
 end
 
+local function install_module(stage, target)
+	-- Only serialize the replacement and UCI save, never the upload or network download.
+	local lock = nixio.open("/tmp/lock/openclash_overwrite.lock", "a", "600")
+	if not lock then return nil end
+	if not lock:lock("lock") then lock:close(); return nil end
+	local finish = fs.install_file(stage, target)
+	if not finish then lock:close(); return nil end
+	return function(saved)
+		finish(saved)
+		lock:close()
+	end
+end
+
+-- Buffer uploads beside the destination so readers see either complete version.
+local function receive_config(destination, validate, empty_message, install)
+	local upload, failure
+	HTTP.setfilehandler(function(meta, chunk, eof)
+		if failure then return end
+		if not upload then
+			if not chunk then return end
+			local target
+			target, failure = destination(meta)
+			if not target then return end
+			upload, failure = fs.stage_upload(target)
+			if not upload then return end
+		end
+		upload:write(chunk, eof)
+	end)
+	local parsed = pcall(HTTP.formvalue, "config_file")
+	if not upload then
+		return 0, failure or (not parsed and "File write verification failed") or empty_message or "Uploaded file is empty"
+	end
+	local err, finish = upload:finish(parsed, validate, install, empty_message)
+	return upload.size, err, finish
+end
+
+local function requested_age_keys()
+	return fs.validate_age_keys(HTTP.formvalue("age_secret", true), HTTP.formvalue("age_public", true), HTTP.formvalue("age_algo", true))
+end
+
 function action_upload_config()
 	local config_dir = "/etc/openclash/config/"
-	local started, fp, stage_path, filename, target_path, file_size, stream_err = false, nil, nil, nil, nil, 0, nil
-
-	HTTP.setfilehandler(function(meta, chunk, eof)
-		if stream_err then
-			return
-		end
-
-		if not started then
-			if not chunk then
-				return
-			end
-
-			started = true
-
-			local name = (meta and meta.file) or ""
-			if name == "" or not is_safe_filename(name) then
-				stream_err = "Invalid filename"
-				return
-			end
-
-			if not string.match(name, "%.ya?ml$") then
-				name = name .. ".yaml"
-			end
-
-			filename = name
-			target_path = config_dir .. name
-
-			SYS.call("mkdir -p " .. config_dir)
-
-			fp, stage_path = open_upload_stage(config_dir)
-			if not fp then
-				stream_err = "Failed to save config file to disk"
-				return
-			end
-		end
-
-		if #chunk > 0 then
-			if not fp:write(chunk) then
-				stream_err = "Failed to save config file to disk"
-				return
-			end
-
-			file_size = file_size + #chunk
-		end
-
-		if eof then
-			fp:close()
-			fp = nil
-		end
+	local filename, current, proposed
+	local file_size, failure = receive_config(function(meta)
+		local name = meta and meta.file
+		if not is_safe_filename(name) then return nil, "Invalid filename" end
+		filename = name
+		nixio.fs.mkdir(config_dir)
+		return config_dir .. filename
+	end, function(stage)
+		local path = config_dir .. filename
+		local err
+		current, err = fs.get_age_keys(fs.age_config_name(filename), nil, filename)
+		if err or current.hidden then return "Failed to save" end
+		proposed, err = requested_age_keys()
+		if err then return err end
+		return fs.prepare_config_upload(path, stage, proposed or current)
+	end, nil, function(stage, target)
+		if not proposed then return os.rename(stage, target) end
+		local finish = fs.install_file(stage, target)
+		if not finish then return false end
+		local saved = fs.change_age_keys(uci, fs.age_config_name(filename), proposed, current, target)
+		finish(saved)
+		return saved
 	end)
-
-	HTTP.formvalue("config_file")
 	HTTP.prepare_content("application/json")
-
-	if stream_err then
-		if stage_path then
-			fs.unlink(stage_path)
-		end
-
-		HTTP.write_json({
-			status = "error",
-			message = stream_err
-		})
+	if failure then
+		HTTP.write_json({status = "error", message = failure})
 		return
 	end
-
-	if not target_path then
-		HTTP.write_json({
-			status = "error",
-			message = "No file uploaded"
-		})
-		return
-	end
-
-	if file_size == 0 then
-		fs.unlink(stage_path)
-		HTTP.write_json({
-			status = "error",
-			message = "Uploaded file is empty"
-		})
-		return
-	end
-
-	local yaml_valid = false
-	local content_start = ""
-	local rfp = io.open(stage_path, "r")
-	if rfp then
-		content_start = rfp:read(5000) or ""
-		rfp:close()
-	end
-
-	if string.find(content_start, "proxy%-providers:") or
-	   string.find(content_start, "proxies:") or
-	   string.find(content_start, "rules:") or
-	   string.find(content_start, "port:") or
-	   string.find(content_start, "mode:") then
-		yaml_valid = true
-	end
-
-	if not yaml_valid then
-		fs.unlink(stage_path)
-		HTTP.write_json({
-			status = "error",
-			message = "Invalid config file format - missing required YAML sections"
-		})
-		return
-	end
-
-	SYS.call(string.format("chmod 644 %s", UTIL.shellquote(stage_path)))
-	SYS.call(string.format("chown root:root %s", UTIL.shellquote(stage_path)))
-	if not os.rename(stage_path, target_path) then
-		fs.unlink(stage_path)
-		HTTP.write_json({
-			status = "error",
-			message = "Failed to save config file to disk"
-		})
-		return
-	end
-
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), target_path, "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "clash-verge/v2.5.10")
 	end
-
 	HTTP.write_json({
 		status = "success",
 		message = "Config file uploaded successfully",
 		filename = filename,
-		file_path = target_path,
+		file_path = config_dir .. filename,
 		file_size = file_size,
 		readable_size = fs.filesize(file_size)
 	})
 end
 
 function action_restore_backup()
-	local backup_dir = "/tmp/"
 	local started, fp, target_path, stream_err = false, nil, nil, nil
 
 	HTTP.setfilehandler(function(meta, chunk, eof)
@@ -5191,6 +5111,10 @@ function action_restore_backup()
 			return
 		end
 
+		if started and not fp then
+			stream_err = "Failed to save backup file to disk"
+			return
+		end
 		if not started then
 			if not chunk then
 				return
@@ -5204,9 +5128,9 @@ function action_restore_backup()
 				return
 			end
 
-			target_path = backup_dir .. name
+			target_path = fs.backup_upload_path()
 
-			fp = io.open(target_path, "w")
+			fp = target_path and io.open(target_path, "wb")
 			if not fp then
 				stream_err = "Failed to save backup file to disk"
 				return
@@ -5214,18 +5138,22 @@ function action_restore_backup()
 		end
 
 		if chunk and fp then
-			fp:write(chunk)
+			if not fp:write(chunk) then stream_err = "Failed to save backup file to disk" end
 		end
 
-		if eof and fp then
-			fp:close()
+		if (eof or stream_err) and fp then
+			if not fp:close() then stream_err = "Failed to save backup file to disk" end
 			fp = nil
 		end
 	end)
 
-	HTTP.formvalue("backup_file")
+	if not pcall(HTTP.formvalue, "backup_file") then stream_err = "Failed to save backup file to disk" end
 	HTTP.prepare_content("application/json")
 
+	if fp then
+		fp:close()
+		stream_err = "Failed to save backup file to disk"
+	end
 	if stream_err then
 		if target_path then
 			fs.unlink(target_path)
@@ -5275,7 +5203,7 @@ function action_config_file_read()
 		allow = true
 	elseif config_file:match("^/etc/openclash/overwrite/[^/]+$") and not string.find(config_file, "%.%.") then
 		allow = true
-	elseif config_file:match("^/etc/openclash/[^/]+%.ya?ml$") then
+	elseif config_file:match("^/etc/openclash/[^/]+$") and fs.IsYamlExt(config_file) then
 		allow = true
 	elseif config_file:match("^/etc/openclash/config/[^/]+$") and not string.find(config_file, "%.%.") then
 		allow = true
@@ -5292,152 +5220,61 @@ function action_config_file_read()
 		return
 	end
 
+	-- Keep plain files streaming. Authenticate encrypted profiles before sending any bytes.
+	local file, chunk
+	if stat then
+		file = io.open(config_file, "rb")
+		if not file then
+			HTTP.status(500, "Failed to read config")
+			return
+		end
+		chunk = file:read(65536)
+		if chunk and fs.is_age_encrypted(chunk)
+			and (config_file:match("^/etc/openclash/config/") or fs.IsYamlExt(config_file))
+			and not config_file:match("^/etc/openclash/overwrite/") then
+			local rest = file:read("*a")
+			file:close()
+			file = nil
+			chunk = fs.with_config_lock(function()
+				local keys, err = fs.get_age_keys(fs.age_config_name(config_file), nil, config_file)
+				if rest and not err and not keys.hidden and keys.secret then
+					return fs.age_decrypt(keys.secret, chunk .. rest)
+				end
+			end)
+			if not chunk then
+				HTTP.status(500, "Failed to decrypt config")
+				return
+			end
+		end
+	end
 	HTTP.header("X-Oc-Size", stat and tostring(stat.size) or "0")
 	HTTP.header("X-Oc-Mtime", stat and tostring(stat.mtime) or "0")
 	HTTP.header("X-Accel-Buffering", "no")
 	HTTP.prepare_content("text/plain; charset=utf-8")
-
-	if not stat then
-		return
-	end
-
-	-- 64 KB chunks keep memory flat and avoid the cat subprocess per read
-	local file = io.open(config_file, "rb")
-	if not file then
-		return
-	end
-	while true do
-		local chunk = file:read(65536)
-		if not chunk then break end
+	while chunk do
 		stream_chunk(chunk)
+		chunk = file and file:read(65536)
 	end
-	file:close()
+	if file then file:close() end
 end
 
 function action_config_file_save()
-	local config_file, fp, stage_path, file_size, backup_file, stream_err, started = nil, nil, nil, 0, nil, nil, false
-
-	HTTP.setfilehandler(function(meta, chunk, eof)
-		if stream_err then
-			return
+	local config_file
+	local _, failure = receive_config(function()
+		config_file = HTTP.formvalue("config_file", true)
+		if not config_file then return nil, "Missing config_file parameter" end
+		if config_file ~= "/etc/openclash/custom/openclash_custom_overwrite.sh" and
+			(not (config_file:match("^/etc/openclash/config/[^/]+$") or config_file:match("^/etc/openclash/overwrite/[^/]+$")) or config_file:find("..", 1, true)) then
+			return nil, "Invalid config file path"
 		end
-
-		if not started then
-			if not chunk then
-				return
-			end
-
-			started = true
-
-			config_file = HTTP.formvalue("config_file", true)
-			if not config_file then
-				stream_err = "Missing config_file parameter"
-				return
-			end
-
-			local is_overwrite = (config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" or config_file:match("^/etc/openclash/overwrite/[^/]+$"))
-			if not is_overwrite then
-				if not string.match(config_file, "^/etc/openclash/config/[^/]+$") or string.find(config_file, "%.%.") then
-					stream_err = "Invalid config file path"
-					return
-				end
-			else
-				if not (config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" or (config_file:match("^/etc/openclash/overwrite/[^/]+$") and not string.find(config_file, "%.%."))) then
-					stream_err = "Invalid overwrite file path"
-					return
-				end
-			end
+		return config_file
+	end, function(stage)
+		if config_file:match("^/etc/openclash/config/") then
+			return fs.prepare_config_edit(config_file, stage)
 		end
-
-		if #chunk > 0 then
-			if not fp then
-				fp, stage_path = open_upload_stage(config_file:match("^(.+)/[^/]+$") or "/etc/openclash")
-				if not fp then
-					stream_err = "Failed to write config file"
-					return
-				end
-			end
-
-			if not fp:write(chunk) then
-				stream_err = "Failed to write config file"
-				return
-			end
-
-			file_size = file_size + #chunk
-		end
-
-		if eof and fp then
-			fp:close()
-			fp = nil
-		end
-	end)
-
-	HTTP.formvalue("config_file")
+	end, "Missing content parameter")
 	HTTP.prepare_content("application/json")
-
-	if not stream_err and not config_file then
-		stream_err = "Missing config_file parameter"
-	end
-
-	if not stream_err and file_size == 0 then
-		stream_err = "Missing content parameter"
-	end
-
-	if not stream_err then
-		local saved = fs.stat(stage_path)
-		if not saved or saved.size ~= file_size then
-			stream_err = "File write verification failed"
-		end
-	end
-
-	if stream_err then
-		if stage_path then
-			fs.unlink(stage_path)
-		end
-
-		HTTP.write_json({
-			status = "error",
-			message = stream_err
-		})
-		return
-	end
-
-	local is_overwrite = (config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" or config_file:match("^/etc/openclash/overwrite/[^/]+$"))
-
-	if not is_overwrite then
-		SYS.call(string.format("chmod 644 %s", UTIL.shellquote(stage_path)))
-	end
-	SYS.call(string.format("chown root:root %s", UTIL.shellquote(stage_path)))
-
-	if fs.access(config_file) then
-		backup_file = config_file .. ".backup." .. os.time()
-		if SYS.call(string.format("cp %s %s", UTIL.shellquote(config_file), UTIL.shellquote(backup_file))) ~= 0 then
-			backup_file = nil
-		end
-	end
-	if not os.rename(stage_path, config_file) then
-		if backup_file then
-			fs.unlink(backup_file)
-			backup_file = nil
-		end
-		HTTP.write_json({
-			status = "error",
-			message = "Failed to write config file"
-		})
-		return
-	end
-
-	if backup_file then
-		SYS.call(string.format([[
-			(
-				config_dir="$(dirname %s)"
-				config_basename="$(basename %s)"
-				cd "$config_dir" 2>/dev/null || exit 0
-				rm -f "${config_basename}.backup."* 2>/dev/null
-			) &
-		]], UTIL.shellquote(config_file), UTIL.shellquote(config_file)))
-	end
-
+	if failure then HTTP.write_json({status = "error", message = failure}); return end
 	local stat = fs.stat(config_file)
 	local file_info = {}
 	if stat then
@@ -5449,12 +5286,11 @@ function action_config_file_save()
 			last_modified = os.date("%Y-%m-%d %H:%M:%S", stat.mtime)
 		}
 	end
-
 	HTTP.write_json({
 		status = "success",
 		message = "Config file saved successfully",
 		file_info = file_info,
-		backup_created = backup_file and true or false
+		backup_created = false
 	})
 end
 
@@ -5488,6 +5324,11 @@ function action_add_subscription()
 	local update_hour = HTTP.formvalue("auto_update_time")
 	local update_interval = HTTP.formvalue("config_update_interval")
 	HTTP.prepare_content("application/json")
+
+	if address == nil then
+		HTTP.write_json({ status = "error", message = luci.i18n.translate("Invalid subscription URL format") })
+		return
+	end
 
 	if not name then
 		HTTP.write_json({
@@ -5577,6 +5418,13 @@ function action_add_subscription()
 		normalized_overwrite_url = table.concat(overwrite_links, "\n")
 	end
 
+	if fs.IsYamlExt(name) then
+		local _, err = fs.get_age_keys(name, uci)
+		if err then
+			HTTP.write_json({status = "error", message = luci.i18n.translate("Failed to save")})
+			return
+		end
+	end
 	local existing_section_id = nil
 	uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name == name then
@@ -5728,10 +5576,10 @@ function action_add_subscription()
 		if update_week ~= nil and (update_week == "*" or update_week:match("^[0-6]$")) then
 			uci:set("openclash", section_id, "config_update_week_time", update_week)
 		end
-		if update_hour ~= nil and update_hour:match("^([01]?%d|2[0-3])$") then
+		if update_hour ~= nil and update_hour:match("^%d%d?$") and tonumber(update_hour) <= 23 then
 			uci:set("openclash", section_id, "auto_update_time", tostring(tonumber(update_hour)))
 		end
-		if update_interval ~= nil and tonumber(update_interval) and tonumber(update_interval) >= 1 and tonumber(update_interval) <= 525600 then
+		if update_interval ~= nil and update_interval:match("^%d+$") and tonumber(update_interval) >= 1 and tonumber(update_interval) <= 525600 then
 			uci:set("openclash", section_id, "config_update_interval", tostring(tonumber(update_interval)))
 		end
 
@@ -6243,81 +6091,15 @@ end
 
 function action_upload_overwrite()
 	local overwrite_dir = "/etc/openclash/overwrite/"
-	local started, fp, stage_path, filename, target_path, file_size, stream_err = false, nil, nil, nil, nil, 0, nil
-
-	HTTP.setfilehandler(function(meta, chunk, eof)
-		if stream_err then
-			return
-		end
-
-		if not started then
-			if not chunk then
-				return
-			end
-
-			started = true
-
-			local name = (meta and meta.file) or ""
-			if name == "" or not is_safe_filename(name) then
-				stream_err = "Invalid filename"
-				return
-			end
-
-			filename = name
-			target_path = overwrite_dir .. name
-
-			SYS.call("mkdir -p " .. overwrite_dir)
-
-			fp, stage_path = open_upload_stage(overwrite_dir)
-			if not fp then
-				stream_err = "Failed to save file to disk"
-				return
-			end
-		end
-
-		if #chunk > 0 then
-			if not fp:write(chunk) then
-				stream_err = "Failed to save file to disk"
-				return
-			end
-
-			file_size = file_size + #chunk
-		end
-
-		if eof then
-			fp:close()
-			fp = nil
-		end
-	end)
-
-	HTTP.formvalue("config_file")
+	local filename
+	local file_size, failure, finish = receive_config(function(meta)
+		filename = meta and meta.file
+		if not is_safe_filename(filename) then return nil, "Invalid filename" end
+		nixio.fs.mkdir(overwrite_dir)
+		return overwrite_dir .. filename
+	end, nil, nil, install_module)
 	HTTP.prepare_content("application/json")
-
-	if stream_err then
-		if stage_path then
-			fs.unlink(stage_path)
-		end
-
-		HTTP.write_json({status = "error", message = stream_err})
-		return
-	end
-
-	if not target_path then
-		HTTP.write_json({status = "error", message = "No file uploaded"})
-		return
-	end
-
-	if file_size == 0 then
-		fs.unlink(stage_path)
-		HTTP.write_json({status = "error", message = "Uploaded file is empty"})
-		return
-	end
-
-	if not os.rename(stage_path, target_path) then
-		fs.unlink(stage_path)
-		HTTP.write_json({status = "error", message = "Failed to save file to disk"})
-		return
-	end
+	if failure then HTTP.write_json({status = "error", message = failure}); return end
 
 	local config_values = {}
 	local raw_config = HTTP.formvalue("config") or ""
@@ -6334,80 +6116,40 @@ function action_upload_overwrite()
 	local param = HTTP.formvalue("param")
 	local desc = HTTP.formvalue("desc")
 
-	if target_path then
-		local section_name = filename
-		local found = false
-
-		uci:foreach("openclash", "config_overwrite", function(s)
-			if s.name == section_name then
-				found = true
-				uci:delete("openclash", s[".name"], "config")
-				if #config_values > 0 then
-					uci:set_list("openclash", s[".name"], "config", config_values)
-				end
-				if s.enable == nil or (s.enable ~= nil and enable ~= nil) then
-					if enable == nil then
-						enable = 0
-					end
-					uci:set("openclash", s[".name"], "enable", tostring(enable))
-				end
-				-- an uploaded local file replaces the remote source of this module
-				uci:set("openclash", s[".name"], "type", "file")
-				uci:set("openclash", s[".name"], "url", "")
-				if param ~= nil then
-					uci:set("openclash", s[".name"], "param", param)
-				end
-				if desc ~= nil then
-					uci:set("openclash", s[".name"], "desc", desc)
-				end
-				if order ~= nil then
-					uci:set("openclash", s[".name"], "order", tostring(tonumber(order) or 0))
-				end
-				return false
-			end
+	local saved = fs.commit_config_change(uci, function()
+		local section, max_order = nil, -1
+		local _, read_error = uci:foreach("openclash", "config_overwrite", function(s)
+			if s.name == filename then section = s end
+			max_order = math.max(max_order, tonumber(s.order) or -1)
 		end)
-		if not found then
-			local sid = uci:add("openclash", "config_overwrite")
-			uci:set("openclash", sid, "name", section_name)
-			uci:set("openclash", sid, "type", "file")
-			uci:delete("openclash", sid, "config")
-			if #config_values > 0 then
-				uci:set_list("openclash", sid, "config", config_values)
-			end
-			if param ~= nil then
-				uci:set("openclash", sid, "param", param)
-			end
-			if desc ~= nil then
-				uci:set("openclash", sid, "desc", desc)
-			end
-			if enable ~= nil then
-				uci:set("openclash", sid, "enable", tostring(enable))
-			else
-				uci:set("openclash", sid, "enable", 0)
-			end
-			if order ~= nil then
-				uci:set("openclash", sid, "order", tostring(order))
-			else
-				local max_order = -1
-				uci:foreach("openclash", "config_overwrite", function(s)
-					local o = tonumber(s.order)
-					if o and o > max_order then max_order = o end
-				end)
-				uci:set("openclash", sid, "order", tostring(max_order + 1))
-			end
+		if read_error then return false end
+		local sid = section and section[".name"] or uci:add("openclash", "config_overwrite")
+		if not sid then return false end
+		local changes = {name = filename, type = "file", url = "", param = param, desc = desc}
+		if enable ~= nil or not (section and section.enable) then changes.enable = enable or "0" end
+		if order ~= nil or not section then changes.order = tostring(tonumber(order) or max_order + 1) end
+		if not uci:tset("openclash", sid, changes) then return false end
+		if #config_values > 0 then
+			if not uci:set_list("openclash", sid, "config", config_values) then return false end
+		elseif section and section.config and not uci:delete("openclash", sid, "config") then
+			return false
 		end
-
-		uci:commit("openclash")
-
-		HTTP.write_json({
-			status = "success",
-			message = "Overwrite file uploaded successfully",
-			filename = filename,
-			file_path = target_path,
-			file_size = file_size,
-			readable_size = fs.filesize(file_size)
-		})
+		return true
+	end)
+	finish(saved)
+	if not saved then
+		HTTP.write_json({status = "error", message = luci.i18n.translate("Failed to save")})
+		return
 	end
+
+	HTTP.write_json({
+		status = "success",
+		message = "Overwrite file uploaded successfully",
+		filename = filename,
+		file_path = overwrite_dir .. filename,
+		file_size = file_size,
+		readable_size = fs.filesize(file_size)
+	})
 end
 
 -- Shipped modules describe themselves in the #!DESC info line, UCI desc is only set by the add dialog
@@ -6439,7 +6181,7 @@ function action_overwrite_subscribe_info()
 	local section_name = nil
 	local old_section_name = nil
 
-	if filename and not is_safe_filename(filename) then
+	if (filename and not is_safe_filename(filename)) or (old_filename and old_filename ~= "" and not is_safe_filename(old_filename)) then
 		HTTP.prepare_content("application/json")
 		HTTP.write_json({status = "error", message = "Invalid filename"})
 		return
@@ -6563,7 +6305,9 @@ function action_overwrite_subscribe_info()
 		-- locate the section to update (rename source or the section with the target name)
 		local target_section = nil
 		local rename_source = nil
-		uci:foreach("openclash", "config_overwrite", function(s)
+		local max_order = -1
+		local _, read_error = uci:foreach("openclash", "config_overwrite", function(s)
+			max_order = math.max(max_order, tonumber(s.order) or -1)
 			if s.name == section_name then
 				target_section = s
 			end
@@ -6572,7 +6316,8 @@ function action_overwrite_subscribe_info()
 			end
 		end)
 
-		local file_path = "/etc/openclash/overwrite/" .. section_name
+		local directory = "/etc/openclash/overwrite"
+		local file_path = directory .. "/" .. section_name
 		local section = rename_source or target_section
 		local existing_url = section and section.url or ""
 		local existing_ua = section and section.ua or ""
@@ -6581,6 +6326,20 @@ function action_overwrite_subscribe_info()
 		local stored_url = url
 		local stored_extract = nil
 		local stored_ua = nil
+		local renaming = old_section_name and old_section_name ~= "" and old_section_name ~= section_name
+		local old_file = renaming and directory .. "/" .. old_section_name
+		if read_error then
+			respond_json({status="error", message=luci.i18n.translate("Failed to save")})
+			return
+		end
+		if renaming and ((not rename_source and not fs.isfile(old_file)) or target_section or fs.access(file_path)) then
+			respond_json({status="error", message="Rename File Failed"})
+			return
+		end
+		if not section and #config_values == 0 then
+			respond_json({status="error", message="Config file match cannot be empty"})
+			return
+		end
 		local need_download = false
 		local etag_path = nil
 
@@ -6592,6 +6351,9 @@ function action_overwrite_subscribe_info()
 		end
 
 		local downloaded = false
+		local finish
+		local etag_url, etag
+		nixio.fs.mkdir(directory)
 		if need_download then
 			local default_ua = existing_ua ~= "" and existing_ua or "clash-verge/v2.5.10"
 			local on_progress = nil
@@ -6600,7 +6362,7 @@ function action_overwrite_subscribe_info()
 					stream_line(json.stringify({type = "progress", received = received, total = total}))
 				end
 			end
-			local rc, content, content_type, etag_url, etag
+			local rc, content, content_type
 			if #parsed_links == 1 then
 				rc, content, content_type, etag_url, etag = fs.fetch_sub_overwrite_content(normalized_links_text, default_ua, section_name, on_progress, etag_path)
 			else
@@ -6617,20 +6379,20 @@ function action_overwrite_subscribe_info()
 				end
 				respond_json({status="error", message=message})
 				return
-			else
+			end
+			if need_download then
 				if content_type ~= "config" and content_type ~= "module" then
 					respond_json({status="error", message="Invalid overwrite module content"})
 					return
 				end
-				if not fs.save_overwrite_module(section_name, content) then
+				local tmp_file = fs.upload_path(directory)
+				if tmp_file and fs.writefile(tmp_file, content) and fs.chmod(tmp_file, "rw-r--r--") then
+					finish = install_module(tmp_file, file_path)
+				end
+				if not finish then
+					if tmp_file then fs.unlink(tmp_file) end
 					respond_json({status="error", message="Failed to save downloaded file"})
 					return
-				end
-				if etag_url and etag and etag ~= "" then
-					SYS.call(string.format(
-						"sh /usr/share/openclash/openclash_sub_overwrite.sh save-etag %s %s %s >/dev/null 2>&1",
-						UTIL.shellquote(etag_url), UTIL.shellquote(etag), UTIL.shellquote(file_path)
-					))
 				end
 				downloaded = true
 				if content_type == "config" then
@@ -6657,7 +6419,15 @@ function action_overwrite_subscribe_info()
 			end
 		end
 
-		if not downloaded then
+		if downloaded then
+			-- the new content is already staged; keep the old file until settings commit
+		elseif old_file then
+			if not fs.rename(old_file, file_path) then
+				respond_json({status="error", message="Rename File Failed"})
+				return
+			end
+			finish = function(saved) if not saved then fs.rename(file_path, old_file) end end
+		else
 			if typ == "http" then
 				if is_dedicated then
 					stored_url = normalized_links_text
@@ -6691,85 +6461,65 @@ function action_overwrite_subscribe_info()
 				stored_extract = nil
 				stored_ua = nil
 			end
-		end
-
-		if old_section_name and old_section_name ~= "" and old_section_name ~= section_name then
-			local old_file = "/etc/openclash/overwrite/" .. old_section_name
-			if fs.access(old_file) then
-				if need_download or fs.access(file_path) then
-					fs.unlink(old_file)
-				else
-					fs.rename(old_file, file_path)
+			if not fs.access(file_path) then
+				if not fs.writefile(file_path, "") then
+					respond_json({status="error", message="Failed to write config file"})
+					return
 				end
+				finish = function(saved) if not saved then fs.unlink(file_path) end end
 			end
 		end
 
-		if not fs.access(file_path) then
-			fs.writefile(file_path, "")
-		end
-		local sid = nil
-		if section then
-			sid = section[".name"]
-			if section_name ~= old_section_name and rename_source and rename_source[".name"] == sid then
+		local saved = fs.commit_config_change(uci, function()
+			local order_num = tonumber(order) or (section and tonumber(section.order)) or max_order + 1
+			local enable_num = tonumber(enable) or (section and tonumber(section.enable)) or 0
+			local sid = section and section[".name"]
+			if not sid then
+				sid = uci:add("openclash", "config_overwrite")
+				if not sid then return false end
 				uci:set("openclash", sid, "name", section_name)
+				uci:delete("openclash", sid, "dedicated")
 			end
-		else
-			if #config_values == 0 then
-				config_values = { "all" }
-			end
-			sid = uci:add("openclash", "config_overwrite")
-			uci:set("openclash", sid, "name", section_name)
-			uci:delete("openclash", sid, "dedicated")
-		end
-		uci:set("openclash", sid, "type", typ)
-		if typ == "http" then
-			uci:set("openclash", sid, "url", stored_url)
-			if stored_extract then
-				uci:set("openclash", sid, "extract", stored_extract)
+			if not uci:tset("openclash", sid, {
+				name = section_name, type = typ, update_days = update_days, update_hour = update_hour,
+				param = param, order = tostring(order_num), enable = enable_num == 1 and "1" or "0"
+			}) then return false end
+			if desc ~= nil then uci:set("openclash", sid, "desc", desc) end
+			if typ == "http" then
+				uci:set("openclash", sid, "url", stored_url or "")
+				if stored_extract then
+					uci:set("openclash", sid, "extract", stored_extract)
+				else
+					uci:delete("openclash", sid, "extract")
+				end
+				if stored_ua and stored_ua ~= "" then
+					uci:set("openclash", sid, "ua", stored_ua)
+				else
+					uci:delete("openclash", sid, "ua")
+				end
 			else
+				uci:set("openclash", sid, "url", "")
 				uci:delete("openclash", sid, "extract")
-			end
-			if stored_ua and stored_ua ~= "" then
-				uci:set("openclash", sid, "ua", stored_ua)
-			else
 				uci:delete("openclash", sid, "ua")
 			end
-		else
-			uci:set("openclash", sid, "url", "")
-			uci:delete("openclash", sid, "extract")
-			uci:delete("openclash", sid, "ua")
+			if #config_values > 0 then
+				uci:delete("openclash", sid, "config")
+				if not uci:set_list("openclash", sid, "config", config_values) then return false end
+			end
+			return true
+		end)
+		if finish then finish(saved) end
+		if not saved then
+			respond_json({status="error", message=luci.i18n.translate("Failed to save")})
+			return
 		end
-		uci:set("openclash", sid, "update_days", update_days)
-		uci:set("openclash", sid, "update_hour", update_hour)
-		uci:set("openclash", sid, "param", param)
-		-- desc stays untouched when the caller does not send one
-		if desc ~= nil then
-			uci:set("openclash", sid, "desc", desc)
+		if etag_url and etag and etag ~= "" then
+			SYS.call(string.format(
+				"sh /usr/share/openclash/openclash_sub_overwrite.sh save-etag %s %s %s >/dev/null 2>&1",
+				UTIL.shellquote(etag_url), UTIL.shellquote(etag), UTIL.shellquote(file_path)
+			))
 		end
-		if #config_values > 0 then
-			uci:delete("openclash", sid, "config")
-			uci:set_list("openclash", sid, "config", config_values)
-		end
-		local order_num = tonumber(order)
-		if order_num == nil then
-			order_num = section and tonumber(section.order) or nil
-		end
-		if order_num == nil then
-			local max_order = -1
-			uci:foreach("openclash", "config_overwrite", function(s)
-				local o = tonumber(s.order)
-				if o and o > max_order then max_order = o end
-			end)
-			order_num = max_order + 1
-		end
-		uci:set("openclash", sid, "order", tostring(order_num))
-		local enable_num = tonumber(enable)
-		if enable_num == nil then
-			enable_num = section and tonumber(section.enable) or 0
-		end
-		uci:set("openclash", sid, "enable", tostring(enable_num == 1 and 1 or 0))
-		uci:commit("openclash")
-
+		if downloaded and old_file then fs.unlink(old_file) end
 		respond_json({status="success"})
 		return
 	else
@@ -6993,10 +6743,9 @@ function action_get_subscribe_data()
 	end
 
 	local data = {}
-	-- the config list passes the file name; subscription entries are keyed by the bare config name
-	local base = filename:gsub("%.ya?ml$", "")
+	local config_file = HTTP.formvalue("config_file")
 	uci:foreach("openclash", "config_subscribe", function(s)
-		if s.name == filename or s.name == base then
+		if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 			data = s
 			-- UCI list fields: convert to newline-separated strings for frontend
 			local sid = s['.name']
@@ -7022,18 +6771,16 @@ function action_get_subscribe_data()
 		end
 	end)
 
-	uci:foreach("openclash", "config_age_secret", function(a)
-		if (a.name == filename or a.name == base) and (not a.hidden or a.hidden ~= "true") then
-			if a.secret then data.config_age_secret = a.secret end
-			if a.public then data.config_age_public = a.public end
-			if a.algo then data.config_age_algo = a.algo end
-			return false
-		end
-		if (a.name == filename or a.name == base) and a.hidden and a.hidden == "true" then
-			data.config_age_hidden = true
-			return false
-		end
-	end)
+	local keys, err = fs.get_age_keys(filename, uci, config_file)
+	if err then
+		HTTP.status(500, "Failed to read config")
+		return
+	end
+	data.config_file = config_file
+	data.config_age_hidden = keys.hidden
+	data.config_age_secret = keys.secret
+	data.config_age_public = keys.public
+	data.config_age_algo = keys.algo
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json(data)
@@ -7046,7 +6793,7 @@ function action_get_subscribe_info_data()
 		return
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json(get_sub_url(filename))
+	HTTP.write_json(get_sub_url(filename, HTTP.formvalue("config_file")))
 end
 
 function action_subconverter_version()
@@ -7111,97 +6858,39 @@ end
 
 function action_add_age_config()
 	local name = HTTP.formvalue("name")
-	local age_secret = HTTP.formvalue("age_secret") or ""
-	local age_public = HTTP.formvalue("age_public") or ""
-	local age_algo = HTTP.formvalue("age_algo") or ""
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
-	local age_section_id, age_section_hidden, age_section_secret
-
 	HTTP.prepare_content("application/json")
-
-	if not name or name == "" then
-		HTTP.write_json({status = "error", message = "Missing name parameter"})
+	if not is_safe_filename(name) then
+		HTTP.write_json({status = "error", message = "Invalid filename"})
 		return
 	end
-
-	uci:foreach("openclash", "config_age_secret", function(s)
-		if s.name == name then
-			age_section_id = s['.name']
-			age_section_hidden = s.hidden and s.hidden == "true"
-			age_section_secret = s.secret
-			return false
+	local proposed, err = requested_age_keys()
+	local create = HTTP.formvalue("create") == "1"
+	local function save()
+		if not create then
+			local path = HTTP.formvalue("config_file")
+			if path and fs.age_config_name(path) ~= name then return false end
+			local current, read_error = fs.get_age_keys(name, uci, path)
+			if read_error or current.hidden then return false end
+			return fs.change_age_keys(uci, name, proposed, current)
 		end
-	end)
-
-	if age_section_hidden then
-		HTTP.write_json({status = "error", message = "Cannot modify hidden age configuration"})
+		if not proposed then return false end
+		local target = "/etc/openclash/config/" .. name
+		local alias = fs.age_config_name(name)
+		local current, read_error = fs.get_age_keys(alias, uci, name)
+		if read_error or current.hidden or current.section or not create_new_file(target) then return false end
+		local ok, saved = pcall(fs.change_age_keys, uci, alias, proposed, current, target)
+		if ok and saved then return true end
+		fs.unlink(target)
+		return false
+	end
+	if err or not fs.with_config_lock(save) then
+		HTTP.write_json({status = "error", message = "Failed to save"})
 		return
 	end
-
-	if not age_section_id and age_secret ~= "" then
-		age_section_id = uci:add("openclash", "config_age_secret")
-		if age_section_id then
-			uci:set("openclash", age_section_id, "name", name)
-		end
-	end
-
-	if age_section_id then
-		if (age_secret == "") then
-			-- Before removing the age keys, decrypt the config file if it is
-			-- age-encrypted so it stays readable after the keys are gone.
-			if age_section_secret and age_section_secret ~= "" then
-				local config_paths = {
-					"/etc/openclash/config/" .. name .. ".yaml",
-					"/etc/openclash/" .. name .. ".yaml",
-				}
-				for _, config_path in ipairs(config_paths) do
-					if fs.access(config_path) then
-						local fp = io.open(config_path, "rb")
-						if fp then
-							local content = fp:read("*a")
-							fp:close()
-							if content and content:find("BEGIN AGE ENCRYPTED FILE", 1, true) then
-								local plain = fs.age_decrypt(age_section_secret, content)
-								if plain and plain ~= "" then
-									local fo = io.open(config_path, "wb")
-									if fo then
-										fo:write(plain)
-										fo:close()
-									end
-								else
-									HTTP.write_json({status = "error", message = "Failed to decrypt config file, age config cannot be removed"})
-									return
-								end
-							end
-						end
-					end
-				end
-			end
-			uci:delete("openclash", age_section_id)
-		else
-			if age_secret and age_secret ~= "" then
-				uci:set("openclash", age_section_id, "secret", age_secret)
-			else
-				uci:delete("openclash", age_section_id, "secret")
-			end
-			if age_public and age_public ~= "" then
-				uci:set("openclash", age_section_id, "public", age_public)
-			else
-				uci:delete("openclash", age_section_id, "public")
-			end
-			if age_algo and age_algo ~= "" then
-				uci:set("openclash", age_section_id, "algo", age_algo)
-			else
-				uci:delete("openclash", age_section_id, "algo")
-			end
-		end
-		uci:commit("openclash")
-	end
-
 	if sub_overwrite_url ~= "" then
 		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "clash-verge/v2.5.10")
 	end
-
 	HTTP.write_json({status = "success"})
 end
 
@@ -7677,7 +7366,7 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	end
 	fs.chmod(config_file, "rw-r--r--")
 	local storage_warning = "Configuration was saved, but settings could not be saved; check router storage and try again"
-	if not fs.oix_migrate_config(uci, legacy_file, config_file, select_profile)
+	if not fs.migrate_config(uci, legacy_file, config_file, select_profile)
 		or (select_profile and not uci:set("openclash", "config", "enable", "1")) then
 		return {warning = storage_warning}
 	end
@@ -7709,6 +7398,7 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	end
 	if switching then fs.unlink("/tmp/oix_info") end
 	fs.unlink(legacy_file)
+	fs.rename_config_history(legacy_file, config_file)
 	if not select_profile then
 		if uci:get("openclash", "config", "config_path") ~= config_file
 			or uci:get("openclash", "config", "enable") ~= "1" or not is_running() then
@@ -7981,6 +7671,10 @@ local function oix_plan_view(data, seat)
 			end
 		end
 	end
+	if data.team_token == true then
+		data.today_used = type(data.member_usage) == "table" and data.member_usage.today_used or nil
+		return
+	end
 	if seat == "" then return end
 	local pool = selected and selected.pool or {}
 	local usage = selected and selected.member_usage or {}
@@ -7990,6 +7684,10 @@ local function oix_plan_view(data, seat)
 	data.traffic, data.used, data.unused = pool.traffic, pool.used, pool.unused
 	data.today_used = usage.today_used
 	return selected ~= nil
+end
+
+local function oix_usage_day(seconds)
+	return math.floor((seconds + 28800) / 86400)
 end
 
 function oix_info()
@@ -8004,25 +7702,32 @@ function oix_info()
 		if oix_valid_token(token) then
 			local cached = fs.readfile(path)
 			info = cached and json.parse(cached)
-			cached_at = fs.mtime(path) or 0
+			cached_at = info and tonumber(info.usage_updated) or 0
 		end
 		return true
 	end)
 	if not loaded then
 		code = "storage"
 	elseif oix_valid_token(token) then
-		if not info or os.time() - cached_at > 900 then
+		local requested = os.time()
+		local day = oix_usage_day(requested)
+		if not info or info.usage_day ~= day or requested < cached_at or cached_at <= 0 or requested - cached_at >= 900 then
 			local reply = oix_ensure_core(false, true) and fs.oix_cli("info", {token = token})
 			if reply and reply.code == "auth" then
 				if oix_clear_account(token) then code, message = "auth", reply.error end
 				info = nil
 			elseif not oix_with_google_flow(function()
 				if not oix_same_plan(token, seat) then return false end
+				if reply and reply.code == "team_unavailable" then
+					fs.unlink(path)
+					info, code, message = nil, reply.code, reply.error
+					return true
+				end
 				if reply and reply.information then
 					fresh = true
-					info = {ret = 200, data = reply.information}
+					info = {ret = 200, data = reply.information, usage_day = day, usage_updated = requested}
 				elseif reply and reply.code == "rejected" then
-					info = {msg = reply.error}
+					info = {msg = reply.error, usage_day = day, usage_updated = requested}
 				else
 					return true
 				end
@@ -8035,6 +7740,23 @@ function oix_info()
 		if info and info.ret == 200 and info.data then
 			result = info.data
 			local active = oix_plan_view(result, seat)
+			result.usage_day = info.usage_day
+			local now = os.time()
+			local updated = tonumber(info.usage_updated) or 0
+			result.usage_updated = updated
+			result.usage_now = now
+			if info.usage_day ~= oix_usage_day(now) or updated <= 0 or now < updated or now - updated >= 900 then
+				local function clear_usage(t)
+					if type(t) ~= "table" then return end
+					t.today_used, t.used, t.unused, t.member_used, t.month_used = nil, nil, nil, nil, nil
+					t.member_usage = nil
+					if type(t.pool) == "table" then t.pool.used, t.pool.unused = nil, nil end
+				end
+				clear_usage(result)
+				if type(result.teams) == "table" then
+					for _, team in ipairs(result.teams) do clear_usage(team) end
+				end
+			end
 			if fresh and active == false and type(result.teams) == "table" and is_running() then
 				oix_with_google_flow(function()
 					if oix_same_plan(token, seat) then
@@ -8071,15 +7793,15 @@ function oix_checkin()
 			info = {msg = reply.error}
 		elseif not ready then
 			info = {msg = luci.i18n.translate(core_err)}
-			fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), core_err))
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
 		elseif reply and not reply.error and reply.checkin then
 			info = {ret = 200, data = {checkin = reply.checkin}}
 			fs.unlink("/tmp/oix_info")
-			fs.writefile(path, json.stringify(info))
-			fs.append_log(string.format("%s [Info] oixCloud Checkin Successful, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), tostring(reply.checkin)))
+			fs.writefile(path, "1")
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Successful")
 		elseif reply then
 			info = {msg = oix_cli_error(reply, "oixCloud check-in failed, please try again later")}
-			fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", os.date("%Y-%m-%d %H:%M:%S"), tostring(reply.error)))
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
 		else
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")
 		end

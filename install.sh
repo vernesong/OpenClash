@@ -689,7 +689,7 @@ installed_plugin_version() {
 		apk list luci-app-openclash 2>/dev/null | grep '\[installed\]' | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1
 	else
 		rm -f /var/lock/opkg.lock 2>/dev/null
-		opkg status luci-app-openclash 2>/dev/null | grep 'Version' | awk -F 'Version: ' '{ print $2 }' | head -n 1 | sed 's/-r[0-9]*$//'
+		opkg status luci-app-openclash 2>/dev/null | grep 'Version' | awk -F 'Version: ' '{ print $2 }' | head -n 1 | sed -E 's/-r?[0-9]+$//'
 	fi
 }
 

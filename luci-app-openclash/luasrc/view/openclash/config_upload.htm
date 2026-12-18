@@ -34,9 +34,9 @@
                         </div>
                         <div class="upload-text">
                             <div class="upload-primary"><%:Click to select file or drag and drop%></div>
-                            <div class="upload-secondary"><%:Support YAML file%></div>
+                            <div class="upload-secondary"><%:Support config files%></div>
                         </div>
-                        <input type="file" id="config-file-input" accept=".yaml,.yml" class="oc-hidden">
+                        <input type="file" id="config-file-input" class="oc-hidden">
                     </div>
 
                     <div class="form-group">
@@ -412,8 +412,8 @@
                 </div>
                 <div class="filename-input-container">
                     <label for="config-filename-input"><%:Config Name%>:<span class="guide-tag req"><%:Required%></span></label>
-                    <input type="text" id="config-filename-input" placeholder="<%:Enter config name (without extension)%>" class="form-input"/>
-                    <div class="filename-extension">.yaml</div>
+                    <input type="text" id="config-filename-input" placeholder="<%:File Name%>" class="form-input"/>
+                    <div id="config-filename-extension" class="filename-extension">.yaml</div>
                 </div>
                 <div class="form-error oc-hidden" id="config-filename-error"></div>
 

@@ -5,7 +5,6 @@ require "luci.util"
 require "luci.sys"
 local uci = require("luci.model.uci").cursor()
 local fs = require "luci.openclash"
-local json = require "luci.jsonc"
 
 local function oix_checkin()
 	local token = fs.uci_get_config("config", "oix_token")
@@ -20,17 +19,14 @@ local function oix_checkin()
 	uci:load("openclash")
 	if uci:get("openclash", "config", "oix_token") ~= token then return end
 
+	-- Only the timestamp is used to schedule another attempt.
+	fs.writefile(path, "1")
 	local now = os.date("%Y-%m-%d %H:%M:%S")
 	if reply and not reply.error and reply.checkin then
-		fs.writefile(path, json.stringify({ret = 200, data = {checkin = reply.checkin}}))
 		fs.unlink("/tmp/oix_info")
-		fs.append_log(string.format("%s [Info] oixCloud Checkin Successful, Result:【%s】", now, tostring(reply.checkin)))
-	elseif reply and reply.error then
-		if reply.code == "auth" then fs.unlink("/tmp/oix_info") end
-		fs.writefile(path, json.stringify({msg = reply.error}))
-		fs.append_log(string.format("%s [Info] oixCloud Checkin Failed, Result:【%s】", now, tostring(reply.error)))
+		fs.append_log(now .. " [Info] oixCloud Checkin Successful")
 	else
-		fs.writefile(path, " ")
+		if reply and reply.error and reply.code == "auth" then fs.unlink("/tmp/oix_info") end
 		fs.append_log(now .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")
 	end
 end

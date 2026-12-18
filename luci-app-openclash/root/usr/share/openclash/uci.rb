@@ -10,15 +10,6 @@ module UCI
   # piece, because uci import reads the sections in the order they are written.
   CMDS_LOCK = Mutex.new
 
-  # section type => [package, config directory]
-  # New LuCI resolves the types through ubus, which has no directory argument, so a custom
-  # directory would be invisible.
-  MAIN_TARGETS = {
-    'proxies' => ['openclash', '/etc/config'],
-    'proxy_groups' => ['openclash', '/etc/config'],
-    'proxy_providers' => ['openclash', '/etc/config']
-  }.freeze
-
   # Dynamic sections read back by the configuration pipeline
   STORAGE = '/etc/config'
   STORAGE_PACKAGE = 'openclash'
@@ -125,27 +116,14 @@ module UCI
     nil
   end
 
-  # Splits uci text by section type: { 'proxies' => 'config proxies ...', ... }
-  def split_by_type(text)
-    result = {}
-    sections(text).each do |section|
-      next if section[:type].nil?
-      result[section[:type]] ||= []
-      result[section[:type]].concat(section[:lines])
-    end
-    result
-  end
-
-  # Replaces the sections of `type` owned by `config_name` with `new_text`, nil on success
-  # otherwise the uci error message. The package is read through package_text, so a pending
-  # change in the save directory is carried over instead of being dropped.
-  def replace(dir, pkg, type, config_name, new_text, sort = true)
+  # Replace all owned sections of one profile in a single package import.
+  def replace(dir, pkg, types, config_name, new_text)
     old = package_text(dir, pkg)
     keep = sections(old).reject do |section|
-      section[:type] == type && section_config(section) == config_name
+      types.include?(section[:type]) && section_config(section) == config_name
     end
     body = keep.map { |section| section[:lines] }.join
-    body << (sort ? canonical(new_text) : new_text)
+    body << new_text
     body << "\n" unless body.empty? || body.end_with?("\n")
     import(dir, pkg, body, false)
   end
@@ -154,22 +132,6 @@ module UCI
   def read_package(dir, pkg)
     path = File.join(dir, pkg)
     File.exist?(path) ? File.read(path) : ''
-  end
-
-  # Replaces the sections contained in `stream` (grouped by section type), targets maps a
-  # section type to [package, directory]. `types` names the types the caller owns, they are
-  # replaced even when the stream holds none of them. Returns { type => error message }.
-  def replace_stream(config_name, stream, targets = MAIN_TARGETS, sort = true, types = [])
-    failures = {}
-    grouped = split_by_type(stream)
-    types.each { |type| grouped[type] ||= [] }
-    grouped.each do |type, lines|
-      target = targets[type]
-      next if target.nil?
-      error = replace(target[1], target[0], type, config_name, lines.join, sort)
-      failures[type] = error if error
-    end
-    failures
   end
 
   # Sorts the lines of every section (name first, then the option names) and keeps the order
@@ -232,7 +194,10 @@ module UCI
     body = canonical(body) if order
     File.open(tmp, 'w') { |file| file.write(body) }
     # flush pending changes first, otherwise a stale delta would be applied over the new file
-    system('uci', '-c', dir, 'commit', pkg, :err => File::NULL, :out => File::NULL)
+    unless system('uci', '-c', dir, 'commit', pkg, :err => File::NULL, :out => File::NULL)
+      File.delete(tmp)
+      return "uci commit failed for #{pkg}"
+    end
     File.rename(path, backup) if File.exist?(path)
     ok = system('uci', '-c', dir, '-f', tmp, 'import', pkg, :err => [err, 'w'], :out => File::NULL)
     if ok
@@ -359,15 +324,17 @@ module UCI
     nodes = package['proxies'] || []
     providers = package['proxy_providers'] || []
     File.open(path, 'w') do |file|
-      file.write("proxy-groups:\n")
       groups.each do |group|
         begin
           text = group_text(group, groups, nodes, providers, config_name)
-          file.write(text) unless text.nil?
+          next if text.nil?
+          file.write("proxy-groups:\n") if file.pos.zero?
+          file.write(text)
         rescue ::Exception => error
           YAML.LOG_ERROR('Resolve Group Failed,【' + group['name'].to_s + ' - ' + error.message + '】')
         end
       end
+      file.write("proxy-groups: []\n") if file.pos.zero?
     end
   end
 
@@ -630,7 +597,6 @@ module UCI
     'h2-opts' => {'vmess' => 'obfs_vmess=h2'},
     'grpc-opts' => {'vmess' => 'obfs_vmess=grpc', 'vless' => 'obfs_vless=grpc', 'trojan' => 'obfs_trojan=grpc'},
     'xhttp-opts' => {'vless' => 'obfs_vless=xhttp'},
-    'obfs-opts' => {'snell' => 'obfs_snell!=none'},
     'reality-opts' => {'vless' => 'obfs_vless!=none'},
     'smux' => {'*' => ['multiplex', 'multiplex!=false']}
   }.freeze
@@ -663,16 +629,20 @@ module UCI
       if !known.include?(key)
         text[key] = value
       elsif value.is_a?(Hash) && uncovered_paths(value, blocks[key]).any?
-        text[key] = value
-        blocked << key
+        if key == 'obfs-opts' && type == 'snell'
+          # the editor owns mode and host, only extensions survive in other_parameters
+          owned = blocks[key] + ['mode']
+          extensions = value.reject { |name, _| owned.include?(name) }
+          text[key] = extensions unless extensions.empty?
+        else
+          text[key] = value
+          blocked << key
+        end
       end
     end
 
     lines = []
-    unless text.empty?
-      body = Psych.dump(text).sub(/\A---\s*\n/, '').split("\n").reject(&:empty?)
-      lines << "\toption other_parameters #{uci_value(body.map { |line| "    #{line}" }.join("\n"))}"
-    end
+    lines << other_parameters_option(text) unless text.empty?
     lines << "\toption other_blocks #{uci_value(blocked.join(' '))}" unless blocked.empty?
     lines
   end
@@ -861,56 +831,46 @@ module UCI
 
   def provider_fragment(config_name, dir = storage_dir, rows = nil)
     rows ||= read_sections(dir, 'proxy_providers')
+    rows = rows.select { |row| enabled?(row) && own_section?(row, config_name) }
     guard = Guard.new(rows.map { |row| opt(row, 'name') }.reject(&:empty?), ->(value) { 'path: ' + value })
-    out = "proxy-providers:\n"
+    providers = {}
     rows.each do |section|
-      enabled = enabled?(section)
       type = opt(section, 'type')
       name = opt(section, 'name')
-      path = opt(section, 'path')
-      health_check = opt(section, 'health_check')
-      config = opt(section, 'config')
-      next unless enabled
       next if type.empty? || name.empty?
-      if path != "./proxy_provider/#{name}.yaml" && type == 'http'
-        path = "./proxy_provider/#{name}.yaml"
-      elsif path.empty?
-        next
-      end
-      next if health_check.empty?
-      next if !config.empty? && config != config_name && config != 'all'
-      if config == config_name || config == 'all'
-        next if guard.times_in_list(name) >= 2 && guard.written?(path)
-        next if guard.written?(path)
-        if guard.times_in_list(name) >= 2 && !guard.written?(path)
+      path = type == 'http' ? "./proxy_provider/#{name}.yaml" : opt(section, 'path')
+      next if path.empty? && type != 'inline'
+      identity = type == 'inline' ? name : path
+      unless opt(section, 'config').empty?
+        next if guard.written?(identity)
+        if guard.times_in_list(name) >= 2
           guard.drop_first(name)
           next
         end
       end
       log_line("Start Writing【#{config_name} - #{type} - #{name}】Proxy-provider To Config File...")
-      provider_filter = opt(section, 'provider_filter')
-      provider_url = opt(section, 'provider_url')
-      other_parameters = opt(section, 'other_parameters')
-      out << "  #{yaml_scalar(name)}:\n"
-      out << "    type: #{yaml_scalar(type)}\n"
-      out << "    path: \"#{escape_yaml(path)}\"\n"
-      out << "    filter: \"#{escape_yaml(provider_filter)}\"\n" unless provider_filter.empty?
-      unless provider_url.empty?
-        out << "    url: \"#{escape_yaml(provider_url)}\"\n"
-        out << "    interval: #{opt(section, 'provider_interval')}\n"
-      end
-      out << "    health-check:\n"
-      out << "      enable: #{health_check}\n"
-      out << "      url: \"#{escape_yaml(opt(section, 'health_check_url'))}\"\n"
-      out << "      interval: #{opt(section, 'health_check_interval')}\n"
-      out << echo_e(other_parameters) + "\n" unless other_parameters.empty?
-      guard.mark(path, "    path: \"#{escape_yaml(path)}\"")
+      provider = Psych.safe_load(opt(section, 'other_parameters'), aliases: true) || {}
+      provider['type'] = type
+      provider['path'] = path unless path.empty?
+      provider['filter'] = opt(section, 'provider_filter') unless opt(section, 'provider_filter').empty?
+      provider['url'] = opt(section, 'provider_url') unless opt(section, 'provider_url').empty?
+      interval = opt(section, 'provider_interval')
+      provider['interval'] = Integer(interval, 10) unless interval.empty?
+      health = provider['health-check'] || {}
+      health['enable'] = enabled_value?(section['health_check']) unless opt(section, 'health_check').empty?
+      health['url'] = opt(section, 'health_check_url') unless opt(section, 'health_check_url').empty?
+      interval = opt(section, 'health_check_interval')
+      health['interval'] = Integer(interval, 10) unless interval.empty?
+      provider['health-check'] = health unless health.empty?
+      providers[name] = provider
+      guard.mark(identity, "    path: #{identity}")
     end
-    out == "proxy-providers:\n" ? nil : out
+    Psych.dump({'proxy-providers' => providers}).sub(/\A---\s*\n/, '') unless providers.empty?
   end
 
   def node_fragment(config_name, dir = storage_dir, rows = nil)
     rows ||= read_sections(dir, 'proxies')
+    rows = rows.select { |row| enabled?(row) && own_section?(row, config_name) }
     guard = Guard.new(rows.map { |row| opt(row, 'name') }.reject(&:empty?), ->(value) { 'name: "' + escape_yaml(value) + '"' })
     out = "proxies:\n"
     rows.each do |section|
@@ -958,6 +918,18 @@ module UCI
     out.concat(set_lines(section, type))
 
     case type
+    when 'snell'
+      extra = other_parameters.empty? ? {} : Psych.safe_load(other_parameters, aliases: true) || {}
+      opts = extra.delete('obfs-opts') || {}
+      mode = opt(section, 'obfs_snell')
+      if !mode.empty? && mode != 'none' && (opt(section, 'snell_version') != '6' || mode == 'shadow-tls')
+        opts['mode'] = mode
+        opts.delete('host')
+        opts['host'] = opt(section, 'host') unless opt(section, 'host').empty?
+        extra['obfs-opts'] = opts
+      end
+      out << Psych.dump(extra).sub(/\A---\s*\n/, '').gsub(/^/, '    ') unless extra.empty?
+      other_parameters = ''
     when 'ss'
       obfs = opt(section, 'obfs')
       host = opt(section, 'host')
@@ -1256,9 +1228,9 @@ module UCI
     ['vless_h2_host', 'h2-opts.host', :list, 'h2-opts.host', %w[vless], nil],
     ['vless_h2_path', 'h2-opts.path', :string, 'h2-opts.path', %w[vless], nil],
     ['packet_addr', 'packet-addr', :string, 'packet-addr', %w[vmess vless], nil, :bare],
-    ['obfs_snell', 'obfs-opts.mode', :string, 'obfs-opts', %w[snell], nil, nil, 'snell_version!=6'],
-    ['host', 'obfs-opts.host', :string, 'obfs-opts', %w[snell], nil, nil, 'snell_version!=6'],
-    ['psk', 'psk', :string, 'psk', nil, nil, :bare],
+    ['obfs_snell', 'obfs-opts.mode', :string, 'obfs-opts', %w[snell], nil, :none],
+    ['host', 'obfs-opts.host', :string, 'obfs-opts', %w[snell], nil, :none],
+    ['psk', 'psk', :string, 'psk', nil, nil],
     ['snell_version', 'version', :string, 'version', %w[snell], nil, :bare],
     ['snell_mode', 'mode', :string, 'mode', %w[snell], nil, nil, 'snell_version=6'],
     ['private_key_passphrase', 'private-key-passphrase', :string, 'private-key-passphrase', nil, nil],
@@ -1634,15 +1606,26 @@ module UCI
     lines
   end
 
+  def other_parameters_option(values)
+    body = Psych.dump(values).sub(/\A---\s*\n/, '').gsub(/^/, '    ').chomp
+    "\toption other_parameters #{uci_value(body)}"
+  end
+
   def provider_lines(name, provider, config_name, groups)
     type = provider['type'].to_s
     YAML.LOG("Start Getting【#{config_name} - #{type} - #{name}】Proxy-provider Setting...")
     lines = ["config proxy_providers", "\toption enabled '1'", "\toption manual '0'",
-             "\toption config #{uci_value(config_name)}", "\toption name #{uci_value(name)}", "\toption type #{uci_value(type)}"]
+             "\toption config #{uci_value(config_name)}", "\toption name #{uci_value(name)}"]
+    if type == 'http' && provider['path']
+      provider = provider.merge('path' => "./proxy_provider/#{name}.yaml")
+    end
     lines.concat(field_lines(provider, GET_PROVIDER_FIELDS))
-    # an http provider keeps its file below the provider directory of the plugin
-    path = type == 'http' ? "./proxy_provider/#{name}.yaml" : provider['path']
-    lines << "\toption path #{uci_value(path)}" if path_present?(provider, 'path')
+    extra = provider.reject { |key, _| GET_PROVIDER_FIELDS.any? { |field| field[1] == key } }
+    if extra['health-check'].is_a?(Hash)
+      health = extra['health-check'].reject { |key, _| %w[enable url interval].include?(key) }
+      health.empty? ? extra.delete('health-check') : extra['health-check'] = health
+    end
+    lines << other_parameters_option(extra) unless extra.empty?
     lines.concat(membership_lines(name, groups, 'use'))
     lines
   end
@@ -1672,33 +1655,31 @@ module UCI
     lines
   end
 
-  # Imports the proxy-groups block of `config_file` (yml_groups_get.sh)
-  def import_groups(config_file, config_name)
-    value = YAML.load_file(config_file)
-    return { 'config' => 'Load Config File Failed' } unless value.is_a?(Hash)
-    groups = value['proxy-groups'].is_a?(Array) ? value['proxy-groups'] : []
-    names = (GROUP_GET_KEYWORDS + groups.map { |group| group.is_a?(Hash) ? group['name'].to_s : '' }).reject(&:empty?).uniq
-    lines = []
-    groups.each do |group|
-      next unless group.is_a?(Hash) && group['name'] && group['type']
-      lines.concat(group_lines(group, config_name, names))
-    end
-    failures = replace_stream(config_name, lines.join("\n"), MAIN_TARGETS, true, ['proxy_groups'])
-    if failures.empty?
-      error = replace(STORAGE, STORAGE_PACKAGE, 'group_rename', config_name, '', false)
-      failures['group_rename'] = error if error
-    end
-    failures
+  # Check both import entry points before replacing groups or proxies.
+  def import_error(value)
+    error = YAML.config_section_error(value)
+    return error if error
+    return 'Load Config File Failed' unless %w[proxy-groups proxies proxy-providers].any? { |key| value.key?(key) }
+    nil
   end
 
-  # Imports the proxies and proxy-providers blocks of `config_file` into the uci package.
-  # Returns the failures of replace_stream, an empty hash on success.
-  def import_config(config_file, config_name)
-    value = YAML.load_file(config_file)
-    return { 'config' => 'Load Config File Failed' } unless value.is_a?(Hash)
-    providers = value['proxy-providers'].is_a?(Hash) ? value['proxy-providers'] : {}
-    nodes = value['proxies'].is_a?(Array) ? value['proxies'] : []
-    groups = value['proxy-groups'].is_a?(Array) ? value['proxy-groups'] : []
+  # Read Config replaces groups and nodes together. A direct proxy refresh leaves groups alone.
+  def import_config(config_file, config_name, include_groups: false)
+    value = YAML.config_document(config_file)
+    error = import_error(value)
+    return { 'config' => error } if error
+
+    providers = value['proxy-providers'] || {}
+    nodes = value['proxies'] || []
+    groups = value['proxy-groups'] || []
+    types = %w[proxies proxy_providers]
+    body = +''
+    if include_groups
+      types.concat(%w[proxy_groups group_rename])
+      names = (GROUP_GET_KEYWORDS + groups.map { |group| group['name'].to_s }).reject(&:empty?).uniq
+      group_text = groups.flat_map { |group| group_lines(group, config_name, names) }.join("\n")
+      body << canonical(group_text)
+    end
     lines = []
     providers.each do |name, provider|
       lines.concat(provider_lines(name.to_s, provider, config_name, groups)) if provider.is_a?(Hash) && provider['type']
@@ -1706,6 +1687,8 @@ module UCI
     nodes.each do |node|
       lines.concat(node_lines(node, config_name, groups)) if node.is_a?(Hash) && node['name'] && node['type']
     end
-    replace_stream(config_name, lines.join("\n"), MAIN_TARGETS, false, ['proxies', 'proxy_providers'])
+    body << lines.join("\n")
+    error = replace(STORAGE, STORAGE_PACKAGE, types, config_name, body)
+    error ? { 'config' => error } : {}
   end
 end

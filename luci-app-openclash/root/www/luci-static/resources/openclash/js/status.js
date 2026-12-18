@@ -542,7 +542,7 @@ var ocLang = window.ocLang || '';
                 try {
                     var c = JSON.parse(cached);
                     if (c && c.fp && c.fp.length <= 1024) {
-                        var ageCache = localStorage.getItem('oc_config_age');
+                        var ageCache = localStorage.getItem('oc_config_age_by_file');
                         if (ageCache) {
                             try {
                                 var a = JSON.parse(ageCache);
@@ -605,13 +605,13 @@ var ocLang = window.ocLang || '';
                 var fp = data.fingerprint;
                 var ageFromCache = false;
                 if (fp && sentFp && fp === sentFp) {
-                    var ageCache = localStorage.getItem('oc_config_age');
+                    var ageCache = localStorage.getItem('oc_config_age_by_file');
                     if (ageCache) {
                         try {
                             var ac = JSON.parse(ageCache);
                             if (ac && ac.fp === fp && ac.ages) {
                                 for (var j = 0; j < configFiles.length; j++) {
-                                    var fname = configFiles[j].name.replace(/\.(yaml|yml)$/i, '');
+                                    var fname = configFiles[j].name;
                                     if (ac.ages.hasOwnProperty(fname)) {
                                         configFiles[j].age = ac.ages[fname];
                                     }
@@ -625,12 +625,12 @@ var ocLang = window.ocLang || '';
                 if (fp && !ageFromCache) {
                     var ages = {};
                     for (var k = 0; k < configFiles.length; k++) {
-                        var fn = configFiles[k].name.replace(/\.(yaml|yml)$/i, '');
+                        var fn = configFiles[k].name;
                         ages[fn] = configFiles[k].age || false;
                     }
                     (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() {
                         localStorage.setItem('oc_config_fp', JSON.stringify({fp: fp}));
-                        localStorage.setItem('oc_config_age', JSON.stringify({fp: fp, ages: ages}));
+                        localStorage.setItem('oc_config_age_by_file', JSON.stringify({fp: fp, ages: ages}));
                     });
                 }
             } catch (e) {
@@ -1252,7 +1252,8 @@ var ocLang = window.ocLang || '';
             var filename = this.extractFilename(this.currentConfigFile);
             if (!filename) return;
 
-            var cachedData = localStorage.getItem('sub_info_' + filename);
+            var file = requestConfigFile.split('/').pop();
+            var cachedData = localStorage.getItem('oc_sub_info_by_file_' + file);
             var shouldFetchNew = true;
 
             if (cachedData) {
@@ -1291,7 +1292,7 @@ var ocLang = window.ocLang || '';
                     this.showLoading();
                 }
 
-                StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "sub_info_get")%>', {filename: filename}, function(x, status) {
+                StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "sub_info_get")%>', {filename: filename, config_file: file}, function(x, status) {
                     if (SubscriptionManager.currentConfigFile !== requestConfigFile) {
                         return;
                     }
@@ -1308,7 +1309,7 @@ var ocLang = window.ocLang || '';
 
                         if (!needsErrorHandling) {
                             SubscriptionManager.retryCount = 0;
-                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('sub_info_' + filename, JSON.stringify(status)); });
+                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + file, JSON.stringify(status)); });
                             if (status.providers && status.providers.length === 0) {
                                 SubscriptionManager.showNoInfo();
                             }
@@ -1596,9 +1597,9 @@ var ocLang = window.ocLang || '';
                 this.retryCount = 0;
                 var fail_info = (status && status.providers) ? status : {providers: [], get_time: Math.floor(Date.now() / 1000)};
                 if (this.currentConfigFile) {
-                    var errFilename = this.extractFilename(this.currentConfigFile);
+                    var errFilename = (this.currentConfigFile || '').split('/').pop();
                     if (errFilename) {
-                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('sub_info_' + errFilename, JSON.stringify(fail_info)); });
+                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + errFilename, JSON.stringify(fail_info)); });
                     }
                 }
                 if (!fail_info.providers || fail_info.providers.length === 0) {
@@ -2321,6 +2322,7 @@ var ocLang = window.ocLang || '';
         retryCount: 0,
         maxRetries: 3,
         isEnabled: false,
+        generation: 0,
         lastTotals: null,
         lastTime: 0,
 
@@ -2334,6 +2336,8 @@ var ocLang = window.ocLang || '';
         ],
 
         resetStats: function() {
+            StatsChart.totals = { up: null, down: null };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
             for (var i = 0; i < this.ZERO_STATS.length; i++) {
                 var item = this.ZERO_STATS[i];
                 var el = document.getElementById(item.id);
@@ -2350,6 +2354,9 @@ var ocLang = window.ocLang || '';
 
         stop: function() {
             this.isEnabled = false;
+            this.generation++;
+            this.lastTotals = null;
+            this.lastTime = 0;
             if (this.pollTimer) {
                 clearTimeout(this.pollTimer);
                 this.pollTimer = null;
@@ -2359,8 +2366,9 @@ var ocLang = window.ocLang || '';
         poll: function() {
             if (!this.isEnabled) return;
 
-            var self = this;
-            StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "toolbar_show")%>', function(x, status) {
+            var self = this, generation = this.generation;
+            XHR.get('<%=url("admin", "services", "openclash", "toolbar_show")%>', null, function(x, status) {
+                if (!self.isEnabled || generation !== self.generation) return;
                 if (x && x.status == 200 && x.responseText != "" && status) {
                     self.retryCount = 0;
                     self.updateNetworkStats(status);
@@ -2373,16 +2381,20 @@ var ocLang = window.ocLang || '';
                         self.poll();
                     }, self.pollInterval);
                 }
-            }, true);
+            });
         },
 
         updateNetworkStats: function(status) {
-            var upTotal = Number(status && status.up_total);
-            var downTotal = Number(status && status.down_total);
+            if (!status || status.sample_valid !== true ||
+                !Number.isFinite(status.up_total) || status.up_total < 0 ||
+                !Number.isFinite(status.down_total) || status.down_total < 0) {
+                this.handleError();
+                return;
+            }
+            var upTotal = status.up_total;
+            var downTotal = status.down_total;
             var mem = Number(status && status.mem);
             var connections = Number(status && status.connections);
-            if (!isFinite(upTotal)) upTotal = 0;
-            if (!isFinite(downTotal)) downTotal = 0;
             if (!isFinite(mem)) mem = 0;
             if (!isFinite(connections)) connections = 0;
             // the totals are cumulative, two samples give the average rate since the last poll
@@ -2407,6 +2419,8 @@ var ocLang = window.ocLang || '';
             ];
 
             StateManager.batchUpdateDOM(updates);
+            StatsChart.totals = { up: upTotal, down: downTotal };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
             StatsChart.feed("up", up / 1048576);
             StatsChart.feed("down", down / 1048576);
             StatsChart.feed("mem", mem / 1048576);
@@ -2417,11 +2431,13 @@ var ocLang = window.ocLang || '';
             this.retryCount = 0;
             this.lastTotals = null;
             this.lastTime = 0;
-            this.resetStats();
-            StatsChart.feed("up", 0);
-            StatsChart.feed("down", 0);
-            StatsChart.feed("mem", 0);
-            StatsChart.feed("conn", 0);
+            StatsChart.totals = { up: null, down: null };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
+            ['up', 'down', 'mem', 'conn'].forEach(function(key) { StatsChart.feed(key, null); });
+            this.ZERO_STATS.forEach(function(item) {
+                var el = document.getElementById(item.id);
+                if (el) el.innerHTML = ocStatHtml('--');
+            });
         },
 
         setPollInterval: function(interval) {
@@ -3132,6 +3148,7 @@ var ocLang = window.ocLang || '';
         },
 
         formatLegendValue: function(key, val) {
+            if (val == null) return '--';
             if (key === 'mem') return Math.round(val) + ' MB';
             if (key === 'cpu' || key === 'load') return ocFormatOneDecimal(val) + ' %';
             if (key === 'conn') return String(Math.round(val));
@@ -3143,11 +3160,11 @@ var ocLang = window.ocLang || '';
                 var upEl = document.getElementById('legend_val_uptotal');
                 var downEl = document.getElementById('legend_val_downtotal');
                 if (upEl) {
-                    var upText = this.totals.up != null ? bytesToSize(this.totals.up) : '0 KB';
+                    var upText = this.totals.up != null ? bytesToSize(this.totals.up) : '--';
                     if (upEl.textContent !== upText) upEl.textContent = upText;
                 }
                 if (downEl) {
-                    var downText = this.totals.down != null ? bytesToSize(this.totals.down) : '0 KB';
+                    var downText = this.totals.down != null ? bytesToSize(this.totals.down) : '--';
                     if (downEl.textContent !== downText) downEl.textContent = downText;
                 }
                 return;
@@ -5649,7 +5666,7 @@ var ocLang = window.ocLang || '';
             }
         ];
         StateManager.batchUpdateDOM(updates);
-        StatsChart.totals = { up: data.uploadTotal || null, down: data.downloadTotal || null };
+        StatsChart.totals = { up: data.uploadTotal == null ? null : data.uploadTotal, down: data.downloadTotal == null ? null : data.downloadTotal };
         if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
         StatsChart.feed("conn", data.connections ? Object.keys(data.connections).length : 0);
     }
@@ -6137,7 +6154,7 @@ var ocLang = window.ocLang || '';
                 var errorMessage = isEnabled ?
                     '<%:Failed to start OpenClash%>' :
                     '<%:Failed to stop OpenClash%>';
-                ocAlert(errorMessage);
+                ocAlert((status && status.message) || errorMessage);
 
                 if (DOMCache.clash) {
                     DOMCache.clash.innerHTML = '<b style="color:var(--error-color)"><%:Operation Failed%></b>';
@@ -6217,7 +6234,8 @@ var ocLang = window.ocLang || '';
         LogManager.startLogDisplay('<%:Updating Config...%>', false, 'openclash.sh');
 
         XHR.get('<%=url("admin", "services", "openclash", "update_config")%>', {
-            filename: filename
+            filename: filename,
+            config_file: currentConfig
         }, function(x, status) {
             if (x && x.status == 200) {
                 if (status && status.status === 'success') {
@@ -6292,7 +6310,7 @@ var ocLang = window.ocLang || '';
                 if (toggleElement) {
                     toggleElement.disabled = false;
                 }
-                ocAlert('<%:Failed to restart core%>');
+                ocAlert((status && status.message) || '<%:Failed to restart core%>');
 
                 pluginToggleUserAction = false;
             }
@@ -6310,8 +6328,7 @@ var ocLang = window.ocLang || '';
         SubscriptionManager.currentConfigFile = currentConfig;
         SubscriptionManager.retryCount = 0;
 
-        var filename = SubscriptionManager.extractFilename(currentConfig);
-        localStorage.removeItem('sub_info_' + filename);
+        localStorage.removeItem('oc_sub_info_by_file_' + currentConfig.split('/').pop());
         SubscriptionManager.getSubscriptionInfo();
         OverwriteSubscribeManager.load(true);
         return false;
@@ -6355,7 +6372,7 @@ var ocLang = window.ocLang || '';
 
         requireEditorScript('config_upload.js', 'ConfigUploader', function() {
             if (typeof SubscriptionUrlSetter !== 'undefined' && SubscriptionUrlSetter.show) {
-                SubscriptionUrlSetter.show(filename, "refreshSubscriptionInfo()");
+                SubscriptionUrlSetter.show(filename, "refreshSubscriptionInfo()", currentConfig);
             } else {
                 ocAlert('<%:Failed to load the interface, please refresh the page and try again%>');
             }
@@ -6404,7 +6421,7 @@ var ocLang = window.ocLang || '';
                         ocToast('<%:Backup File Restore Successful!%>', 'success');
                         setTimeout(function() { window.location.reload(); }, 1200);
                     } else {
-                        ocToast('<%:Backup File Restore Failed!%>', 'error');
+                        ocToast('<%:Backup File Restore Failed!%> <%:Restore settings from a full backup or a backup excluding cores%>', 'error');
                     }
                 }).catch(function() {
                     ocToast('<%:Backup File Restore Failed!%>', 'error');
@@ -6432,7 +6449,7 @@ var ocLang = window.ocLang || '';
 
         function openSummary() {
             if (typeof ConfigUploader !== 'undefined' && ConfigUploader.showSummary) {
-                ConfigUploader.showSummary(filename, "ConfigFileManager.refreshConfigList()");
+                ConfigUploader.showSummary(currentConfig, "ConfigFileManager.refreshConfigList()");
             } else {
                 ocAlert('<%:Failed to load the interface, please refresh the page and try again%>');
             }
@@ -6462,7 +6479,8 @@ var ocLang = window.ocLang || '';
         }
 
         XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_data")%>', {
-            filename: filename
+            filename: filename,
+            config_file: currentConfig
         }, function(x, status) {
             if (x.status == 200) {
                     requireEditorScript('config_upload.js', 'ConfigUploader', function() {

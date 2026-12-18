@@ -52,7 +52,6 @@ FW4=$(command -v fw4)
 CLASH="/etc/openclash/clash"
 CLASH_CONFIG="/etc/openclash"
 restart=0
-only_download=0
 norestart=0
 exit_code=0
 [ "$2" = "norestart" ] && norestart=1
@@ -87,22 +86,30 @@ config_test()
    return 0
 }
 
-yaml_sub_validate()
+yaml_sub_prepare()
 {
-   local status
-   status=$(ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e 'puts YAML.subscription_status(ARGV[0])' "$CFG_FILE" 2>/dev/null)
+   local status include_pattern="" exclude_pattern=""
+   if [ -z "$subscribe_url_param" ] && { [ -n "$key_match_param" ] || [ -n "$key_ex_match_param" ]; }; then
+      LOG_OUT "Config File【$name】Start Picking Nodes..."
+      include_pattern="$key_match_param"
+      exclude_pattern="$key_ex_match_param"
+   fi
+   status=$(ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e 'puts YAML.prepare_subscription(*ARGV)' "$CFG_FILE" "$include_pattern" "$exclude_pattern" 2>/dev/null)
    if [ $? -ne 0 ]; then
       status="UNAVAILABLE"
    fi
    case "$status" in
       OK) return 0 ;;
+      FILTER)
+         LOG_ERROR "Filter Proxies Failed, existing configuration was kept"
+         return 2
+         ;;
       EMPTY) LOG_ERROR "Subscription response is empty; existing configuration was kept" ;;
       INVALID) LOG_ERROR "Subscription is not a valid Clash configuration; existing configuration was kept" ;;
       NO_PROXIES) LOG_ERROR "Subscription has no proxies or proxy providers; existing configuration was kept" ;;
       *)
-         # Ruby unavailable: install the download without custom overwrite instead of failing closed
+         # Ruby unavailable: let core validation and install proceed instead of failing closed
          LOG_ERROR "Ruby Works Abnormally, Please Check The Ruby Library Depends!"
-         only_download=1
          return 0 ;;
    esac
    return 1
@@ -171,68 +178,8 @@ if [ -z "$DOWNLOAD_URL" ]; then
    DOWNLOAD_URL="${subscribe_url}"
 fi
 DOWNLOAD_PARAM="$sub_ua"
-DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$CFG_FILE" "$CONFIG_FILE" "$DOWNLOAD_PARAM" "$SECRET_KEY" "$sub_headers"
+DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$CFG_FILE" "$CONFIG_FILE" "$DOWNLOAD_PARAM" "$public_key" "$sub_headers"
 DOWNLOAD_RESULT=$?
-}
-
-config_cus_up()
-{
-   if [ -z "$subscribe_url_param" ]; then
-      if [ -n "$key_match_param" ] || [ -n "$key_ex_match_param" ]; then
-         LOG_OUT "Config File【$name】Start Picking Nodes..."
-         OC_CFG_FILE="$CFG_FILE" OC_KEY_MATCH="$key_match_param" OC_KEY_EX_MATCH="$key_ex_match_param" ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
-         begin
-            Value = YAML.load_file(ENV['OC_CFG_FILE']);
-            match_key = ENV['OC_KEY_MATCH'].to_s;
-            exclude_key = ENV['OC_KEY_EX_MATCH'].to_s;
-            match_re = match_key.empty? ? nil : Regexp.new(match_key, Regexp::IGNORECASE);
-            exclude_re = exclude_key.empty? ? nil : Regexp.new(exclude_key, Regexp::IGNORECASE);
-            if Value.is_a?(Hash) then
-               if Value['proxies'].is_a?(Array) then
-                  removed = {};
-                  Value['proxies'].reject!{
-                  |x|
-                     if x.is_a?(Hash) then
-                        name = x['name'].to_s;
-                        drop = (match_re && match_re !~ name) || (exclude_re && exclude_re =~ name);
-                        removed[name] = true if drop;
-                        drop;
-                     else
-                        false;
-                     end;
-                  };
-                  if not removed.empty? and Value['proxy-groups'].is_a?(Array) then
-                     Value['proxy-groups'].each{
-                     |g|
-                        if g.is_a?(Hash) and g['proxies'].is_a?(Array) then
-                           g['proxies'].reject!{ |p| removed[p] };
-                        end;
-                     };
-                  end;
-               end;
-               if Value['proxy-providers'].is_a?(Hash) then
-                  Value['proxy-providers'].each_value{
-                  |i|
-                     next unless i.is_a?(Hash);
-                     if not match_key.empty? then
-                        i['filter'] = '(?i)' + match_key;
-                     end;
-                     if not exclude_key.empty? then
-                        i['exclude-filter'] = '(?i)' + exclude_key;
-                     end;
-                  };
-               end;
-               begin
-                  YAML.dump(Value, ENV['OC_CFG_FILE']);
-               rescue Exception => e
-                  YAML.LOG_ERROR('Write file failed:【%s】' % [e.message])
-               end;
-            end;
-         rescue Exception => e
-            YAML.LOG_ERROR('Filter Proxies Failed,【' + e.message + '】');
-         end" 2>/dev/null >> $LOG_FILE
-      fi
-   fi
 }
 
 replace_subscription()
@@ -268,18 +215,7 @@ replace_subscription()
 
 config_su_check()
 {
-   sed -i 's/!<str> /!!str /g' "$CFG_FILE" >/dev/null 2>&1
-   if [ "$only_download" -eq 0 ]; then
-      local before_cus_up
-      before_cus_up=$(md5sum "$CFG_FILE" | cut -d' ' -f1)
-      config_cus_up
-      # Re-validate the customized file only when config_cus_up changed it
-      if [ "$(md5sum "$CFG_FILE" | cut -d' ' -f1)" != "$before_cus_up" ] && ! yaml_sub_validate; then
-         config_error
-         return
-      fi
-   fi
-   LOG_OUT "Config File Test Successful, Check If There is Any Update..."
+   LOG_OUT "Config File Test Successful, Check If There Is Any Update..."
    if [ -f "$CONFIG_FILE" ]; then
       cmp -s "$CONFIG_FILE" "$CFG_FILE"
       if [ "$?" -ne 0 ]; then
@@ -337,11 +273,15 @@ config_download_direct()
       config_download
 
       if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
-         if ! yaml_sub_validate || ! config_test; then
-            change_dns
+         yaml_sub_prepare
+         sub_status=$?
+         if [ "$sub_status" -eq 0 ] && ! config_test; then
+            sub_status=1
+         fi
+         change_dns
+         if [ "$sub_status" -ne 0 ]; then
             config_error
          else
-            change_dns
             config_su_check
          fi
       elif [ "$DOWNLOAD_RESULT" -eq 2 ]; then
@@ -413,11 +353,17 @@ convert_custom_param()
       return
    fi
    local p_name="${1%%=*}" p_value="${1#*=}"
-   if [ -z "$append_custom_params" ]; then
-      append_custom_params="&${p_name}=$(urlencode "$p_value")"
-   else
-      append_custom_params="${append_custom_params}\`$(urlencode "$p_value")"
-   fi
+   local encoded before rest previous
+   encoded=$(urlencode "$p_value")
+   case "$append_custom_params" in
+      *"&$p_name="*)
+         before=${append_custom_params%%"&$p_name="*}
+         rest=${append_custom_params#*"&$p_name="}
+         previous=${rest%%&*}
+         append_custom_params="$before&$p_name=$previous\`$encoded${rest#"$previous"}"
+         ;;
+      *) append_custom_params="$append_custom_params&$p_name=$encoded" ;;
+   esac
 }
 
 build_sub_headers()
@@ -448,7 +394,7 @@ sub_overwrite_sync()
 
 sub_info_get()
 {
-   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id target_name target_base name_base reuse_url reuse_file
+   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY public_key DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id target_name target_base name_base reuse_url reuse_file
    config_get "name" "$section" "name" "config"
    config_get "sub_convert" "$section" "sub_convert" "0"
    config_get "address" "$section" "address" ""
@@ -469,7 +415,6 @@ sub_info_get()
    config_get "de_ex_keyword" "$section" "de_ex_keyword" ""
    config_get "sub_ua" "$section" "sub_ua" "clash-verge/v2.5.10"
    config_list_foreach "$section" "sub_headers" build_sub_headers
-   SECRET_KEY=$(uci_get_age_secret_keys "$name")
 
    CONFIG_FILE="/etc/openclash/config/$name.yaml"
    CFG_FILE="/tmp/$name.yaml"
@@ -478,7 +423,7 @@ sub_info_get()
       target_name="$2"
       target_base="${target_name##*/}"
       case "$target_base" in
-         *.yaml|*.yml) target_base="${target_base%.*}" ;;
+         *.*) target_base="${target_base%.*}" ;;
       esac
       name_base="$name"
       case "$name_base" in
@@ -487,6 +432,15 @@ sub_info_get()
       if [ "$target_name" != "$CONFIG_FILE" ] && [ "$target_name" != "$name" ] && [ "$target_name" != "$name_base" ] && [ "$target_base" != "$name_base" ]; then
          return
       fi
+   fi
+
+   if [ -n "$OPENCLASH_TARGET_CONFIG" ]; then
+      case "$OPENCLASH_TARGET_CONFIG" in
+         /etc/openclash/config/*)
+            CONFIG_FILE="$OPENCLASH_TARGET_CONFIG"
+            CFG_FILE="/tmp/${CONFIG_FILE##*/}"
+            ;;
+      esac
    fi
 
    # Older sign-ins used the smart suffix. Keep that file usable until the account page migrates it.
@@ -509,6 +463,17 @@ sub_info_get()
 
    if [ -z "$address" ]; then
       return
+   fi
+
+   SECRET_KEY=$(uci_get_age_secret_keys "$name" "${CONFIG_FILE##*/}") || { exit_code=1; return; }
+   if [ -z "$oix_token" ]; then
+      public_key=$(uci_age_key_lookup public "$name" "${CONFIG_FILE##*/}") || { exit_code=1; return; }
+      if [ -z "$public_key" ] && [ -n "$SECRET_KEY" ]; then
+         local core="/etc/openclash/core/clash_meta"
+         [ "$(uci_get_config "small_flash_memory")" = "1" ] && core="/tmp/etc/openclash/core/clash_meta"
+         public_key=$("$core" age convert "$SECRET_KEY" 2>/dev/null) || { exit_code=1; return; }
+         [ -n "$public_key" ] || { exit_code=1; return; }
+      fi
    fi
 
    if [ "$udp" = "true" ]; then
@@ -586,7 +551,11 @@ EOF
 
    config_download
    if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
-      if ! yaml_sub_validate || ! config_test; then
+      yaml_sub_prepare
+      sub_status=$?
+      if [ "$sub_status" -eq 2 ]; then
+         config_error
+      elif [ "$sub_status" -ne 0 ] || ! config_test; then
          config_download_fallback
       else
          config_su_check

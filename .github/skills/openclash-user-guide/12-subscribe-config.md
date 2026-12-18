@@ -10,7 +10,7 @@
 Cron 或「更新配置」→ openclash.sh
   ├─ config_download()   curl 下载订阅（支持代理/直连回退）
   ├─ sub_convert         可选：发往订阅转换后端
-  ├─ config_cus_up()     Ruby YAML 解析 + keyword/ex_keyword 过滤
+  ├─ yaml_sub_prepare()  Ruby 单次解析：校验 + !<str> 归一化 + keyword/ex_keyword 过滤
   ├─ config_test()       clash -t 校验 YAML
   └─ config_su_check()   新旧对比，有变化则替换并标记重启
 ```

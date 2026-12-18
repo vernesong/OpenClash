@@ -52,6 +52,7 @@ local table = table
 local math = math
 local pcall = pcall
 local ipairs = ipairs
+local pairs, next = pairs, next
 local b64chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 --- LuCI filesystem library.
@@ -111,8 +112,8 @@ end
 function readfile(filename)
 	local content, err = fs.readfile(filename)
 	if not content then return nil, err end
-	if content:sub(1, 1024):find("BEGIN AGE ENCRYPTED FILE", 1, true) then
-		local keys = get_age_keys(filename)
+	if is_age_encrypted(content) then
+		local keys = get_age_keys(age_config_name(filename), nil, filename)
 		if keys and keys.secret and keys.secret ~= "" then
 			return age_decrypt(keys.secret, content) or content
 		else
@@ -129,9 +130,12 @@ end
 -- @return			String containing the error message on error
 -- Wrapped writefile: if public key exists for filename, encrypt before writing
 function writefile(filename, data)
-	local keys = get_age_keys(filename)
+	local keys, err = get_age_keys(age_config_name(filename), nil, filename)
+	if err then return nil, err end
 	if keys and keys.public and keys.public ~= "" then
-		return fs.writefile(filename, age_encrypt(keys.public, data) or data)
+		local encrypted = age_encrypt(keys.public, data)
+		if not encrypted or not is_age_encrypted(encrypted) then return nil end
+		return fs.writefile(filename, encrypted)
 	end
 	return fs.writefile(filename, data)
 end
@@ -329,6 +333,130 @@ function is_safe_filename(name)
 	return name:find("[/%z\1-\31\127]") == nil
 end
 
+-- Keep the temporary file beside its destination until the whole request is valid.
+function upload_path(dir)
+	return (SYS.exec("mktemp " .. UTIL.shellquote(dir .. "/.openclash-upload.XXXXXX") .. " 2>/dev/null") or ""):match("^([^\r\n]+)")
+end
+
+-- Serialize local changes to the file and its AGE settings after receiving the request.
+function with_config_lock(action)
+	local lock = nixio.open("/tmp/lock/openclash_config.lock", "a", "600")
+	if not lock then return false end
+	local ok, result
+	if lock:lock("lock") then ok, result = pcall(action) end
+	lock:close()
+	return ok and result
+end
+
+function stage_upload(target, locked)
+	local directory = target:match("^(.+)/[^/]+$")
+	if not directory then return nil, "Invalid config file path" end
+	if nixio.fs.readlink(target) then
+		local resolved = nixio.fs.realpath(target)
+		if not resolved or resolved:match("^(.+)/[^/]+$") ~= nixio.fs.realpath(directory) then
+			return nil, "Invalid config file path"
+		end
+		target = resolved
+	end
+	local stage = upload_path(directory)
+	local file = stage and io.open(stage, "wb")
+	if not file then
+		if stage then unlink(stage) end
+		return nil, "Failed to write config file"
+	end
+
+	local upload = {size = 0}
+	local failure, complete
+	function upload:write(chunk, eof)
+		if failure then return end
+		if complete then failure = "File write verification failed"; return end
+		if chunk and #chunk > 0 then
+			if not file:write(chunk) then failure = "Failed to write config file"; return end
+			self.size = self.size + #chunk
+		end
+		complete = eof
+	end
+
+	function upload:finish(parsed, validate, install, empty_message)
+		local finish
+		if not file:close() then failure = "Failed to write config file" end
+		if not failure then
+			if not parsed or not complete then failure = "File write verification failed"
+			elseif self.size == 0 then failure = empty_message or "Uploaded file is empty"
+			elseif stat(stage, "size") ~= self.size then failure = "File write verification failed"
+			end
+		end
+		local function replace()
+			if validate then
+				failure = validate(stage)
+				if failure then return false end
+			end
+			local old = stat(target)
+			if (old and old.type ~= "regular") or
+				(old and (old.uid ~= 0 or old.gid ~= 0) and not nixio.fs.chown(stage, old.uid, old.gid)) or
+				not chmod(stage, old and old.modestr or "rw-r--r--") then
+				failure = "Failed to write config file"
+			elseif install then
+				finish = install(stage, target)
+				if not finish then failure = "Failed to write config file" end
+			elseif not os.rename(stage, target) then
+				failure = "Failed to write config file"
+			end
+			return not failure
+		end
+		if not failure then
+			if not locked and directory == "/etc/openclash/config" then
+				if not with_config_lock(replace) then failure = failure or "Failed to write config file" end
+			else
+				replace()
+			end
+		end
+		if failure then unlink(stage) end
+		return failure, finish
+	end
+	return upload
+end
+
+function validate_config_file(config_file, stage)
+	local name = config_file:match("^/etc/openclash/config/([^/]+)$")
+	if not name or name == "." or name == ".." or not isfile(stage or config_file) then
+		return false, i18n.translate("Config Not Found")
+	end
+	local validate = "ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e " ..
+		"'exit(YAML.valid_config_upload?(ARGV.fetch(0), nil, ARGV[1]))' "
+	if stage then validate = validate .. UTIL.shellquote(stage) .. " " end
+	if SYS.call(validate .. UTIL.shellquote(config_file) .. " >/dev/null 2>&1") ~= 0 then
+		return false, i18n.translate("Config File Format Validation Failed...")
+	end
+	return true
+end
+
+function save_config_selection(cursor, config_file, enable)
+	if config_file then
+		local valid, message = validate_config_file(config_file)
+		if not valid then return false, message end
+	end
+
+	local changes = { config_path = config_file, enable = enable }
+	local previous, read_error = cursor:get_all("openclash", "config")
+	if not previous or read_error then return false, i18n.translate("Failed to save") end
+	for option, value in pairs(changes) do
+		if value == previous[option] then changes[option] = nil end
+	end
+	if not next(changes) then return true end
+	if cursor:tset("openclash", "config", changes) and cursor:commit("openclash") then
+		return true
+	end
+	for option in pairs(changes) do
+		if previous[option] == nil then
+			cursor:delete("openclash", "config", option)
+		else
+			cursor:set("openclash", "config", option, previous[option])
+		end
+	end
+	return false, i18n.translate("Failed to save")
+end
+
 function filesize(e)
 	local t=0
 	local a={' KB',' MB',' GB',' TB',' PB'}
@@ -351,13 +479,13 @@ function lanip(loopback)
 	if lan_int_name == "0" then
 		lan_ip = SYS.exec("uci -q get network.lan.ipaddr 2>/dev/null |awk -F '/' '{print $1}' 2>/dev/null |tr -d '\n'")
 	else
-		lan_ip = SYS.exec(string.format("ip address show %s 2>/dev/null | grep -w 'inet' 2>/dev/null | grep -Eo 'inet [0-9\.]+' | awk '{print $2}' | head -1 | tr -d '\n'", UTIL.shellquote(lan_int_name)))
+		lan_ip = SYS.exec(string.format("ip address show %s 2>/dev/null | grep -w 'inet' 2>/dev/null | grep -Eo 'inet [0-9.]+' | awk '{print $2}' | head -1 | tr -d '\n'", UTIL.shellquote(lan_int_name)))
 	end
 	if not lan_ip or lan_ip == "" then
-		lan_ip = SYS.exec("ip address show $(uci -q -p /tmp/state get network.lan.ifname || uci -q -p /tmp/state get network.lan.device) | grep -w 'inet'  2>/dev/null | grep -Eo 'inet [0-9\.]+' | awk '{print $2}' | head -1 | tr -d '\n'")
+		lan_ip = SYS.exec("ip address show $(uci -q -p /tmp/state get network.lan.ifname || uci -q -p /tmp/state get network.lan.device) | grep -w 'inet'  2>/dev/null | grep -Eo 'inet [0-9.]+' | awk '{print $2}' | head -1 | tr -d '\n'")
 	end
 	if not lan_ip or lan_ip == "" then
-		lan_ip = SYS.exec("ip addr show 2>/dev/null | grep -w 'inet' | grep 'global' | grep 'brd' | grep -Eo 'inet [0-9\.]+' | awk '{print $2}' | head -n 1 | tr -d '\n'")
+		lan_ip = SYS.exec("ip addr show 2>/dev/null | grep -w 'inet' | grep 'global' | grep 'brd' | grep -Eo 'inet [0-9.]+' | awk '{print $2}' | head -n 1 | tr -d '\n'")
 	end
 	return lan_ip
 end
@@ -454,16 +582,20 @@ function oix_current_config(request)
 	end)
 end
 
+function meta_core_path()
+	if uci_get_config("config", "small_flash_memory") == "1" then
+		return "/tmp/etc/openclash/core/clash_meta"
+	end
+	return "/etc/openclash/core/clash_meta"
+end
+
 --- Runs an account command of the core. The request goes over stdin, which keeps its
 -- contents out of the process list; the reply is one JSON object.
 -- @param command	Command name
 -- @param request	Table with the request fields
 -- @return			Decoded reply, or nil when the core gave none
 function oix_cli(command, request)
-	local core = "/etc/openclash/core/clash_meta"
-	if uci_get_config("config", "small_flash_memory") == "1" then
-		core = "/tmp/etc/openclash/core/clash_meta"
-	end
+	local core = meta_core_path()
 	if not fs.access(core) then
 		return nil
 	end
@@ -535,30 +667,18 @@ function core_api_command(timing, method, secret, host, port, path, body)
 		UTIL.shellquote("http://" .. tostring(host) .. ":" .. tostring(port) .. path), UTIL.shellquote(body))
 end
 
---- Files rebuilt at the next start, and what an interrupted write of them left behind.
--- Archives store member names with "./", and BusyBox matches the whole name.
-local function rebuilt_files(extra)
-	local patterns = {}
-	for _, name in ipairs({".oix_age_key*", "..oix_age_key*", ".oix_device_id*", "..oix_device_id*",
-		"proxy_provider/oixCloud", "proxy_provider/.oixCloud.tmp-*"}) do
-		patterns[#patterns + 1] = UTIL.shellquote(name)
-		patterns[#patterns + 1] = UTIL.shellquote("./" .. name)
-	end
-	if extra then
-		patterns[#patterns + 1] = UTIL.shellquote(extra)
-	end
-	return table.concat(patterns, " ")
+-- Keep archive filtering and rollback in the same helper for both LuCI upload paths.
+local function archive_command(action, target, extra)
+	return "ruby /usr/share/openclash/openclash_backup.rb " .. action .. " " .. UTIL.shellquote(target)
+		.. (extra and " " .. UTIL.shellquote(extra) or "")
 end
 
---- Writes an archive of the plugin directory to stdout, without the rebuilt files.
 function backup_command(target, extra)
-	local root, list = "/etc/openclash/", "/tmp/oc_exclude.txt"
-	return string.format("printf '%%s\\n' %s > %s && exec tar -C %s -X %s -cz %s 2>/dev/null",
-		rebuilt_files(extra), UTIL.shellquote(list), UTIL.shellquote(root), UTIL.shellquote(list), target)
+	return "exec " .. archive_command("create", target, extra)
 end
 
-function get_file_path_from_request()
-	local file_path = HTTP.formvalue("file")
+function get_file_path_from_request(noparse)
+	local file_path = HTTP.formvalue("file", noparse)
 
 	if not file_path or file_path == "" then
 		local referer = HTTP.getenv("HTTP_REFERER")
@@ -577,100 +697,162 @@ function get_file_path_from_request()
 	return file_path
 end
 
-function restore_backup(archive)
-	local root, config_path = "/etc/openclash/", "/etc/config/openclash"
-	local quoted = UTIL.shellquote(archive)
-	local listfile = "/tmp/oc_restore.list"
-	local excludefile = "/tmp/oc_restore.exclude"
-	-- list the archive before touching /etc/openclash: a broken upload used to report
-	-- success because every tar/mv error was discarded, and members with absolute or
-	-- parent-relative paths must not be extracted
-	local tarok = SYS.call("tar tzf " .. quoted .. " >" .. listfile .. " 2>/dev/null") == 0
-	local has_members = SYS.call("grep -q . " .. listfile) == 0
-	local has_config = SYS.call("grep -Fxq './openclash' " .. listfile) == 0
-	local unsafe = SYS.call("grep -qE '(^|/)\\.\\./|^/' " .. listfile) == 0
-	local restored = false
-	if tarok and has_members and has_config and not unsafe then
-		SYS.call(string.format("printf '%%s\\n' %s > %s", rebuilt_files(), excludefile))
-		if SYS.call(string.format("tar -C %s -X %s -xzf %s >/dev/null 2>&1", UTIL.shellquote(root), excludefile, quoted)) == 0 then
-			restored = SYS.call(string.format("mv -f %s %s >/dev/null 2>&1", UTIL.shellquote(root .. "openclash"), UTIL.shellquote(config_path))) == 0
-		end
-	end
-	SYS.call("rm -f " .. listfile .. " " .. excludefile)
-	return restored
+function backup_upload_path()
+	return (SYS.exec("mktemp /tmp/.openclash-upload.XXXXXX 2>/dev/null") or ""):match("^(%S+)")
 end
 
-function get_age_keys(file)
-	local name = filename(basename(file))
-	local pub, sec
-	uci:foreach("openclash", "config_age_secret", function(s)
-		if s and s.name then
-			if s.name == name and (not s.hidden or (s.hidden ~= "true")) then
-				if not pub and s.public then pub = s.public end
-				if not sec and s.secret then sec = s.secret end
-			end
-			return false
+function restore_backup(archive)
+	return SYS.call(archive_command("restore", archive) .. " >/dev/null 2>&1") == 0
+end
+
+function is_age_encrypted(content)
+	return content:find("-----BEGIN AGE ENCRYPTED FILE-----", 1, true) == 1
+end
+
+-- Subscriptions and runtime profiles share one key entry per configuration name.
+function age_config_name(name)
+	return ((name:match("[^/]+$") or ""):gsub("%.[Yy][Aa]?[Mm][Ll]$", ""))
+end
+
+function get_age_keys(name, cursor, path, detached)
+	local file = path and path:match("[^/]+$") or name .. ".yaml"
+	if age_config_name(file) ~= name then return {}, "Invalid filename" end
+	local parent, parent_key = age_config_name(name), false
+	local exact, full, count = nil, nil, 0
+	local _, err = (cursor or uci):foreach("openclash", "config_age_secret", function(s)
+		if s.name == parent then parent_key = true end
+		if s.name == name then
+			if not exact or s.hidden == "true" then exact = s end
+		elseif s.name and age_config_name(s.name) == name and not isfile("/etc/openclash/config/" .. s.name .. ".yaml") then
+			if s.name == file and (not full or s.hidden == "true") then full = s end
+			count = count + 1
 		end
 	end)
-	return { public = pub, secret = sec }
+	if err then return {}, err end
+	-- A new A.yaml.yaml must not take the file-specific key of A.yaml.
+	-- During removal or rename the source has already been moved out of the way.
+	local separate = false
+	if not detached and parent ~= name and not parent_key and not isfile("/etc/openclash/config/" .. name .. ".yaml") then
+		separate = isfile("/etc/openclash/config/" .. name)
+		if not separate and name == parent .. ".yaml" then
+			local _, read_error = (cursor or uci):foreach("openclash", "config_subscribe", function(s)
+				if s.name == parent then separate = true end
+			end)
+			if read_error then return {}, read_error end
+		end
+		if separate and exact then return {}, "Ambiguous key" end
+	end
+	if not exact then
+		local entries = dir("/etc/openclash/config/")
+		if not entries then return {}, "Failed to read config" end
+		if not full and count > 1 then return {}, "Ambiguous key" end
+		-- Other profiles can reserve their keys before the first download.
+		separate = separate or count > (full and 1 or 0)
+		for _, entry in ipairs(entries) do
+			if entry ~= file and entry ~= name and age_config_name(entry) == name then
+				separate = true
+				break
+			end
+		end
+	end
+	local key = exact or full
+	if not key then return {name = file, separate = separate} end
+	local keys = {section = key[".name"], name = key.name, separate = separate}
+	if key.hidden == "true" or (full and full.hidden == "true") then
+		keys.hidden = true
+	else
+		keys.public, keys.secret, keys.algo = key.public, key.secret, key.algo
+	end
+	return keys
+end
+
+local function age_command(operation, key, input, output)
+	return string.format(
+		meta_core_path() .. " age %s %s %s %s 2>/dev/null",
+		operation, UTIL.shellquote(key), UTIL.shellquote(input), UTIL.shellquote(output)
+	)
+end
+
+function age_public_key(secret)
+	local cmd = meta_core_path() .. " age convert " .. UTIL.shellquote(secret) .. " 2>/dev/null"
+	return (SYS.exec(cmd) or ""):match("^(age%S+)%s*$")
+end
+
+function encrypt_config_edit(path, stage, keys)
+	local err
+	if not keys then keys, err = get_age_keys(age_config_name(path), nil, path) end
+	if err or keys.hidden then return false end
+	local public = keys.public
+	if not public or public == "" then
+		if not keys.secret or keys.secret == "" then return true end
+		public = age_public_key(keys.secret)
+		if not public then return false end
+	end
+	local input = io.open(stage, "rb")
+	if not input then return false end
+	local header = input:read(512) or ""
+	input:close()
+	if is_age_encrypted(header) then return true end
+	local output = upload_path(stage:match("^(.+)/[^/]+$"))
+	if not output then return false end
+	if SYS.call(age_command("encrypt", public, stage, output)) == 0 then
+		local encrypted = io.open(output, "rb")
+		if encrypted then
+			local header = encrypted:read(64) or ""
+			encrypted:close()
+			if is_age_encrypted(header) and os.rename(output, stage) then return true end
+		end
+	end
+	unlink(output)
+	return false
+end
+
+function prepare_config_upload(path, stage, keys)
+	local err
+	if not keys then keys, err = get_age_keys(age_config_name(path), nil, path) end
+	if err or not encrypt_config_edit(path, stage, keys) then return i18n.translate("Failed to save") end
+	local validate = "ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e " ..
+		"'exit(YAML.valid_config_upload?(ARGV.fetch(0), ARGV[1]))' "
+	if SYS.call(validate .. UTIL.shellquote(stage) .. " " .. UTIL.shellquote(keys.secret or "") .. " >/dev/null 2>&1") ~= 0 then
+		return i18n.translate("Config File Format Validation Failed...")
+	end
+end
+
+function prepare_config_edit(path, stage)
+	if not encrypt_config_edit(path, stage) then return i18n.translate("Failed to save") end
+	local valid, message = validate_config_file(path, stage)
+	if not valid then return message end
+end
+
+local function age_transform(operation, key, content)
+	if not key or key == "" or not content then return nil end
+	local input, output = upload_path("/tmp"), upload_path("/tmp")
+	local file = input and output and io.open(input, "wb")
+	local result
+	if file then
+		local written = file:write(content)
+		if file:close() and written and stat(input, "size") == #content then
+			local command = age_command(operation, key, input, output)
+			if SYS.call(command) == 0 then
+				local reader = io.open(output, "rb")
+				if reader then
+					local data = reader:read("*a")
+					if reader:close() and data and #data == stat(output, "size") then result = data end
+				end
+			end
+		end
+	end
+	if input then unlink(input) end
+	if output then unlink(output) end
+	return result
 end
 
 function age_encrypt(public, content)
-	if not public or public == "" or not content then return nil end
-
-	local tmp_in = os.tmpname()
-	local tmp_out = os.tmpname()
-	local f = io.open(tmp_in, "w")
-	if not f then return nil end
-	f:write(content)
-	f:close()
-
-	local cmd = string.format(
-		"/etc/openclash/core/clash_meta age encrypt %s %s %s 2>/dev/null",
-		UTIL.shellquote(public), UTIL.shellquote(tmp_in), UTIL.shellquote(tmp_out)
-	)
-	os.execute(cmd)
-
-	local out = nil
-	local f_out = io.open(tmp_out, "r")
-	if f_out then
-		out = f_out:read("*a") or ""
-		f_out:close()
-	end
-
-	os.remove(tmp_in)
-	os.remove(tmp_out)
-
-	return out
+	return age_transform("encrypt", public, content)
 end
 
 function age_decrypt(secret, content)
-	if not secret or secret == "" or not content then return nil end
-
-	local tmp_in = os.tmpname()
-	local tmp_out = os.tmpname()
-	local f = io.open(tmp_in, "w")
-	if not f then return nil end
-	f:write(content)
-	f:close()
-
-	local cmd = string.format(
-		"/etc/openclash/core/clash_meta age decrypt %s %s %s 2>/dev/null",
-		UTIL.shellquote(secret), UTIL.shellquote(tmp_in), UTIL.shellquote(tmp_out)
-	)
-	os.execute(cmd)
-
-	local out = nil
-	local f_out = io.open(tmp_out, "r")
-	if f_out then
-		out = f_out:read("*a") or ""
-		f_out:close()
-	end
-
-	os.remove(tmp_in)
-	os.remove(tmp_out)
-
-	return out
+	return age_transform("decrypt", secret, content)
 end
 
 function decode64(data)
@@ -706,123 +888,248 @@ function decode64(data)
 	return table.concat(out)
 end
 
-function config_refs(old_file_name, new_file_name, cursor)
-	if not old_file_name or old_file_name == "" then return end
-	local old_name_no_ext = filename(basename(old_file_name))
-	local old_file_full = basename(old_file_name)
-	local is_rename = new_file_name and new_file_name ~= ""
-	local new_name_no_ext, new_file_full
-
-	if is_rename then
-		new_name_no_ext = filename(basename(new_file_name))
-		new_file_full = basename(new_file_name)
+-- LuCI commits and reverts the entire package. Leave unrelated pending edits alone.
+function commit_config_change(cursor, change, section)
+	local read, pending = pcall(cursor.changes, cursor, "openclash")
+	if not read or not pending then return false end
+	-- A CBI subscription form has already staged its own non-key fields.
+	for _, delta in pairs(pending) do
+		if not section or delta[2] ~= section then return false end
 	end
-
-	uci:foreach("openclash", "config_subscribe",
-		function(s)
-			if s.name == old_name_no_ext then
-				if is_rename and new_name_no_ext ~= new_file_name then
-					uci:set("openclash", s[".name"], "name", new_name_no_ext)
-				else
-					uci:delete("openclash", s[".name"])
-				end
-			end
-		end
-	)
-
-	uci:foreach("openclash", "subscribe_info",
-		function(s)
-			if s.name == old_name_no_ext then
-				if is_rename and new_name_no_ext ~= new_file_name then
-					uci:set("openclash", s[".name"], "name", new_name_no_ext)
-				else
-					uci:delete("openclash", s[".name"])
-				end
-			end
-		end
-	)
-
-	uci:foreach("openclash", "proxy_groups",
-		function(s)
-			if s.config == old_file_full then
-				if is_rename and new_name_no_ext ~= new_file_name then
-					uci:set("openclash", s[".name"], "config", new_file_full)
-				else
-					uci:delete("openclash", s[".name"])
-				end
-			end
-		end
-	)
-
-	uci:foreach("openclash", "proxy_providers",
-		function(s)
-			if s.config == old_file_full then
-				if is_rename and new_name_no_ext ~= new_file_name then
-					uci:set("openclash", s[".name"], "config", new_file_full)
-				else
-					uci:delete("openclash", s[".name"])
-				end
-			end
-		end
-	)
-
-	uci:foreach("openclash", "proxies",
-		function(s)
-			if s.config == old_file_full then
-				if is_rename and new_name_no_ext ~= new_file_name then
-					uci:set("openclash", s[".name"], "config", new_file_full)
-				else
-					uci:delete("openclash", s[".name"])
-				end
-			end
-		end
-	)
-
-	uci:foreach("openclash", "config_age_secret",
-		function(s)
-			if s.name == old_name_no_ext then
-				if is_rename and new_name_no_ext ~= new_file_name then
-					uci:set("openclash", s[".name"], "name", new_name_no_ext)
-				else
-					uci:delete("openclash", s[".name"])
-				end
-			end
-		end
-	)
-
-	if is_rename then
-		-- Traffic history is stored per config name, keep it with the renamed config
-		local old_history = "/etc/openclash/history/" .. old_name_no_ext .. ".db"
-		local new_history = "/etc/openclash/history/" .. new_name_no_ext .. ".db"
-		if isfile(old_history) and not isfile(new_history) then
-			fs.rename(old_history, new_history)
-		end
-	end
-
-	-- Account migration commits its selection, references and subscription together.
-	return cursor ~= nil or uci:commit("openclash")
+	local ok, saved = pcall(function()
+		return change() and cursor:commit("openclash")
+	end)
+	if ok and saved then return true end
+	pcall(cursor.revert, cursor, "openclash")
+	return false
 end
 
--- Stage the references to the managed config on the same cursor as the subscription.
-function oix_migrate_config(cursor, old_path, new_path, select_profile)
+-- Keep the old inode until the corresponding settings have been saved.
+function install_file(stage, target)
+	local previous
+	if fs.access(target) then
+		previous = stage .. ".previous"
+		if not fs.link(target, previous) then return nil end
+	end
+	if not os.rename(stage, target) then
+		if previous then fs.unlink(previous) end
+		return nil
+	end
+	return function(saved)
+		if saved then
+			if previous then fs.unlink(previous) end
+		elseif previous then
+			os.rename(previous, target)
+		else
+			fs.unlink(target)
+		end
+	end
+end
+
+function validate_age_keys(secret, public, algo)
+	secret = (secret or ""):match("^%s*(.-)%s*$")
+	public = (public or ""):match("^%s*(.-)%s*$")
+	if secret == "" and public == "" then return nil end
+	local derived = secret ~= "" and age_public_key(secret)
+	if not derived or (public ~= "" and derived ~= public) then return nil, "Failed to save" end
+	return {secret = secret, public = derived, algo = algo == "pq" and "pq" or "keygen"}
+end
+
+-- Keep already encrypted files readable when changing or removing their keys.
+function change_age_keys(cursor, name, proposed, current, uploaded, section)
+	if not current then
+		local err
+		current, err = get_age_keys(name, cursor)
+		if err or current.hidden then return false end
+	end
+	if proposed and not current.section and current.separate and isfile("/etc/openclash/config/" .. current.name .. ".yaml") then
+		return false
+	end
+	local installed = {}
+	local function replace(path)
+		if path == uploaded then return true end
+		local content = nixio.fs.readfile(path)
+		if not content then return false end
+		if not is_age_encrypted(content) then return true end
+		local plain = age_decrypt(current.secret, content)
+		if not plain or plain == "" then
+			-- A user can supply the missing key for an existing encrypted file.
+			local recovered = proposed and age_decrypt(proposed.secret, content)
+			return recovered and recovered ~= ""
+		end
+		if proposed then
+			content = age_encrypt(proposed.public, plain)
+			if not content or not is_age_encrypted(content) or age_decrypt(proposed.secret, content) ~= plain then return false end
+		else
+			content = plain
+		end
+		local upload = stage_upload(path, true)
+		if not upload then return false end
+		upload:write(content, true)
+		local failure, finish = upload:finish(true, nil, install_file)
+		if failure then return false end
+		installed[#installed + 1] = finish
+		return true
+	end
+	local ok, saved = pcall(function()
+		if not proposed and not current.section then return not section or cursor:commit("openclash") end
+		if not proposed or proposed.secret ~= current.secret then
+			for _, directory in ipairs({"/etc/openclash/config/", "/etc/openclash/"}) do
+				local entries = dir(directory)
+				if not entries then return false end
+				for _, file in ipairs(entries) do
+					if (directory == "/etc/openclash/config/" or IsYamlExt(file))
+						and age_config_name(file) == name and (not current.separate or file == current.name)
+						and not replace(directory .. file) then return false end
+				end
+			end
+		end
+		return commit_config_change(cursor, function()
+			if not proposed then return cursor:delete("openclash", current.section) end
+			local id = current.section or cursor:add("openclash", "config_age_secret")
+			if not id or not cursor:set("openclash", id, "name", current.separate and current.name or name) then return false end
+			for key, value in pairs(proposed) do
+				if not cursor:set("openclash", id, key, value) then return false end
+			end
+			return true
+		end, section)
+	end)
+	for _, finish in ipairs(installed) do finish(ok and saved) end
+	return ok and saved
+end
+
+function config_refs(old_file_name, new_file_name, writer)
+	if not old_file_name or old_file_name == "" then return end
+	local old_file_full = basename(old_file_name)
+	local old_name_no_ext = age_config_name(old_file_full)
+	local new_file_full, new_name_no_ext
+	if new_file_name and new_file_name ~= "" then
+		new_file_full = basename(new_file_name)
+		new_name_no_ext = age_config_name(new_file_full)
+	end
+
+	local ok = true
+	local function update(section_type, option, old_value, new_value)
+		if not ok then return end
+		local _, read_error = writer:foreach("openclash", section_type, function(s)
+			local value = s[option]
+			if ok and value == old_value then
+				if new_file_full then
+					ok = writer:set("openclash", s[".name"], option, new_value)
+				else
+					ok = writer:delete("openclash", s[".name"])
+				end
+			end
+		end)
+		if read_error then ok = false end
+	end
+	local keys, err = get_age_keys(old_name_no_ext, writer, old_file_full, true)
+	if err then return false end
+	local same_name = new_name_no_ext == old_name_no_ext
+	if same_name and new_file_full ~= old_file_full then
+		-- A subscription can already have a key before its first download.
+		local _, read_error = writer:foreach("openclash", "config_age_secret", function(s)
+			if s.name == new_file_full and s[".name"] ~= keys.section then ok = false end
+		end)
+		if read_error or not ok then return false end
+	elseif keys.section and new_file_full then
+		local target, target_err = get_age_keys(new_name_no_ext, writer, new_file_full)
+		if target_err or (target.section and target.section ~= keys.section) then return false end
+		if keys.separate and isfile("/etc/openclash/config/" .. new_file_full .. ".yaml") then return false end
+	end
+	local canonical = old_file_full == old_name_no_ext .. ".yaml"
+	local sibling = false
+	if not same_name then
+		if not canonical then
+			-- A pending subscription still owns the alias even before its first download.
+			local _, read_error = writer:foreach("openclash", "config_subscribe", function(s)
+				if s.name == old_name_no_ext then sibling = true end
+			end)
+			if read_error then return false end
+		end
+		local entries = dir("/etc/openclash/config/")
+		if not entries then return false end
+		for _, file in ipairs(entries) do
+			if file ~= old_file_full and file ~= new_file_full then
+				local alias = age_config_name(file)
+				if keys.section and alias == new_name_no_ext then return false end
+				if alias == old_name_no_ext then sibling = true end
+			end
+		end
+	end
+	if keys.section then
+		local shared = sibling and keys.name == old_name_no_ext
+		if shared and new_file_full then
+			-- The remaining profile still needs the original record.
+			local entry = writer:get_all("openclash", keys.section)
+			local id = entry and writer:add("openclash", "config_age_secret")
+			ok = id and writer:tset("openclash", id, {
+				name = new_name_no_ext, public = entry.public, secret = entry.secret, algo = entry.algo, hidden = entry.hidden
+			})
+		elseif not shared and new_file_full then
+			local target_name = keys.separate and new_file_full or new_name_no_ext
+			ok = writer:set("openclash", keys.section, "name", target_name)
+		elseif not shared then
+			ok = writer:delete("openclash", keys.section)
+		end
+	end
+	-- Subscription downloads always write <alias>.yaml, even if a sibling .yml exists.
+	if canonical then
+		update("config_subscribe", "name", old_name_no_ext, new_name_no_ext)
+	end
+	-- Manual usage URLs belong to the stem, including standalone .yml profiles.
+	if not same_name and not sibling then
+		update("subscribe_info", "name", old_name_no_ext, new_name_no_ext)
+	end
+	for _, section_type in ipairs({"proxy_groups", "proxy_providers", "proxies", "group_rename"}) do
+		update(section_type, "config", old_file_full, new_file_full)
+	end
+	if not ok then return false end
+
+	local _, read_error = writer:foreach("openclash", "config_overwrite", function(s)
+		local paths = s.config
+		if type(paths) == "string" then paths = {paths} end
+		if type(paths) ~= "table" then return end
+		local updated, changed = {}, false
+		for _, path in ipairs(paths) do
+			if path == old_file_name then
+				changed = true
+				path = new_file_name
+			end
+			if path then updated[#updated + 1] = path end
+		end
+		if changed and not writer:set_list("openclash", s[".name"], "config", updated) then ok = false end
+	end)
+	return ok and not read_error
+end
+
+-- History is shared until the last file with this stem is removed.
+function detached_config_history(name)
+	local stem = filename(basename(name))
+	local entries = dir("/etc/openclash/config/")
+	if not entries then return end
+	for _, file in ipairs(entries) do
+		if filename(file) == stem and (IsYamlExt(file) or isfile("/etc/openclash/config/" .. file)) then return end
+	end
+	return "/etc/openclash/history/" .. stem .. ".db"
+end
+
+-- Move traffic history only after the new selection and references have been committed.
+function rename_config_history(old_path, new_path)
+	local old_history = detached_config_history(old_path)
+	local new_history = "/etc/openclash/history/" .. filename(basename(new_path)) .. ".db"
+	if old_history and isfile(old_history) and not isfile(new_history) then
+		fs.rename(old_history, new_history)
+	end
+end
+
+-- Stage the selection, subscription references and overwrite matches on one cursor.
+function migrate_config(cursor, old_path, new_path, select_profile)
 	local config = cursor:get_all("openclash", "config")
 	if not config then return false end
 	if (select_profile or config.config_path == old_path)
 		and not cursor:set("openclash", "config", "config_path", new_path) then return false end
-	if not config_refs(old_path, new_path, cursor) then return false end
-
-	local ok = true
-	local _, read_error = cursor:foreach("openclash", "config_overwrite", function(s)
-		local paths = s.config
-		if type(paths) == "string" then paths = {paths} end
-		if type(paths) ~= "table" then return end
-		local changed = false
-		for i, path in ipairs(paths) do
-			if path == old_path then paths[i], changed = new_path, true end
-		end
-		if changed and not cursor:set_list("openclash", s[".name"], "config", paths) then ok = false end
-	end)
-	return ok and not read_error
+	return config_refs(old_path, new_path, cursor)
 end
 
 --- Effective auto update settings of a config_subscribe section; entries written
@@ -1013,10 +1320,11 @@ end
 function config_file_path(name)
 	if not name or name == "" then return nil end
 	local base = name:match("([^/]+)$") or name
-	if base:match("%.ya?ml$") then
-		return "/etc/openclash/config/" .. base
+	local path = "/etc/openclash/config/" .. base
+	if isfile(path) or base:match("%.ya?ml$") then
+		return path
 	end
-	return "/etc/openclash/config/" .. base .. ".yaml"
+	return path .. ".yaml"
 end
 
 --- Parses one dedicated overwrite link line: url[#name=...][&ua=...].

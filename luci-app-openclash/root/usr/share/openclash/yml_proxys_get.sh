@@ -16,10 +16,9 @@ set_lock() {
 
 del_lock() {
    flock -u 875 2>/dev/null
-   rm -rf "/tmp/lock/openclash_proxies_get.lock"
 }
 
-set_lock
+set_lock || exit 1
 
 if [ ! -z "$UPDATE_CONFIG_FILE" ]; then
    CONFIG_FILE="$UPDATE_CONFIG_FILE"
@@ -43,8 +42,9 @@ if [ -z "$CONFIG_NAME" ]; then
 fi
 
 if [ ! -s "$CONFIG_FILE" ]; then
+   LOG_OUT "Load Config File Failed"
    del_lock
-   exit 0
+   exit 1
 fi
 
 # The proxies and proxy-providers sections are imported by uci.rb, its field tables are
@@ -54,8 +54,9 @@ ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
    failed = UCI.import_config(ARGV[0], ARGV[1]);
    if not failed.empty? then
       YAML.LOG_ERROR('Write Uci Config Failed,【' + failed.map{ |t, e| t.to_s + ' => ' + e.to_s }.join('; ') + '】');
+      exit 1;
    end;
-" "$CONFIG_FILE" "$CONFIG_NAME" >> $LOG_FILE 2>&1
+" "$CONFIG_FILE" "$CONFIG_NAME" >> $LOG_FILE 2>&1 || { del_lock; exit 1; }
 
 LOG_OUT "Config File【$CONFIG_NAME】Read Successful!"
 del_lock
