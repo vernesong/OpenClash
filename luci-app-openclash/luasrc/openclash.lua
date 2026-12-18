@@ -54,6 +54,8 @@ local pcall = pcall
 local ipairs = ipairs
 local pairs, next = pairs, next
 local b64chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local sub_ua_presets_cache
+local sub_ua_default_presets = { "auto", "clash-verge/v2.5.10", "clash.meta/1.19.33", "Clash" }
 
 --- LuCI filesystem library.
 module "luci.openclash"
@@ -63,6 +65,54 @@ user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 --- sec-ch-ua client hint of user_agent, the Chrome version has to be bumped together.
 user_agent_ch_ua = '"Google Chrome";v="156", "Chromium";v="156", "Not.A/Brand";v="24"'
+
+--- Reads the shared subscription User-Agent preset list; the first entry is the default option.
+function sub_ua_presets()
+        if sub_ua_presets_cache then
+                return sub_ua_presets_cache
+        end
+        local list = {}
+        local file = io.open("/usr/share/openclash/res/sub_ua.list", "r")
+        if file then
+                for line in file:lines() do
+                        line = line:gsub("#.*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                        if line ~= "" then
+                                list[#list + 1] = line
+                        end
+                end
+                file:close()
+        end
+        -- Keep auto available when an older or partial deployment lacks the preset
+        -- file; the core's global_ua option filters it out separately.
+        if #list == 0 then
+                for _, value in ipairs(sub_ua_default_presets) do
+                        list[#list + 1] = value
+                end
+        end
+        local has_auto = false
+        for _, value in ipairs(list) do
+                if value == "auto" then
+                        has_auto = true
+                        break
+                end
+        end
+        if not has_auto then
+                table.insert(list, 1, "auto")
+        end
+        sub_ua_presets_cache = list
+        return list
+end
+
+--- Returns the concrete download candidates used by the auto User-Agent mode.
+function sub_ua_candidates()
+        local candidates = {}
+        for _, value in ipairs(sub_ua_presets()) do
+                if value ~= "auto" then
+                        candidates[#candidates + 1] = value
+                end
+        end
+        return candidates
+end
 
 --- Test for file access permission on given path.
 -- @class		function
@@ -1683,7 +1733,7 @@ function apply_sub_overwrite_links(raw_links, fallback_name, config_path, defaul
 	local cmd = string.format(
 		"sh /usr/share/openclash/openclash_sub_overwrite.sh sync-links %s %s %s %s >/dev/null 2>&1",
 		UTIL.shellquote(links_file), UTIL.shellquote(fallback_name),
-		UTIL.shellquote(config_path), UTIL.shellquote(default_ua or "clash-verge/v2.5.10")
+		UTIL.shellquote(config_path), UTIL.shellquote(default_ua or "auto")
 	)
 	local rc = SYS.call(cmd)
 	fs.unlink(links_file)

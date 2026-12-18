@@ -2340,6 +2340,7 @@ var ConfigEditor = {
     // Form of the overwrite edit dialog; the add dialog builds its own two step markup.
     renderOverwriteEditForm: function(sub, name) {
         sub = sub || {};
+        var isDedicated = sub.dedicated == 1;
         var subscribeConfigDropdown = this.renderOverwriteConfigDropdown(sub.config || '', 'overwrite-subscribe-config-dropdown');
         var descValue = this.escapeOverwriteHtml(sub.desc || '');
         var nameValue = this.escapeOverwriteHtml(name || '');
@@ -2347,9 +2348,10 @@ var ConfigEditor = {
 
         return `
             <form id="overwrite-upload-form-subscribe" class="subscribe-form">
+                ${isDedicated ? `<div class="form-banner" role="note"><svg width="16" height="16" aria-hidden="true"><use href="#oc-icon-alert-circle"/></svg><span>${'<%:Dedicated modules are managed by the subscription; name, type and link cannot be modified%>'}</span></div>` : ''}
                 <div class="form-group">
                     <label>${'<%:Module Name%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                    <input type="text" class="form-input" name="filename" id="overwrite-subscribe-filename" value="${nameValue}" placeholder="${'<%:Please enter a module name%>'}">
+                    <input type="text" class="form-input" name="filename" id="overwrite-subscribe-filename" value="${nameValue}" placeholder="${'<%:Please enter a module name%>'}"${isDedicated ? ' disabled' : ''}>
                 </div>
                 <div class="form-group">
                     <label for="overwrite-subscribe-desc-input">${'<%:Description%>'}:<span class="guide-tag opt">${'<%:Optional%>'}</span></label>
@@ -2362,7 +2364,7 @@ var ConfigEditor = {
                 <div class="form-group">
                     <label>${'<%:Type%>'}:</label>
                     <div class="form-select-wrapper">
-                        <select class="form-select" name="type" id="overwrite-subscribe-type">
+                        <select class="form-select" name="type" id="overwrite-subscribe-type"${isDedicated ? ' disabled' : ''}>
                             <option value="file" ${(sub.type === 'file' || !sub.type) ? 'selected' : ''}>file</option>
                             <option value="http" ${sub.type === 'http' ? 'selected' : ''}>http</option>
                         </select>
@@ -2370,7 +2372,7 @@ var ConfigEditor = {
                 </div>
                 <div class="form-group" id="overwrite-subscribe-url-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                    <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>'}">${urlValue}</textarea>
+                    <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4"${isDedicated ? ' disabled' : ''} placeholder="${'<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>'}">${urlValue}</textarea>
                     <div class="form-help">${'<%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%>'}</div>
                 </div>
                 <div class="form-group" id="overwrite-subscribe-update-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
@@ -3013,6 +3015,14 @@ var ConfigEditor = {
             }
 
             var formData = new FormData(form);
+            if (sub.dedicated == 1) {
+                formData.delete('filename');
+                formData.append('filename', newName);
+                formData.delete('type');
+                formData.append('type', type);
+                formData.delete('url');
+                formData.append('url', url);
+            }
             if (type !== 'http') {
                 formData.delete('url');
                 formData.delete('update_days');

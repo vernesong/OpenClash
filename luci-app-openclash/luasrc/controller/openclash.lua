@@ -471,10 +471,11 @@ end
 
 function core_download()
 	local download_url = HTTP.formvalue("download_url")
+	local target_version = HTTP.formvalue("version")
 	local core_type = is_oix() and "Oix" or "Meta"
 
 	if download_url and download_url ~= "" then
-		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s %s >/dev/null 2>&1 &", UTIL.shellquote(core_type), UTIL.shellquote(download_url)))
+		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s %s %s %s >/dev/null 2>&1 &", UTIL.shellquote(core_type), UTIL.shellquote(download_url), UTIL.shellquote(""), UTIL.shellquote(target_version or "")))
 	else
 		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s >/dev/null 2>&1 &", UTIL.shellquote(core_type)))
 	end
@@ -736,11 +737,21 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 			end
 		end
 
-		info = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. sub_ua), header_args, UTIL.shellquote(sub_url)))
-		local http_match = string.match(info, "http_code=(%d+)")
-		if not info or not http_match or tonumber(http_match) ~= 200 then
-			info = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H 'User-Agent: Quantumultx'%s %s", header_args, UTIL.shellquote(sub_url)))
+		local candidates = { sub_ua }
+		if sub_ua == nil or sub_ua == "" or sub_ua == "auto" then
+			candidates = fs.sub_ua_candidates()
 		end
+		local fallback_info = ""
+		for _, candidate in ipairs(candidates) do
+			local out = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. candidate), header_args, UTIL.shellquote(sub_url)))
+			fallback_info = out or ""
+			local code = string.match(fallback_info, "http_code=(%d+)")
+			if code and tonumber(code) == 200 and string.lower(fallback_info):find("subscription-userinfo", 1, true) then
+				info = fallback_info
+				break
+			end
+		end
+		info = info or fallback_info
 	end
 
 	local http_match = string.match(info, "http_code=(%d+)")
@@ -863,7 +874,7 @@ local function parse_sub_url(raw_url)
 end
 
 -- must match the openclash.sh config_get default and the dialog's first <option>
-local SUB_UA_DEFAULT = "clash-verge/v2.5.10"
+local SUB_UA_DEFAULT = "auto"
 
 -- stored URL may carry no #ua marker; the subscription entry knows which UA it downloads with
 local function config_subscribe_ua(filename)
@@ -1093,13 +1104,23 @@ function sub_info_get()
 					local fdi, fdo = nixio.pipe()
 					if not fdi or not fdo then return nil end
 					local quoted_url = UTIL.shellquote(url)
-					local cmd = string.format(
-						'OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H %s%s %s 2>/dev/null); '
-						.. 'CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2); '
-						.. 'if [ -n "$OUT" ] && [ "$CODE" = "200" ]; then echo "$OUT"; '
-						.. 'else curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: Quantumultx"%s %s 2>/dev/null; fi',
-						UTIL.shellquote("User-Agent: " .. tostring(ua)), header_args, quoted_url, header_args, quoted_url
-					)
+					local candidates = { ua }
+					if ua == nil or ua == "" or ua == "auto" then
+						candidates = fs.sub_ua_candidates()
+					end
+					local ua_list = ""
+					for _, candidate in ipairs(candidates) do
+						ua_list = ua_list .. " " .. UTIL.shellquote(candidate)
+					end
+					local cmd = string.format([[
+OUT=""
+for UA in%s; do
+OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: $UA"%s %s 2>/dev/null)
+CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2)
+if [ -n "$OUT" ] && [ "$CODE" = "200" ] && echo "$OUT" | grep -qi "subscription-userinfo"; then echo "$OUT"; exit 0; fi
+done
+echo "$OUT"
+]], ua_list, header_args, quoted_url)
 					local child = nixio.fork()
 					if child > 0 then
 						fdo:close()
@@ -2616,7 +2637,7 @@ function create_file()
 	if not created then return end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if file_dir == "/etc/openclash/config/" and sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "auto")
 	end
 end
 
@@ -5091,7 +5112,7 @@ function action_upload_config()
 	end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "auto")
 	end
 	HTTP.write_json({
 		status = "success",
@@ -6328,6 +6349,10 @@ function action_overwrite_subscribe_info()
 		local stored_ua = nil
 		local renaming = old_section_name and old_section_name ~= "" and old_section_name ~= section_name
 		local old_file = renaming and directory .. "/" .. old_section_name
+		if is_dedicated and renaming then
+			respond_json({status="error", message="Rename File Failed"})
+			return
+		end
 		if read_error then
 			respond_json({status="error", message=luci.i18n.translate("Failed to save")})
 			return
@@ -6355,7 +6380,7 @@ function action_overwrite_subscribe_info()
 		local etag_url, etag
 		nixio.fs.mkdir(directory)
 		if need_download then
-			local default_ua = existing_ua ~= "" and existing_ua or "clash-verge/v2.5.10"
+			local default_ua = existing_ua ~= "" and existing_ua or "auto"
 			local on_progress = nil
 			if stream_progress then
 				on_progress = function(received, total)
@@ -6520,6 +6545,7 @@ function action_overwrite_subscribe_info()
 			))
 		end
 		if downloaded and old_file then fs.unlink(old_file) end
+		SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 		respond_json({status="success"})
 		return
 	else
@@ -6541,7 +6567,7 @@ function action_overwrite_module_preview()
 	local on_progress = function(received, total)
 		stream_line(json.stringify({type = "progress", received = received, total = total}))
 	end
-	local rc, content, content_type = fs.fetch_sub_overwrite_content(url, "clash-verge/v2.5.10", "", on_progress)
+	local rc, content, content_type = fs.fetch_sub_overwrite_content(url, "auto", "", on_progress)
 	if rc ~= 0 then
 		local message = "Download failed"
 		if rc == 2 then
@@ -6720,6 +6746,7 @@ function duplicate_overwrite_module()
 	uci:set("openclash", sid, "url", "")
 	uci:set("openclash", sid, "enable", "0")
 	uci:set("openclash", sid, "order", tostring(next_order + 1))
+	uci:delete("openclash", sid, "dedicated")
 	uci:set_list("openclash", sid, "config", config_values)
 	if source_section then
 		if source_section.param and source_section.param ~= "" then
@@ -6889,7 +6916,7 @@ function action_add_age_config()
 		return
 	end
 	if sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "auto")
 	end
 	HTTP.write_json({status = "success"})
 end

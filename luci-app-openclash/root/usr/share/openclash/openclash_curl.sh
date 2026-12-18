@@ -35,8 +35,9 @@ DOWNLOAD_FILE_CURL() {
     esac
     CUSTOM_HEADERS=$6
     [ -z "$DOWNLOAD_UA" ] && DOWNLOAD_UA="$DEFAULT_UA"
-    HEADER_TMP="/tmp/openclash_curl_header_$$"
-    DOWNLOAD_TMP="${DOWNLOAD_PATH}.download.$$"
+    local download_tag="${DOWNLOAD_ID:-$$}"
+    HEADER_TMP="/tmp/openclash_curl_header_${download_tag}"
+    DOWNLOAD_TMP="${DOWNLOAD_PATH}.download.${download_tag}"
     DOWNLOAD_NAME="${DOWNLOAD_PATH##*/}"
     [ -n "$DOWNLOAD_NAME" ] || DOWNLOAD_NAME="$DOWNLOAD_PATH"
     CACHED_ETAG=$(GET_ETAG_BY_PATH "$FILE_PATH")
@@ -65,7 +66,7 @@ EOF
     fi
 
     if [ "$SHOW_DOWNLOAD_PROGRESS" = "1" ] || [ "$SHOW_DOWNLOAD_PROGRESS" = "true" ]; then
-        TEMP_LOG="/tmp/curl_log_$$"
+        TEMP_LOG="/tmp/curl_log_${download_tag}"
 
         LOG_OUT "Downloading:【${DOWNLOAD_NAME} - 0%】..."
 

@@ -1,3 +1,7 @@
+<%
+local fs = require "luci.openclash"
+local sub_ua_list = fs.sub_ua_presets()
+%>
 <div class="oc">
     <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-common.css?v=@OPENCLASH_VERSION@">
     <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-upload.css?v=@OPENCLASH_VERSION@">
@@ -34,7 +38,7 @@
                         </div>
                         <div class="upload-text">
                             <div class="upload-primary"><%:Click to select file or drag and drop%></div>
-                            <div class="upload-secondary"><%:Support config files%></div>
+                            <div class="upload-secondary"><%:Support YAML file%></div>
                         </div>
                         <input type="file" id="config-file-input" class="oc-hidden">
                     </div>
@@ -73,9 +77,9 @@
                             <label for="subscribe-ua-input"><%:User-Agent%>:<span class="guide-tag opt"><%:Optional%></span></label>
                             <div class="form-select-wrapper">
                                 <select id="subscribe-ua-input" class="form-select">
-                                    <option value="clash-verge/v2.5.10">clash-verge/v2.5.10</option>
-                                    <option value="clash.meta/1.19.33">clash.meta/1.19.33</option>
-                                    <option value="Clash">clash</option>
+                                    <% for i, ua in ipairs(sub_ua_list) do %>
+                                    <option value="<%=pcdata(ua)%>"<% if i == 1 then %> selected<% end %>><% if ua == "auto" then %><%:Auto%><% else %><%=pcdata(ua)%><% end %></option>
+                                    <% end %>
                                     <option value="custom"><%:Custom%></option>
                                 </select>
                             </div>

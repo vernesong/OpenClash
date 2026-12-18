@@ -1800,6 +1800,26 @@ html[data-darkmode="true"] .oc svg {
     box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
+.oc .form-input:disabled,
+.oc .form-select:disabled,
+.oc .form-textarea:disabled {
+    background: var(--bg-gray) !important;
+    border-color: var(--border-light);
+    color: var(--text-secondary);
+    -webkit-text-fill-color: var(--text-secondary);
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.oc .form-textarea:disabled {
+    resize: none;
+}
+
+.oc .form-input:disabled::placeholder,
+.oc .form-textarea:disabled::placeholder {
+    color: var(--text-secondary);
+}
+
 .oc .oc-usage-help-float {
     position: fixed;
     bottom: var(--oc-px-24);
@@ -1914,6 +1934,26 @@ html[data-darkmode="true"] .oc svg {
     background-position: center;
     background-size: contain;
     opacity: 0.7;
+}
+
+.oc .form-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--section-gap);
+    margin-bottom: var(--oc-px-12);
+    padding: var(--oc-px-10) var(--oc-px-20);
+    border-radius: var(--radius-sm);
+    background: var(--primary-a10);
+    color: var(--primary-color);
+    font-size: var(--oc-px-14);
+    line-height: 1.5;
+    text-align: center;
+}
+
+.oc .form-banner svg {
+    flex-shrink: 0;
+    display: block;
 }
 
 /* required mark of the form labels: same tokens as .guide-tag.req in oc-guide.css,
@@ -2054,6 +2094,15 @@ html[data-darkmode="true"] .oc .form-textarea:focus {
 
 html[data-darkmode="true"] .oc .form-textarea::placeholder {
     color: var(--text-secondary);
+}
+
+html[data-darkmode="true"] .oc .form-input:disabled,
+html[data-darkmode="true"] .oc .form-select:disabled,
+html[data-darkmode="true"] .oc .form-textarea:disabled {
+    background-color: var(--bg-gray) !important;
+    border-color: var(--border-light);
+    color: var(--text-secondary);
+    -webkit-text-fill-color: var(--text-secondary);
 }
 
 html[data-darkmode="true"] .oc label .guide-tag.req {

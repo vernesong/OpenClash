@@ -1517,8 +1517,8 @@ msgstr "下载失败..."
 msgid "Failed to get version information, please try again later..."
 msgstr "获取版本信息失败，请稍后再试..."
 
-msgid "OpenClash has not been updated, stop continuing!"
-msgstr "OpenClash 没有更新，停止继续操作！"
+msgid "OpenClash is already up to date; update skipped"
+msgstr "OpenClash 已是最新版本，跳过更新"
 
 msgid "Core Version Check Error, Please Try Again Later..."
 msgstr "内核最新版本检测失败，请稍后再试..."
@@ -3227,8 +3227,8 @@ msgstr "订阅链接"
 msgid "Click to select file or drag and drop"
 msgstr "点击选择文件或拖拽上传"
 
-msgid "Support config files"
-msgstr "支持配置文件"
+msgid "Support YAML file"
+msgstr "支持 YAML 文件"
 
 msgid "Support txt,conf files"
 msgstr "支持 txt,conf 文件"
@@ -5539,6 +5539,9 @@ msgstr "暗色"
 
 msgid "Auto"
 msgstr "自动"
+
+msgid "Dedicated modules are managed by the subscription; name, type and link cannot be modified"
+msgstr "专属模块由订阅管理，名称、类型和链接不可修改"
 
 msgid "Light Mode"
 msgstr "亮色模式"

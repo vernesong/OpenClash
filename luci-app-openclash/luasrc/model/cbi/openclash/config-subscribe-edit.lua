@@ -77,11 +77,16 @@ end
 
 ---- UA
 o = s:option(Value, "sub_ua", "User-Agent")
-o.default = "clash-verge/v2.5.10"
+local sub_ua_preset_list = fs.sub_ua_presets()
+o.default = sub_ua_preset_list[1] or "auto"
 o.description = font_red..bold_on..translate("Used for Downloading Subscriptions, Defaults to").." "..o.default..bold_off..font_off
-o:value("clash-verge/v2.5.10")
-o:value("clash.meta/1.19.33")
-o:value("Clash")
+for _, value in ipairs(sub_ua_preset_list) do
+        if value == "auto" then
+                o:value(value, translate("Auto"))
+        else
+                o:value(value)
+        end
+end
 o.rmempty = true
 
 ---- auto update

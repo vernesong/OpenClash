@@ -2,7 +2,8 @@
 # Usage:
 #   ruby openclash_sub_overwrite.rb extract <output_file> <source_yaml> [...]
 #   ruby openclash_sub_overwrite.rb process <output_file> <source_file> [...]
-# Exit codes: 3 no usable fields (extract), 4 invalid content, 5 mixed/multiple module contents.
+#   ruby openclash_sub_overwrite.rb check <source_file>
+# Exit codes: 0 valid (check prints config|module), 3 no usable fields (extract), 4 invalid content, 5 mixed/multiple module contents.
 
 CONFIG_KEYS = %w[
     port socks-port redir-port tproxy-port mixed-port allow-lan bind-address mode log-level
@@ -99,6 +100,18 @@ def module_content?(path)
 end
 
 command = ARGV.shift
+if command == 'check'
+    source = ARGV.shift
+    abort "usage: #{$0} check <source>" unless source && ARGV.empty?
+    if load_config(source)
+        puts 'config'
+        exit 0
+    elsif module_content?(source)
+        puts 'module'
+        exit 0
+    end
+    exit 4
+end
 output_path = ARGV.shift
 abort "usage: #{$0} extract|process <output_file> <source> [...]" unless %w[extract process].include?(command) && output_path && !ARGV.empty?
 

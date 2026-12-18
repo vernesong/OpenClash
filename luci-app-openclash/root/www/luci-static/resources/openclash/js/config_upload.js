@@ -2693,9 +2693,10 @@ var ConfigUploader = {
                     ocPlaceAgeGroup(ageFormNode, advancedOptionsContainerFile, document.getElementById('sub-overwrite-options-file'));
                 } else {
                     advancedOptionsContainerFile.classList.add('oc-hidden');
-                    self.updateSubmitButton();
                     ocPlaceAgeGroup(ageFormNode, advancedOptionsContainer, document.getElementById('sub-overwrite-options'));
                 }
+                self.validateFileSubOverwrite();
+                self.updateSubmitButton();
             });
         }
 
@@ -2730,8 +2731,9 @@ var ConfigUploader = {
         if (subOverwriteInputFile) {
             subOverwriteInputFile.dataset.manual = '0';
             subOverwriteInputFile.addEventListener('input', function() {
-                self.setSubOverwriteError('', subOverwriteInputFile, document.getElementById('sub-overwrite-url-error-file'));
+                self.validateFileSubOverwrite();
                 self.updateFoldSummaries();
+                self.updateSubmitButton();
             });
         }
 
@@ -3204,7 +3206,8 @@ var ConfigUploader = {
         this.switchMode('file');
         document.getElementById('config-filename-input').value = '';
         document.getElementById('subscribe-url-input').value = '';
-        document.getElementById('subscribe-ua-input').value = 'clash-verge/v2.5.10';
+        var subscribeUaSelect = document.getElementById('subscribe-ua-input');
+        if (subscribeUaSelect && subscribeUaSelect.options.length) subscribeUaSelect.selectedIndex = 0;
         document.getElementById('subscribe-ua-custom').classList.add('oc-hidden');
         var hdrContainer = document.getElementById('subscribe-headers-container');
         hdrContainer.innerHTML = '';
@@ -3238,6 +3241,7 @@ var ConfigUploader = {
     },
 
     fillSubscribeForm: function(data) {
+        var uaSelect, uaCustom, knownUa, uaIndex;
         if (!data) return;
 
         if (this.editFilename) {
@@ -3248,16 +3252,27 @@ var ConfigUploader = {
             document.getElementById('subscribe-url-input').value = data.address;
         }
         if (data.sub_ua) {
-            if (data.sub_ua === 'clash.meta/1.19.33' || data.sub_ua === 'clash-verge/v2.5.10' || data.sub_ua === 'Clash' || data.sub_ua === 'custom') {
-                document.getElementById('subscribe-ua-input').value = data.sub_ua;
+            uaSelect = document.getElementById('subscribe-ua-input');
+            uaCustom = document.getElementById('subscribe-ua-custom');
+            knownUa = false;
+            for (uaIndex = 0; uaIndex < uaSelect.options.length; uaIndex++) {
+                if (uaSelect.options[uaIndex].value === data.sub_ua) {
+                    knownUa = true;
+                    break;
+                }
+            }
+            if (knownUa) {
+                uaSelect.value = data.sub_ua;
                 if (data.sub_ua === 'custom') {
-                    document.getElementById('subscribe-ua-custom').classList.remove('oc-hidden');
-                    document.getElementById('subscribe-ua-custom').value = data.sub_ua_custom || '';
+                    uaCustom.classList.remove('oc-hidden');
+                    uaCustom.value = data.sub_ua_custom || '';
+                } else {
+                    uaCustom.classList.add('oc-hidden');
                 }
             } else {
-                document.getElementById('subscribe-ua-input').value = 'custom';
-                document.getElementById('subscribe-ua-custom').classList.remove('oc-hidden');
-                document.getElementById('subscribe-ua-custom').value = data.sub_ua;
+                uaSelect.value = 'custom';
+                uaCustom.classList.remove('oc-hidden');
+                uaCustom.value = data.sub_ua;
             }
         }
 
@@ -3475,7 +3490,7 @@ var ConfigUploader = {
         }
 
         this.selectedFile = null;
-        ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support config files%>' });
+        ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
 
         this.updateSubmitButton();
         this.updateFoldSummaries();
@@ -3490,7 +3505,7 @@ var ConfigUploader = {
         this.setFilenameError('');
 
         if (!file) {
-            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support config files%>' });
+            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
             this.updateSubmitButton();
             statusText.classList.remove('is-error');
             statusText.textContent = '<%:Ready to upload file%>';
@@ -3521,7 +3536,7 @@ var ConfigUploader = {
         var isValidFormat = false;
 
         if (this.currentMode === 'file') {
-            isValidFormat = !!filename;
+            isValidFormat = !!filename && this.validateFileSubOverwrite();
         } else if (this.currentMode === 'subscribe') {
             var url = document.getElementById('subscribe-url-input').value.trim();
             var agePublic = document.getElementById('age-public-input') ? document.getElementById('age-public-input').value.trim() : '';
@@ -3722,6 +3737,24 @@ var ConfigUploader = {
         if (input) input.classList.toggle('oc-invalid', !!message);
     },
 
+    validateFileSubOverwrite: function() {
+        var adv = document.getElementById('advanced-options-enable-file');
+        var input = document.getElementById('sub-overwrite-url-input-file');
+        var errEl = document.getElementById('sub-overwrite-url-error-file');
+        var value = (adv && adv.checked && input) ? input.value.trim() : '';
+        if (!value) {
+            this.setSubOverwriteError('', input, errEl);
+            return true;
+        }
+        var parsed = (typeof ocParseOverwriteLinks === 'function') ? ocParseOverwriteLinks(value) : null;
+        if (!parsed || parsed.links.length === 0 || parsed.invalid.length > 0) {
+            this.setSubOverwriteError('<%:Invalid URL format%>', input, errEl);
+            return false;
+        }
+        this.setSubOverwriteError('', input, errEl);
+        return true;
+    },
+
     finishUpload: function(filename) {
         this.isProcessing = false;
         this.lastParams = { name: filename.replace(/\.ya?ml$/i, ''), config_file: filename, plain: true };
@@ -3780,6 +3813,7 @@ var ConfigUploader = {
         var subOverwriteFileInput = document.getElementById('sub-overwrite-url-input-file');
         var subOverwriteFileUrls = (advFileChecked && subOverwriteFileInput && subOverwriteFileInput.value) ? subOverwriteFileInput.value.trim() : '';
         var advanced = advFileChecked;
+        if (!this.validateFileSubOverwrite()) return;
         var ageSecret = advanced ? (document.getElementById('age-secret-input').value || '').trim() : '';
         var agePublic = advanced ? (document.getElementById('age-public-input').value || '').trim() : '';
         var ageAlgoEl = document.getElementById('age-algo-select');

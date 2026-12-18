@@ -1508,8 +1508,8 @@ msgstr "La descarga ha fallado..."
 msgid "Failed to get version information, please try again later..."
 msgstr "No se pudo obtener información de versión, inténtalo más tarde..."
 
-msgid "OpenClash has not been updated, stop continuing!"
-msgstr "OpenClash no ha sido actualizado; proceso detenido."
+msgid "OpenClash is already up to date; update skipped"
+msgstr "OpenClash ya está actualizado; se omite la actualización"
 
 msgid "Core Version Check Error, Please Try Again Later..."
 msgstr "Error al comprobar la versión del núcleo; inténtalo más tarde."
@@ -3219,8 +3219,8 @@ msgstr "Enlace de suscripción"
 msgid "Click to select file or drag and drop"
 msgstr "Haz clic para seleccionar el archivo o arrástralo aquí"
 
-msgid "Support config files"
-msgstr "Se admiten archivos de configuración"
+msgid "Support YAML file"
+msgstr "Se admiten archivos YAML"
 
 msgid "Support txt,conf files"
 msgstr "Se admiten archivos .txt y .conf"
@@ -5540,6 +5540,9 @@ msgstr "Oscuro"
 
 msgid "Auto"
 msgstr "Automático"
+
+msgid "Dedicated modules are managed by the subscription; name, type and link cannot be modified"
+msgstr "Los módulos dedicados se gestionan desde la suscripción; el nombre, el tipo y el enlace no se pueden modificar"
 
 msgid "Light Mode"
 msgstr "Modo claro"

@@ -535,11 +535,16 @@ html[data-darkmode="true"] .oc .overwrite-config-option-state {
     font-weight: 500;
 }
 
-.oc .overwrite-item-tag.builtin,
-.oc .overwrite-item-tag.dedicated {
+.oc .overwrite-item-tag.builtin {
     border-color: transparent;
     background: var(--primary-a30);
     color: var(--primary-color);
+}
+
+.oc .overwrite-item-tag.dedicated {
+    border-color: transparent;
+    background: var(--violet-a15);
+    color: var(--violet);
 }
 
 .oc .overwrite-item-main {
