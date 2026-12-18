@@ -52,7 +52,6 @@ FW4=$(command -v fw4)
 CLASH="/etc/openclash/clash"
 CLASH_CONFIG="/etc/openclash"
 restart=0
-only_download=0
 norestart=0
 exit_code=0
 [ "$2" = "norestart" ] && norestart=1
@@ -87,22 +86,30 @@ config_test()
    return 0
 }
 
-yaml_sub_validate()
+yaml_sub_prepare()
 {
-   local status
-   status=$(ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e 'puts YAML.subscription_status(ARGV[0])' "$CFG_FILE" 2>/dev/null)
+   local status include_pattern="" exclude_pattern=""
+   if [ -z "$subscribe_url_param" ] && { [ -n "$key_match_param" ] || [ -n "$key_ex_match_param" ]; }; then
+      LOG_OUT "Config File【$name】Start Picking Nodes..."
+      include_pattern="$key_match_param"
+      exclude_pattern="$key_ex_match_param"
+   fi
+   status=$(ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e 'puts YAML.prepare_subscription(*ARGV)' "$CFG_FILE" "$include_pattern" "$exclude_pattern" 2>/dev/null)
    if [ $? -ne 0 ]; then
       status="UNAVAILABLE"
    fi
    case "$status" in
       OK) return 0 ;;
+      FILTER)
+         LOG_ERROR "Filter Proxies Failed, existing configuration was kept"
+         return 2
+         ;;
       EMPTY) LOG_ERROR "Subscription response is empty; existing configuration was kept" ;;
       INVALID) LOG_ERROR "Subscription is not a valid Clash configuration; existing configuration was kept" ;;
       NO_PROXIES) LOG_ERROR "Subscription has no proxies or proxy providers; existing configuration was kept" ;;
       *)
-         # Ruby unavailable: install the download without custom overwrite instead of failing closed
+         # Ruby unavailable: let core validation and install proceed instead of failing closed
          LOG_ERROR "Ruby Works Abnormally, Please Check The Ruby Library Depends!"
-         only_download=1
          return 0 ;;
    esac
    return 1
@@ -175,15 +182,6 @@ DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$CFG_FILE" "$CONFIG_FILE" "$DOWNLOAD_PARAM" 
 DOWNLOAD_RESULT=$?
 }
 
-config_cus_up()
-{
-   [ -z "$subscribe_url_param" ] || return 0
-   [ -n "$key_match_param" ] || [ -n "$key_ex_match_param" ] || return 0
-   LOG_OUT "Config File【$name】Start Picking Nodes..."
-   ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e 'exit(YAML.filter_subscription(*ARGV))' \
-      -- "$CFG_FILE" "$key_match_param" "$key_ex_match_param" 2>/dev/null >> "$LOG_FILE"
-}
-
 replace_subscription()
 {
    if [ -z "$oix_token" ]; then
@@ -217,22 +215,7 @@ replace_subscription()
 
 config_su_check()
 {
-   sed -i 's/!<str> /!!str /g' "$CFG_FILE" >/dev/null 2>&1
-   if [ "$only_download" -eq 0 ]; then
-      local before_cus_up
-      before_cus_up=$(md5sum "$CFG_FILE" | cut -d' ' -f1)
-      if ! config_cus_up; then
-         LOG_ERROR "Filter Proxies Failed, existing configuration was kept"
-         config_error
-         return
-      fi
-      # Re-validate the customized file only when config_cus_up changed it
-      if [ "$(md5sum "$CFG_FILE" | cut -d' ' -f1)" != "$before_cus_up" ] && { ! yaml_sub_validate || ! config_test; }; then
-         config_error
-         return
-      fi
-   fi
-   LOG_OUT "Config File Test Successful, Check If There is Any Update..."
+   LOG_OUT "Config File Test Successful, Check If There Is Any Update..."
    if [ -f "$CONFIG_FILE" ]; then
       cmp -s "$CONFIG_FILE" "$CFG_FILE"
       if [ "$?" -ne 0 ]; then
@@ -290,11 +273,15 @@ config_download_direct()
       config_download
 
       if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
-         if ! yaml_sub_validate || ! config_test; then
-            change_dns
+         yaml_sub_prepare
+         sub_status=$?
+         if [ "$sub_status" -eq 0 ] && ! config_test; then
+            sub_status=1
+         fi
+         change_dns
+         if [ "$sub_status" -ne 0 ]; then
             config_error
          else
-            change_dns
             config_su_check
          fi
       elif [ "$DOWNLOAD_RESULT" -eq 2 ]; then
@@ -564,7 +551,11 @@ EOF
 
    config_download
    if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
-      if ! yaml_sub_validate || ! config_test; then
+      yaml_sub_prepare
+      sub_status=$?
+      if [ "$sub_status" -eq 2 ]; then
+         config_error
+      elif [ "$sub_status" -ne 0 ] || ! config_test; then
          config_download_fallback
       else
          config_su_check

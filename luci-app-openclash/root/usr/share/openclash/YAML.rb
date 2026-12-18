@@ -67,29 +67,48 @@ module YAML
 		nil
 	end
 
-	def self.filter_subscription(filename, include_pattern, exclude_pattern)
-		value = config_document(filename)
-		return false unless subscription_value_status(value) == 'OK'
+	# Validate the downloaded subscription and apply local node filters from one parse.
+	# FILTER separates a failed filter from a bad subscription in the shell caller.
+	def self.prepare_subscription(filename, include_pattern = '', exclude_pattern = '')
+		return 'EMPTY' if File.zero?(filename)
 
-		include_re = Regexp.new(include_pattern, Regexp::IGNORECASE) unless include_pattern.empty?
-		exclude_re = Regexp.new(exclude_pattern, Regexp::IGNORECASE) unless exclude_pattern.empty?
-		removed = {}
-		value['proxies']&.delete_if do |node|
-			name = node['name']
-			removed[name] = true if (include_re && !include_re.match?(name)) || exclude_re&.match?(name)
+		normalize_subscription_tags(filename)
+		value = config_document(filename)
+		status = subscription_value_status(value)
+		return status unless status == 'OK'
+		return 'OK' if include_pattern.empty? && exclude_pattern.empty?
+
+		begin
+			include_re = Regexp.new(include_pattern, Regexp::IGNORECASE) unless include_pattern.empty?
+			exclude_re = Regexp.new(exclude_pattern, Regexp::IGNORECASE) unless exclude_pattern.empty?
+			removed = {}
+			value['proxies']&.delete_if do |node|
+				name = node['name']
+				removed[name] = true if (include_re && !include_re.match?(name)) || exclude_re&.match?(name)
+			end
+			value['proxy-groups']&.each do |group|
+				group['proxies'] = group['proxies'].reject { |name| removed[name] } if group['proxies']
+			end
+			value['proxy-providers']&.each_value do |provider|
+				provider['filter'] = '(?i)' + include_pattern if include_re
+				provider['exclude-filter'] = '(?i)' + exclude_pattern if exclude_re
+			end
+			return 'FILTER' unless subscription_value_status(value) == 'OK'
+			dump(value, filename)
+		rescue StandardError
+			return 'FILTER'
 		end
-		value['proxy-groups']&.each do |group|
-			group['proxies'] = group['proxies'].reject { |name| removed[name] } if group['proxies']
-		end
-		value['proxy-providers']&.each_value do |provider|
-			provider['filter'] = '(?i)' + include_pattern if include_re
-			provider['exclude-filter'] = '(?i)' + exclude_pattern if exclude_re
-		end
-		return false unless subscription_value_status(value) == 'OK'
-		dump(value, filename)
-		true
+		'OK'
 	rescue StandardError
-		false
+		'INVALID'
+	end
+
+	# Psych ignores the custom !<str> tag and coerces 001/NO to numbers/booleans, while the core
+	# reads it as a string; normalize it before parsing so both agree.
+	def self.normalize_subscription_tags(filename)
+		data = File.binread(filename)
+		return unless data.include?('!<str> ')
+		File.binwrite(filename, data.gsub('!<str> ', '!!str '))
 	end
 
 	AGE_HEADER = "-----BEGIN AGE ENCRYPTED FILE-----".freeze
@@ -454,9 +473,12 @@ module YAML
 		{ publics: [], secrets: [] }
 	end
 
+	# The path stays fixed for this Ruby process; cache it across repeated age key attempts.
 	def self.age_core_path
-		small = IO.popen(["/bin/sh", "-c", ". /usr/share/openclash/uci.sh; uci_get_config small_flash_memory"], &:read)
-		small.strip == "1" ? "/tmp/etc/openclash/core/clash_meta" : "/etc/openclash/core/clash_meta"
+		@age_core_path ||= begin
+			small = IO.popen(["/bin/sh", "-c", ". /usr/share/openclash/uci.sh; uci_get_config small_flash_memory"], &:read)
+			small.strip == "1" ? "/tmp/etc/openclash/core/clash_meta" : "/etc/openclash/core/clash_meta"
+		end
 	end
 
 	def self.decrypt_content_with_secret(secret, content)
