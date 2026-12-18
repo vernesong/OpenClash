@@ -39,8 +39,6 @@ module YAML
 		'OK'
 	end
 
-	HOLLOW_ECH_KEYS = %w[ech-config ech-config-file].freeze
-
 	def self.config_section_error(value)
 		invalid = 'Load Config File Failed'
 		return invalid unless value.is_a?(Hash) && !value.empty?
@@ -57,10 +55,6 @@ module YAML
 		valid_type = ->(entry) { entry.is_a?(Hash) && valid_name.call(entry['type']) }
 		proxies.each do |node|
 			return invalid unless valid_type.call(node) && valid_name.call(node['name'])
-			opts = node['obfs-opts']
-			if node['type'] == 'hollow' && opts.is_a?(Hash) && HOLLOW_ECH_KEYS.all? { |key| !opts[key].to_s.empty? }
-				return 'Hollow ECH sources are mutually exclusive'
-			end
 		end
 		groups.each do |group|
 			return invalid unless valid_type.call(group) && valid_name.call(group['name'])

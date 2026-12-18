@@ -3476,7 +3476,7 @@ var ConfigUploader = {
         }
 
         this.selectedFile = null;
-        ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
+        ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support config files%>' });
 
         this.updateSubmitButton();
         this.updateFoldSummaries();
@@ -3491,19 +3491,10 @@ var ConfigUploader = {
         this.setFilenameError('');
 
         if (!file) {
-            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
+            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support config files%>' });
             this.updateSubmitButton();
             statusText.classList.remove('is-error');
             statusText.textContent = '<%:Ready to upload file%>';
-            return;
-        }
-
-        if (!file.name.match(/\.(yaml|yml)$/i)) {
-            this.selectedFile = null;
-            ocSetUploadZoneFile(uploadZone, null, { empty: '<%:Support YAML file%>' });
-            statusText.classList.add('is-error');
-            statusText.textContent = '<%:Please select a YAML file%>';
-            this.updateSubmitButton();
             return;
         }
 
@@ -3523,9 +3514,10 @@ var ConfigUploader = {
         var filename = input.value.trim();
         var suffix = document.getElementById('config-filename-extension');
         var editing = this.editFilename && filename === this.editFilename;
+        var hasExt = /\.[^.\/]+$/.test(filename);
         input.placeholder = this.currentMode === 'subscribe' ? '<%:Enter config name (without extension)%>' : '<%:File Name%>';
         suffix.textContent = editing ? '.' + this.editConfigFile.split('.').pop() : '.yaml';
-        suffix.classList.toggle('oc-hidden', this.currentMode === 'file' && !editing && /\.ya?ml$/i.test(filename));
+        suffix.classList.toggle('oc-hidden', this.currentMode === 'file' && !editing && hasExt);
         var submitBtn = document.getElementById('config-upload-submit');
         var isValidFormat = false;
 
@@ -3818,7 +3810,7 @@ var ConfigUploader = {
                 }, false, subOverwriteFileUrls);
                 return;
             }
-            var targetName = /\.ya?ml$/i.test(filename) ? filename : filename + '.yaml';
+            var targetName = /\.[^.\/]+$/.test(filename) ? filename : filename + '.yaml';
             if (ageSecret || agePublic) {
                 this.saveAgeConfig(targetName, ageSecret, agePublic, ageAlgo, function() {
                     self.finishUpload(targetName);

@@ -62,17 +62,23 @@ local function scan_connections(ip, port, passwd)
 end
 
 local function dump_connections(info)
-	local tcp, udp, total = 0, 0, #info.connections
-	for _, c in ipairs(info.connections) do
-		local network = string.lower(tostring(c.metadata and c.metadata.network))
-		if network == "tcp" then
-			tcp = tcp + 1
-		elseif network == "udp" then
-			udp = udp + 1
-		end
+	local conn_lines = {}
+	for i = 1, #(info.connections) do
+		local c = info.connections[i]
+		local host = (c.metadata.host == "" and "Empty" or c.metadata.host)
+		conn_lines[#conn_lines + 1] = string.format("%d. SourceIP:【%s】 - Host:【%s】 - DestinationIP:【%s】 - Network:【%s】 - RulePayload:【%s】 - Lastchain:【%s】\n",
+			i,
+			tostring(c.metadata.sourceIP),
+			tostring(host),
+			tostring(c.metadata.destinationIP),
+			tostring(c.metadata.network),
+			tostring(c.rulePayload),
+			tostring(c.chains and c.chains[1]))
 	end
-	local summary = string.format("Total=%d TCP=%d UDP=%d Other=%d\n", total, tcp, udp, total - tcp - udp)
-	io.write(summary)
+	if #conn_lines > 0 then
+		local existing = fs.readfile("/tmp/openclash_debug.log") or ""
+		fs.writefile("/tmp/openclash_debug.log", existing .. table.concat(conn_lines))
+	end
 end
 
 local function debug_getcon()

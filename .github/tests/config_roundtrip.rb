@@ -36,30 +36,8 @@ def export(section)
   YAML.safe_load(text).first
 end
 
-node = {'name' => 'demo', 'type' => 'hollow', 'server' => 'example.org', 'port' => 443, 'psk' => 'example-secret'}
-(1..6).each do |version|
-  ech = version == 4 ? {'ech-config' => 'AA=='} : {'ech-config-file' => '/etc/example'}
-  opts = ech.merge('mode' => 'ech-tls', 'host' => 'old.example', 'transport' => 'tcp')
-  section = import(node.merge('version' => version, 'obfs-opts' => opts))
-  raise 'version missing' unless section['hollow_version'] == version.to_s
-  raise 'host missing' unless section['host'] == 'old.example'
-  raise 'wrong ECH source' unless section['hollow_ech_source'] == ech.keys.first
-  section['host'] = 'new.example'
-  result = export(section)
-  raise 'version lost' unless result['version'] == version
-  raise 'edited host or ECH lost' unless result['obfs-opts'] == opts.merge('host' => 'new.example')
-  section.delete('host')
-  raise 'host restored' if export(section)['obfs-opts'].key?('host')
-end
+node = {'name' => 'demo', 'type' => 'snell', 'server' => 'example.org', 'port' => 443, 'psk' => 'example-secret'}
 
-# An empty placeholder for the other source must not overwrite the selected ECH.
-[{'ech-config' => 'AA=='}, {'ech-config-file' => '/etc/ech config'}].each do |active|
-  opts = {'mode' => 'ech-tls', 'ech-config' => '', 'ech-config-file' => ''}.merge(active)
-  section = import(node.merge('obfs-opts' => opts))
-  raise 'source overwritten' unless section['hollow_ech_source'] == active.keys.first
-  raise 'ECH lost' unless export(section)['obfs-opts'] == active.merge('mode' => 'ech-tls')
-  raise 'redundant mode' if section.key?('hollow_mode')
-end
 # Reject conflicts before either import can replace any sections.
 require 'tempfile'
 def UCI.package_text(*) @stored end
@@ -73,7 +51,7 @@ UCI.instance_variable_set(:@writes, 0)
 default = File.expand_path('../../luci-app-openclash/root/usr/share/openclash/res/default.yaml', __dir__)
 raise 'default config rejected' unless YAML.valid_config_upload?(default, nil)
 raise 'IPv6 changed' unless YAML.config_document(default)['skip-auth-prefixes'].include?('::1/128')
-Tempfile.create('hollow') do |file|
+Tempfile.create('config') do |file|
   [
     {}, {'mode' => 'rule'}, {'proxy-groups' => 'bad'}, {'proxy-groups' => [node, nil]},
     {'proxy-groups' => [{'name' => ' ', 'type' => 'select'}]}, {'proxies' => 'bad'},
@@ -90,15 +68,6 @@ Tempfile.create('hollow') do |file|
   end
   file.rewind
   file.truncate(0)
-  invalid = node.merge('obfs-opts' => {'ech-config' => 'AA==', 'ech-config-file' => '/etc/ech'})
-  file.write(YAML.dump({'proxies' => [invalid]}))
-  file.flush
-  raise 'conflicting ECH uploaded' if YAML.valid_config_upload?(file.path, nil)
-  raise 'conflicting ECH subscribed' unless YAML.subscription_status(file.path) == 'INVALID'
-  [true, false].each do |all|
-    errors = UCI.import_config(file.path, 'test.yaml', include_groups: all)
-    raise 'conflicting ECH sources accepted' unless errors['config'].to_s.include?('ECH')
-  end
   base = "proxies: [{name: demo, type: direct}]\n"
   bad_groups = %w[proxies use].product(['demo', 'null', '[null]', '[{}]', '[[]]', "[' ']"]).map do |key, members|
     base + "proxy-groups: [{name: G, type: select, #{key}: #{members}}]"
@@ -164,21 +133,6 @@ Tempfile.create('hollow') do |file|
   original = File.read(file.path)
   raise if YAML.filter_subscription(file.path, '', 'NO') || File.read(file.path) != original
 end
-
-section = import(node.merge('version' => 4, 'obfs-opts' => {'ech-config' => 'AA=='}))
-section['hollow_version'] = '6'
-section['host'] = 'demo.example'
-result = export(section)
-raise 'version edit ignored' unless result['version'] == 6
-raise 'implicit ECH mode' unless result['obfs-opts'] == {
-  'mode' => 'ech-tls', 'host' => 'demo.example', 'ech-config' => 'AA=='
-}
-
-section['hollow_ech_source'] = 'ech-config-file'
-section['hollow_ech'] = '/etc/ech config'
-opts = export(section)['obfs-opts']
-raise 'old ECH retained' if opts.key?('ech-config')
-raise 'ECH file lost' unless opts['ech-config-file'] == '/etc/ech config'
 
 snell = node.merge('type' => 'snell', 'version' => 4, 'obfs-opts' => {'mode' => 'tls', 'host' => 'snell.example'})
 section = import(snell)
@@ -266,4 +220,4 @@ Dir.mktmpdir do |dir|
     end
   end
 end
-puts 'Hollow, Snell and profile round trips passed'
+puts 'Snell and profile round trips passed'

@@ -27,6 +27,7 @@ async function submit({file, edit, keys, previous, success, name = 'sample'}) {
             append(key, value, name) { this.parts[key] = value; if (name) this.parts.uploadName = name; }
         },
         XHR: {get(url) { requests.push({url}); }},
+        ocProgressBarUpdater() { return () => {}; },
         fetch(url, options) {
             assert.equal(options.method, 'POST');
             requests.push({url, ...options.body.parts});
@@ -35,6 +36,8 @@ async function submit({file, edit, keys, previous, success, name = 'sample'}) {
             })});
         }
     };
+    ctx.ocPostFormWithProgress = (url, formData) => ctx.fetch(url, {method: 'POST', body: formData})
+        .then(async response => ({ok: response.ok, status: 200, data: await response.json()}));
     const ui = vm.runInNewContext('({' + method + '})', ctx);
     Object.assign(ui, {
         selectedFile: file, editFilename: edit, editConfigFile: edit && '/etc/openclash/config/sample.YML', editHasAge: previous,
@@ -63,7 +66,7 @@ async function submit({file, edit, keys, previous, success, name = 'sample'}) {
     }
     if (file) {
         assert.equal(sent.config_file, file);
-        assert.equal(sent.uploadName, edit === 'sample' ? 'sample.YML' : 'sample');
+        assert.equal(sent.uploadName, edit === 'sample' ? 'sample.YML' : name);
     }
     if (keys) {
         assert.equal(sent.age_secret, 'test');
@@ -155,10 +158,11 @@ function checkUpdate(file, expected) {
         ConfigFileManager: {getSelectedConfig: () => '/etc/openclash/config/' + file},
         SubscriptionManager: {extractFilename: path => path.split('/').pop().replace(/\.ya?ml$/i, '')},
         ocAlert() {}, LogManager: {startLogDisplay() {}},
-        XHR: {get(url, params) { updated = params.filename; }}
+        XHR: {get(url, params) { updated = params; }}
     };
     vm.runInNewContext(status.slice(start, status.indexOf('\n    }', start) + 6) + '\nupdateConfig()', ctx);
-    assert.equal(updated, expected);
+    assert.equal(updated.filename, expected);
+    assert.equal(updated.config_file, '/etc/openclash/config/' + file);
 }
 
 async function compareEditor(mode) {
@@ -167,6 +171,7 @@ async function compareEditor(mode) {
     const fields = {}, extension = () => ({}), of = {of: extension};
     const ctx = {
         window: {}, ocRegisterEditorHotkeys() {}, ocHideLoading() {}, ocEditorHelpHtml() {}, isDarkBackground() {},
+        ocEditorIcons: () => ({SVG_COMPARE: '', SVG_RESTORE: ''}), ocMergeViewOptions: extra => extra || {},
         document: {readyState: 'loading', addEventListener() {}, getElementById(id) {
             return fields[id] ||= {classList: {add() {}, remove() {}}, setAttribute() {}, addEventListener(type, fn) { this[type] = fn; }};
         }},
@@ -291,13 +296,15 @@ async function compareEditor(mode) {
 (async () => {
     checkSummary('A.yaml.yaml', 'A.yaml');
     checkSummary('A.YML', 'A');
-    checkUpdate('A.yml', undefined);
+    checkUpdate('A.yml', 'A');
     checkUpdate('A.yaml.yaml', 'A.yaml');
     checkUpdate('A.b.yaml', 'A.b');
+    checkUpdate('sample.conf', 'sample.conf');
     for (const mode of ['compare', 'failure', 'runtime', 'race', 'close', 'typing', 'reopen', 'overwrite', 'readError']) await compareEditor(mode);
     for (const success of [true, false]) {
         await submit({keys: true, success});
         await submit({file: {}, success});
+        await submit({file: {}, name: 'sample.conf', success});
         await submit({file: {}, edit: 'sample', previous: true, success});
         await submit({file: {}, keys: true, success});
         await submit({edit: 'sample', keys: true, success});

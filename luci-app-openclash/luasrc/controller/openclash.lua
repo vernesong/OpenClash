@@ -532,8 +532,21 @@ function action_update_config()
 
 	local no_restart = HTTP.formvalue("no_restart")
 	local restart_arg = no_restart == "1" and " norestart" or ""
+	local config_file = HTTP.formvalue("config_file")
+	local target_env = ""
+	if config_file and config_file ~= "" then
+		local base = config_file:match("^/etc/openclash/config/([^/]+)$")
+		if not base or not is_safe_filename(base) then
+			HTTP.write_json({
+				status = "error",
+				message = "Invalid config file path"
+			})
+			return
+		end
+		target_env = "OPENCLASH_TARGET_CONFIG=" .. UTIL.shellquote(config_file) .. " "
+	end
 
-	local update_result = SYS.call(string.format("/usr/share/openclash/openclash.sh %s%s >/dev/null 2>&1", UTIL.shellquote(filename), restart_arg))
+	local update_result = SYS.call(string.format("%s/usr/share/openclash/openclash.sh %s%s >/dev/null 2>&1", target_env, UTIL.shellquote(filename), restart_arg))
 
 	if update_result == 0 then
 		HTTP.write_json({
@@ -883,7 +896,7 @@ local function with_config_ua(result, filename)
 end
 
 function get_sub_url(filename, config_file)
-	if config_file and (not fs.IsYamlExt(config_file) or fs.age_config_name(config_file) ~= filename) then return nil end
+	if config_file and fs.age_config_name(config_file) ~= filename then return nil end
 	local sub_url, sub_url_ua = nil, nil
 	local info_tb = {}
 	local providers = {}
@@ -984,7 +997,7 @@ function get_sub_url(filename, config_file)
 	end
 
 	-- Priority 3: config_subscribe table (last fallback)
-	if config_file and fs.basename(config_file) ~= filename .. ".yaml" then return nil end
+	if config_file and fs.age_config_name(config_file) ~= filename then return nil end
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
 			if s.name == filename and s.address and string.find(s.address, "http") then
@@ -1026,7 +1039,7 @@ function sub_info_get()
 	sub_headers = ""
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
-			if s.name == filename and (not config_file or fs.basename(config_file) == filename .. ".yaml") then
+			if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 				if s.sub_ua then
 					sub_ua = s.sub_ua
 				end
@@ -2336,8 +2349,7 @@ end
 function action_del_log()
 	local log_type = HTTP.formvalue("type")
 	if log_type == "debug" then
-		fs.unlink("/tmp/openclash_debug_summary.log")
-		fs.unlink("/tmp/openclash_debug.log")
+		SYS.exec(": > /tmp/openclash_debug.log")
 	else
 		SYS.exec(": > /tmp/openclash.log")
 	end
@@ -2376,28 +2388,33 @@ end
 
 function action_gen_debug_logs()
 	HTTP.prepare_content("text/plain; charset=utf-8")
-	local cmd = "/usr/share/openclash/openclash_debug.sh >/dev/null 2>&1 & DEBUG_PID=$!; " ..
-		"elapsed=0; while kill -0 $DEBUG_PID 2>/dev/null; do " ..
-		"if [ $elapsed -ge 60 ]; then kill $DEBUG_PID 2>/dev/null; wait $DEBUG_PID 2>/dev/null; exit 1; fi; " ..
-		"sleep 1; elapsed=$((elapsed + 1)); done; " ..
-		"wait $DEBUG_PID && exec cat /tmp/openclash_debug_summary.log"
-	local reader = ltn12_popen(cmd)
-	if not reader then
-		HTTP.status(500, "Report generation failed")
-		return
-	end
+	local logfile = "/tmp/openclash_debug.log"
 
-	local received = false
-	stream_reader_lines(reader, function(line)
-		received = true
-		stream_line(line)
-	end)
+	local cmd = string.format(
+		"logfile='%s'; : > \"$logfile\"; " ..
+		"/usr/share/openclash/openclash_debug.sh >/dev/null 2>&1 & DEBUG_PID=$!; " ..
+		"bytes=0; elapsed=0; while true; do " ..
+		"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
+		"if [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
+		"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+		"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
+		"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
+		"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
+		"fi; elapsed=0; fi; " ..
+		"if ! kill -0 $DEBUG_PID 2>/dev/null; then " ..
+		"exit 0; " ..
+		"fi; sleep 1; elapsed=$((elapsed + 1)); " ..
+		"if [ $elapsed -ge 60 ]; then exit 0; fi; done",
+		logfile
+	)
+	local reader = ltn12_popen(cmd)
+	if not reader then return end
+	stream_reader_lines(reader, stream_line)
 	reader.kill()
-	if not received then HTTP.status(500, "Report generation failed") end
 end
 
 function action_get_debug_logs()
-	local logfile = "/tmp/openclash_debug_summary.log"
+	local logfile = "/tmp/openclash_debug.log"
 	if not fs.access(logfile) then
 		return
 	end
@@ -2562,12 +2579,10 @@ local plugin_file_dirs = {
 local function create_new_file(file_path)
 	if file_path:match("^/etc/openclash/config/") then
 		local alias = fs.age_config_name(file_path)
-		if fs.IsYamlExt(alias) then
-			local _, err = fs.get_age_keys(alias, uci, file_path)
-			if err then
-				HTTP.status(409, "A file with this name already exists")
-				return false
-			end
+		local _, err = fs.get_age_keys(alias, uci, file_path)
+		if err then
+			HTTP.status(409, "A file with this name already exists")
+			return false
 		end
 	end
 	local file, err = nixio.open(file_path, nixio.open_flags("wronly", "creat", "excl"))
@@ -5050,7 +5065,7 @@ function action_upload_config()
 	local file_size, failure = receive_config(function(meta)
 		local name = meta and meta.file
 		if not is_safe_filename(name) then return nil, "Invalid filename" end
-		filename = fs.IsYamlExt(name) and name or name .. ".yaml"
+		filename = name
 		nixio.fs.mkdir(config_dir)
 		return config_dir .. filename
 	end, function(stage)
@@ -5214,7 +5229,8 @@ function action_config_file_read()
 			return
 		end
 		chunk = file:read(65536)
-		if chunk and fs.is_age_encrypted(chunk) and fs.IsYamlExt(config_file)
+		if chunk and fs.is_age_encrypted(chunk)
+			and (config_file:match("^/etc/openclash/config/") or fs.IsYamlExt(config_file))
 			and not config_file:match("^/etc/openclash/overwrite/") then
 			local rest = file:read("*a")
 			file:close()
@@ -5253,7 +5269,7 @@ function action_config_file_save()
 		end
 		return config_file
 	end, function(stage)
-		if config_file:match("^/etc/openclash/config/") and fs.IsYamlExt(config_file) then
+		if config_file:match("^/etc/openclash/config/") then
 			return fs.prepare_config_edit(config_file, stage)
 		end
 	end, "Missing content parameter")
@@ -6403,7 +6419,15 @@ function action_overwrite_subscribe_info()
 			end
 		end
 
-		if not downloaded then
+		if downloaded then
+			-- the new content is already staged; keep the old file until settings commit
+		elseif old_file then
+			if not fs.rename(old_file, file_path) then
+				respond_json({status="error", message="Rename File Failed"})
+				return
+			end
+			finish = function(saved) if not saved then fs.rename(file_path, old_file) end end
+		else
 			if typ == "http" then
 				if is_dedicated then
 					stored_url = normalized_links_text
@@ -6437,18 +6461,13 @@ function action_overwrite_subscribe_info()
 				stored_extract = nil
 				stored_ua = nil
 			end
-		elseif old_file then
-			if not fs.rename(old_file, file_path) then
-				respond_json({status="error", message="Rename File Failed"})
-				return
+			if not fs.access(file_path) then
+				if not fs.writefile(file_path, "") then
+					respond_json({status="error", message="Failed to write config file"})
+					return
+				end
+				finish = function(saved) if not saved then fs.unlink(file_path) end end
 			end
-			finish = function(saved) if not saved then fs.rename(file_path, old_file) end end
-		elseif not fs.access(file_path) then
-			if not fs.writefile(file_path, "") then
-				respond_json({status="error", message="Failed to write config file"})
-				return
-			end
-			finish = function(saved) if not saved then fs.unlink(file_path) end end
 		end
 
 		local saved = fs.commit_config_change(uci, function()
@@ -6726,7 +6745,7 @@ function action_get_subscribe_data()
 	local data = {}
 	local config_file = HTTP.formvalue("config_file")
 	uci:foreach("openclash", "config_subscribe", function(s)
-		if s.name == filename and (not config_file or config_file:match("[^/]+$") == filename .. ".yaml") then
+		if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 			data = s
 			-- UCI list fields: convert to newline-separated strings for frontend
 			local sid = s['.name']
@@ -6850,12 +6869,12 @@ function action_add_age_config()
 	local function save()
 		if not create then
 			local path = HTTP.formvalue("config_file")
-			if path and (not fs.IsYamlExt(path) or fs.age_config_name(path) ~= name) then return false end
+			if path and fs.age_config_name(path) ~= name then return false end
 			local current, read_error = fs.get_age_keys(name, uci, path)
 			if read_error or current.hidden then return false end
 			return fs.change_age_keys(uci, name, proposed, current)
 		end
-		if not proposed or not fs.IsYamlExt(name) then return false end
+		if not proposed then return false end
 		local target = "/etc/openclash/config/" .. name
 		local alias = fs.age_config_name(name)
 		local current, read_error = fs.get_age_keys(alias, uci, name)

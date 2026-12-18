@@ -17,7 +17,8 @@ def function(name, source=CONTROLLER):
 
 def lua(code):
     with tempfile.TemporaryDirectory() as work:
-        subprocess.run([shutil.which('luajit') or 'lua5.1', '-'], input=code, cwd=work, text=True, check=True)
+        interpreter = shutil.which('luajit') or shutil.which('lua5.1') or shutil.which('lua') or 'lua5.1'
+        subprocess.run([interpreter, '-'], input=code, cwd=work, text=True, check=True)
 
 
 HTTP = r'''
@@ -80,7 +81,9 @@ assert(reads==2 and redirects==1)
     def test_subscription_schedule(self):
         lua(HTTP + r'''
 local saved = {}
-local fs = {IsYamlExt=function() return false end}
+local fs = {IsYamlExt=function() return false end,
+    config_file_path=function(name) return '/etc/openclash/config/'..name..'.yaml' end,
+    sync_sub_overwrite_modules=function() end}
 local uci = {add=function() return 'id' end, foreach=function() end, delete=function() end,
     set=function(_,_,_,key,value) saved[key]=value end, commit=function() return true end}
 local SYS = {call=function() return 0 end}
@@ -416,6 +419,8 @@ local uci = {
     changes=function() return form.staged and {{'set','sid'}} or {} end,
     revert=function() form.staged=nil end,
     tset=function(_,_,_,data) form.staged=data; return true end,
+    set=function(_,_,_,key,value) if form.staged then form.staged[key]=value end; return true end,
+    delete=function(_,_,_,key) if form.staged then form.staged[key]=nil end; return true end,
     set_list=function() return true end,
     commit=function()
         if save=="throw" then error("storage unavailable") end
@@ -463,6 +468,23 @@ end}
 local function stream_curl_download(_,tmp,_,progress)
     assert(progress and tmp:match('^router/overwrite/%.openclash%-upload%.'))
     write(tmp,download); return 0
+end
+fs.parse_sub_overwrite_links=function(raw)
+    local links,invalid={},0
+    for line in tostring(raw or ''):gmatch('[^\r\n]+') do
+        local value=line:match('^%s*(.-)%s*$')
+        if value~='' then
+            if value:match('^https?://') then links[#links+1]={url=value} else invalid=invalid+1 end
+        end
+    end
+    return links,invalid
+end
+fs.fetch_sub_overwrite_content=function(raw,ua,name,progress)
+    local tmp='router/overwrite/.openclash-upload.fixture'
+    local rc=stream_curl_download(raw,tmp,name,progress)
+    local content=read(tmp)
+    if content then fs.unlink(tmp) end
+    return rc,content or '','config'
 end
 local json={stringify=function(v) return v end}
 local function stream_line(v) result=v end
@@ -599,6 +621,7 @@ fs.restore_backup=function(path)
 end
 local DISP={build_url=function() end}
 HTTP.redirect=function() end
+local upload_name='Sample.YML'
 local function submit(kind, failure, content)
     local CHIF, o, sev = '0', {}, {}
     function o:add_error() errors=errors+1 end
@@ -608,7 +631,7 @@ local function submit(kind, failure, content)
     HTTP.formvalue=function(key)
         if key=='file_type' then return kind end
         if key~='upload' or kind=='text' or kind=='missing' then return end
-        local meta={name=kind=='editor' and 'oc_editor_content' or 'ulfile',file='Sample.YML'}
+        local meta={name=kind=='editor' and 'oc_editor_content' or 'ulfile',file=upload_name}
         if kind=='proxy-provider' or kind=='rule-provider' then meta.file='list' end
         handler(meta,content:sub(1,3),false)
         if failure=='truncated' then return end
@@ -718,8 +741,12 @@ for _,path in ipairs({'router/proxy_provider/list','router/rule_provider/list'})
     assert(edit(path,'editor','invalid')=='back' and read(path)=='invalid')
 end
 encryption=nil
+local target_before=read(target)
 submit('config',nil,'mode: direct')
-assert(read(target)==original and selected=='sample.yaml' and not read('router/config/Sample.YML'))
+assert(read(target)==target_before and selected==upload_name and read('router/config/'..upload_name)=='mode: direct')
+upload_name='Sample.conf'
+submit('config',nil,'mode: direct')
+assert(selected=='Sample.conf' and read('router/config/Sample.conf')=='mode: direct')
 for _,kind in ipairs({'proxy-provider','rule-provider'}) do
     local data='binary'..string.char(0)..'provider'
     submit(kind,nil,data)
@@ -732,7 +759,14 @@ assert(SYS.exec("find router -name '.openclash-upload.*'")=='')
     def test_age_partial_output_is_never_published(self):
         lua(r'''
 local paths,fail={},nil
-local function upload_path() local p=os.tmpname(); paths[#paths+1]=p; return p end
+local count=0
+local function upload_path()
+    count=count+1
+    local p='oc-age-tmp-'..count
+    local f=assert(io.open(p,'wb')); f:close()
+    paths[#paths+1]=p
+    return p
+end
 local function unlink(p) assert(os.remove(p)) end
 local function stat(p)
     local f=assert(io.open(p,'rb'))
@@ -842,7 +876,7 @@ action_get_subscribe_data()
 assert(result.address=='A.yaml')
 form.filename,form.config_file='A','A.yml'
 action_get_subscribe_data()
-assert(not result.address)
+assert(result.address=='A')
 form.config_file='A.yaml'
 action_get_subscribe_data()
 assert(result.address=='A')
@@ -996,7 +1030,7 @@ grep -Fxq 'X-Age-Public-Key: age1test' args || exit 1
 DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$CFG_FILE" "$CONFIG_FILE" "" "$SECRET_KEY" && exit 1
 ! grep -q private args
 '''
-            subprocess.run(['sh','-c',cmd], cwd=work, check=True)
+            subprocess.run(['sh'], input=cmd, cwd=work, text=True, check=True)
 
     def test_create_with_age(self):
         lua(HTTP + r'''

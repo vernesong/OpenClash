@@ -59,9 +59,11 @@ update_chnroute() {
          if (nft) print "define " name " = {"
          else print "create " name " hash:net family " family " hashsize 1024 maxelem 1000000"
       }
-      { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+#.*/, ""); sub(/[[:space:]]+$/, "") }
-      /^#/ || !length { next }
       {
+         sub(/^[[:space:]]+/, "")
+         sub(/[[:space:]]+#.*/, "")
+         sub(/[[:space:]]+$/, "")
+         if ($0 ~ /^#/ || length($0) == 0) next
          if (split($0, parts, "/") != 2 || parts[2] !~ /^[0-9]+$/) exit 1
          if (family == "inet") {
             if (split(parts[1], octets, /\./) != 4 || parts[2]+0 > 32) exit 1

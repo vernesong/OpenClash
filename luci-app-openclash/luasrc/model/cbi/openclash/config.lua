@@ -23,7 +23,7 @@ local function default_config_path(f)
 		end
 		local fis
 		for _, name in ipairs(fs.listdir("/etc/openclash/config/")) do
-			if fs.IsYamlExt(name) and fs.isfile("/etc/openclash/config/" .. name) then
+			if fs.isfile("/etc/openclash/config/" .. name) then
 				fis = name
 				break
 			end
@@ -116,9 +116,6 @@ HTTP.setfilehandler(
 				if not fs.is_safe_filename(upload_name) then
 					upload_error = translate("upload file error.")
 					return
-				end
-				if fp == "config" and upload_name:lower():sub(-4) == ".yml" then
-					upload_name = upload_name:sub(1, -5):lower() .. ".yaml"
 				end
 			end
 			upload = fs.stage_upload(editing and conf or (upload_dirs[fp] .. upload_name))
@@ -214,7 +211,7 @@ if upload then
 	elseif upload_type ~= "editor" then
 		if upload_type == "config" then
 			CHIF = "1"
-			if fs.IsYamlExt(upload_name) then default_config_set(upload_name) end
+			default_config_set(upload_name)
 		end
 		o.value = translate("File saved to") .. ' "' .. upload_dirs[upload_type] .. '"'
 	end
@@ -276,7 +273,7 @@ btnapply.render = function(self, section, scope)
 	if not e[section] then return end
 	scope = scope or {}
 	scope.config_name = e[section].name
-	scope.is_yaml = fs.IsYamlExt(e[section].name)
+	scope.is_yaml = fs.isfile("/etc/openclash/config/" .. e[section].name)
 	scope.has_running = NXFS.access("/etc/openclash/" .. e[section].name)
 	scope.config_script = not self.script_rendered
 	self.script_rendered = true
@@ -287,7 +284,7 @@ btnapply.write = function(self, t)
 	if not e[t] then return end
 	local action = self.map:formvalue("cbid." .. self.map.config .. "." .. t .. ".actions")
 
-	if action == "switch" and fs.IsYamlExt(e[t].name) then
+	if action == "switch" then
 		local saved, message = fs.save_config_selection(uci, "/etc/openclash/config/" .. e[t].name)
 		if not saved then return self:add_error(t, "invalid", message) end
 		HTTP.redirect(DISP.build_url("admin", "services", "openclash", "config"))
@@ -298,11 +295,14 @@ btnapply.write = function(self, t)
 		local file_path = "/etc/openclash/config/" .. fs.basename(e[t].name)
 		HTTP.redirect(DISP.build_url("admin", "services", "openclash", "servers") .. "?file=" .. HTTP.urlencode(file_path))
 	elseif action == "copy" then
+		local copy_stem, copy_ext = e[t].name:match("^(.*)(%.[^./]+)$")
+		if not copy_stem then copy_stem, copy_ext = e[t].name, ".yaml" end
 		local num = 1
 		while true do
 			num = num + 1
-			if not fs.isfile("/etc/openclash/config/"..fs.filename(e[t].name).."("..num..")"..".yaml") then
-				fs.copy("/etc/openclash/config/"..e[t].name, "/etc/openclash/config/"..fs.filename(e[t].name).."("..num..")"..".yaml")
+			local copy_name = copy_stem .. "(" .. num .. ")" .. copy_ext
+			if not fs.isfile("/etc/openclash/config/" .. copy_name) then
+				fs.copy("/etc/openclash/config/" .. e[t].name, "/etc/openclash/config/" .. copy_name)
 				break
 			end
 		end

@@ -6224,7 +6224,7 @@ var ocLang = window.ocLang || '';
         }
 
         var filename = SubscriptionManager.extractFilename(currentConfig);
-        if (!filename || currentConfig.split('/').pop() !== filename + '.yaml') {
+        if (!filename) {
             ocAlert('<%:Invalid config file selected%>');
             return false;
         }
@@ -6234,7 +6234,8 @@ var ocLang = window.ocLang || '';
         LogManager.startLogDisplay('<%:Updating Config...%>', false, 'openclash.sh');
 
         XHR.get('<%=url("admin", "services", "openclash", "update_config")%>', {
-            filename: filename
+            filename: filename,
+            config_file: currentConfig
         }, function(x, status) {
             if (x && x.status == 200) {
                 if (status && status.status === 'success') {

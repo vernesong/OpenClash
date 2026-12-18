@@ -118,177 +118,43 @@ endif
 define Package/$(PKG_NAME)/conffiles
 endef
 
-define OpenClash/check_backup
-	if [ -L "$$backup_dir" ] || { [ -e "$$backup_dir" ] && [ ! -f "$$backup_dir/ready" ]; }; then
-		echo "OpenClash: incomplete package backup, leaving it untouched" >&2
-		exit 1
-	fi
-endef
-
-define OpenClash/backup
-	if { [ "$$apk_install" = 1 ] || [ -n "$$2" ] || [ -f /etc/config/openclash ] || [ -d /etc/openclash ] || [ -f /tmp/openclash.bak ]; } && [ ! -f "$$backup_dir/ready" ]; then
-		(
-			umask 077
-			[ ! -e "$$backup_dir" ] && [ ! -L "$$backup_dir" ] || exit 1
-			stage=$$(mktemp -d /tmp/.openclash-backup.XXXXXX) || exit 1
-			trap 'rm -rf "$$stage"' EXIT
-			trap 'exit 1' HUP INT TERM
-			if [ -f /etc/config/openclash ]; then cp -p /etc/config/openclash "$$stage/openclash.bak" || exit 1; fi
-			mkdir "$$stage/openclash" || exit 1
-			if [ -d /etc/openclash ]; then cp -a /etc/openclash/. "$$stage/openclash/" || exit 1; fi
-			if [ -n "$(filter y,$(CONFIG_USE_APK))" ]; then
-				openclash_apk_assets backup "$$stage" || exit 1
-			else
-				if [ -d /usr/share/openclash/ui ]; then cp -a /usr/share/openclash/ui "$$stage/openclash_ui" || exit 1; fi
-				if [ -d /www/luci-static/resources/openclash/pac ]; then cp -a /www/luci-static/resources/openclash/pac "$$stage/pac" || exit 1; fi
-			fi
-			if [ "$$keep_stopped" = 1 ]; then touch "$$stage/keep-stopped" || exit 1; fi
-			touch "$$stage/ready" && mv "$$stage" "$$backup_dir"
-		) || { echo "OpenClash: backup failed before package replacement" >&2; exit 1; }
-	fi
-endef
-
-OpenClash/apk_assets = $(if $(filter y,$(CONFIG_USE_APK)),$(file <$(CURDIR)/files/apk-assets.sh))
-
 define Package/$(PKG_NAME)/preinst
 #!/bin/sh
-$(OpenClash/apk_assets)
-	[ -z "$$IPKG_INSTROOT" ] || exit 0
-	keep_stopped=0
-	apk_install=0
-	backup_dir=/tmp/openclash-package-backup
-	# openclash-package-preflight-v1
-	case "$$1" in
-	upgrade) keep_stopped=$${OPENCLASH_KEEP_STOPPED:-0} ;;
-	openclash-preflight)
-		$(OpenClash/check_backup)
-		openclash_apk_assets restore || exit 1
-		if [ -f "$$backup_dir/ready" ]; then
-			openclash_apk_assets check-backup "$$backup_dir" || exit 1
-			exit 0
-		fi
-		keep_stopped=1
-		backup_dir=$$3
-		[ -n "$$backup_dir" ] || exit 1
-		;;
-	[0-9]*)
-		apk_install=1
-		# APK may extract files after any pre-install failure, including a failed retry.
-		trap 'openclash_apk_assets hold || echo "OpenClash: apk may replace assets that could not be preserved" >&2' EXIT
-		if [ ! -L "$$backup_dir" ] && [ -f "$$backup_dir/ready" ]; then
-			rm -f "$$backup_dir/apk-prepared" || exit 1
-		fi
-		openclash_apk_assets restore || exit 1
-		if [ ! -L "$$backup_dir" ] && [ -f "$$backup_dir/ready" ] && [ -d "$$backup_dir/apk-mounts" ]; then
-			openclash_apk_assets restore-backup "$$backup_dir" retry || exit 1
-		fi
-		if [ -n "$$2" ] && [ -x /etc/init.d/openclash ] && ! /etc/init.d/openclash running >/dev/null 2>&1; then keep_stopped=1; fi
-		# Only the apk process launched in our private working directory can hand over its backup.
-		work=$$(readlink "/proc/$$PPID/cwd")
-		case "$$work" in
-		/tmp/.openclash-apk.??????)
-			if [ ! -e /tmp/openclash-package-backup ] && [ ! -L /tmp/openclash-package-backup ] && [ ! -L "$$work" ] &&
-				LC_ALL=C ls -nd "$$work" | awk '$$1=="drwx------" && $$3=="0" { valid=1 } END { exit !valid }' && [ -f "$$work/backup/ready" ]; then
-				if [ "$$keep_stopped" != 1 ]; then rm -f "$$work/backup/keep-stopped" || exit 1; fi
-				mv -T "$$work/backup" /tmp/openclash-package-backup || exit 1
-			fi
-			;;
-		esac
-		;;
-	esac
-	(
-		$(OpenClash/check_backup)
-		$(OpenClash/backup)
-	) || {
-		if [ "$$1" = upgrade ] && [ -z "$${OPENCLASH_KEEP_STOPPED:-}" ]; then
-			echo "OpenClash: if the service was running before this opkg upgrade, start it with /etc/init.d/openclash start" >&2
-		fi
-		exit 1
-	}
-	if [ "$$apk_install" = 1 ]; then
-		if [ -n "$$2" ] && [ -x /etc/init.d/openclash ] && /etc/init.d/openclash running >/dev/null 2>&1; then
-			/etc/init.d/openclash stop || exit 1
-		fi
-		touch "$$backup_dir/apk-prepared" || exit 1
-		trap - EXIT
+	if [ -f "/etc/config/openclash" ] && [ ! -f "/tmp/openclash.bak" ]; then
+		cp -f "/etc/config/openclash" "/tmp/openclash.bak" >/dev/null 2>&1
+		cp -rf "/etc/openclash" "/tmp/openclash" >/dev/null 2>&1
+		cp -rf "/usr/share/openclash/ui" "/tmp/openclash_ui" >/dev/null 2>&1
+		cp -rf "/www/luci-static/resources/openclash/pac" "/tmp/pac" >/dev/null 2>&1
 	fi
 	exit 0
 endef
 
 define Package/$(PKG_NAME)/postinst
 #!/bin/sh
-$(OpenClash/apk_assets)
-	[ "$$IPKG_NO_SCRIPT" != 1 ] || exit 0
-	if [ -n "$$IPKG_INSTROOT" ]; then
-		sh "$$IPKG_INSTROOT/etc/rc.common" "$$IPKG_INSTROOT/etc/init.d/openclash" enable
-		exit $$?
-	fi
-	# apk also runs its post script when the preceding package script failed.
-	case "$$1" in [0-9]*) apk_install=1; openclash_apk_assets restore || exit 1 ;; *) apk_install=0 ;; esac
-	backup_dir=/tmp/openclash-package-backup
-	$(OpenClash/check_backup)
-	if { [ "$$apk_install" = 1 ] || [ -n "$$2" ]; } && [ ! -f "$$backup_dir/ready" ]; then
-		echo "OpenClash: package backup is incomplete, deferring configuration and service startup" >&2
-		exit 1
-	fi
-	# A snapshot can predate this attempt. Only a successful pre-install authorizes configuration.
-	if [ "$$apk_install" = 1 ]; then
-		rm "$$backup_dir/apk-prepared" || exit 1
-	fi
-	keep_stopped=0
-	[ ! -f /tmp/openclash-package-backup/keep-stopped ] || keep_stopped=1
-	defaults=/etc/uci-defaults/luci-openclash
-	if [ -f "$$defaults" ]; then
-		(cd /etc/uci-defaults && OPENCLASH_PACKAGE_CONFIGURE=1 . "$$defaults") && rm -f "$$defaults" || exit 1
-	elif [ -d /tmp/openclash-package-backup ] || [ -f /tmp/openclash.bak ]; then
-		echo "OpenClash package restore is pending but its defaults script is missing" >&2
-		exit 1
-	fi
-	rm -f /tmp/luci-indexcache
-	if [ "$$PKG_UPGRADE" != 1 ] && [ -z "$$2" ]; then /etc/init.d/openclash enable || exit 1; fi
-	[ "$$keep_stopped" = 1 ] || /etc/init.d/openclash start
+	exit 0
 endef
 
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
-	if [ -n "$$IPKG_INSTROOT" ]; then
-		sh "$$IPKG_INSTROOT/etc/rc.common" "$$IPKG_INSTROOT/etc/init.d/openclash" disable
-		exit $$?
+	[ -n "$(pidof clash)" ] && /etc/init.d/openclash stop 2>/dev/null
+	if [ -f "/etc/config/openclash" ] && [ ! -f "/tmp/openclash.bak" ]; then
+		cp -f "/etc/config/openclash" "/tmp/openclash.bak" >/dev/null 2>&1
+		cp -rf "/etc/openclash" "/tmp/openclash" >/dev/null 2>&1
+		cp -rf "/usr/share/openclash/ui" "/tmp/openclash_ui" >/dev/null 2>&1
+		cp -rf "/www/luci-static/resources/openclash/pac" "/tmp/pac" >/dev/null 2>&1
 	fi
-	$(if $(filter y,$(CONFIG_USE_APK)),. /usr/share/openclash/apk-assets.sh || exit 1)
-	was_running=0
-	apk_install=0
-	backup_dir=/tmp/openclash-package-backup
-	$(OpenClash/check_backup)
-	keep_stopped=0
-	if [ -x /etc/init.d/openclash ] && /etc/init.d/openclash running >/dev/null 2>&1; then
-		/etc/init.d/openclash stop >/dev/null 2>&1 || exit 1
-		was_running=1
-	elif [ "$$PKG_UPGRADE" = 1 ] || [ "$${OPENCLASH_KEEP_STOPPED:-}" = 1 ]; then
-		keep_stopped=$${OPENCLASH_KEEP_STOPPED:-1}
-	fi
-	[ ! -f /usr/share/openclash/ruby.sh ] || (. /usr/share/openclash/ruby.sh; cleanup_yaml_temps)
-	(
-		$(OpenClash/backup)
-	) || {
-		[ "$$was_running" != 1 ] || /etc/init.d/openclash start
-		exit 1
-	}
-	if [ "$$PKG_UPGRADE" != 1 ] && [ -x /etc/init.d/openclash ]; then /etc/init.d/openclash disable || exit 1; fi
 	exit 0
 endef
 
 define Package/$(PKG_NAME)/postrm
 #!/bin/sh
-	[ -z "$$IPKG_INSTROOT" ] || exit 0
-	DEFAULT_DNSMASQ_CFGID="$$(uci -q show "dhcp.@dnsmasq[0]" | awk 'NR==1 {split($$0, conf, /[.=]/); print conf[2]}' 2>/dev/null)"
-	if [ -f "/tmp/etc/dnsmasq.conf.$$DEFAULT_DNSMASQ_CFGID" ]; then
-	   DNSMASQ_CONF_DIR="$$(awk -F '=' '/^conf-dir=/ {print $$2; exit}' "/tmp/etc/dnsmasq.conf.$$DEFAULT_DNSMASQ_CFGID" 2>/dev/null)"
+    DEFAULT_DNSMASQ_CFGID="$$(uci -q show "dhcp.@dnsmasq[0]" | awk 'NR==1 {split($$0, conf, /[.=]/); print conf[2]}' 2>/dev/null)"
+    if [ -f "/tmp/etc/dnsmasq.conf.$$DEFAULT_DNSMASQ_CFGID" ]; then
+	   DNSMASQ_CONF_DIR="$$(awk -F '=' '/^conf-dir=/ {print $$2}' "/tmp/etc/dnsmasq.conf.$$DEFAULT_DNSMASQ_CFGID" 2>/dev/null)"
 	else
 	   DNSMASQ_CONF_DIR="/tmp/dnsmasq.d"
 	fi
-	DNSMASQ_CONF_DIR=$${DNSMASQ_CONF_DIR%/}
-	DNSMASQ_CONF_DIR=$${DNSMASQ_CONF_DIR:-/tmp/dnsmasq.d}
+	DNSMASQ_CONF_DIR=$${DNSMASQ_CONF_DIR%*/}
 	rm -rf /etc/openclash >/dev/null 2>&1
 	rm -rf /etc/config/openclash >/dev/null 2>&1
 	rm -rf /tmp/openclash.log >/dev/null 2>&1
@@ -298,17 +164,18 @@ define Package/$(PKG_NAME)/postrm
 	rm -rf /tmp/openclash_version_history.json >/dev/null 2>&1
 	rm -rf /tmp/openclash_cdn_info.json >/dev/null 2>&1
 	rm -rf /tmp/openclash_tpl_cache >/dev/null 2>&1
-	rm -f "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_custom_domain.conf" >/dev/null 2>&1
-	rm -f "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf" >/dev/null 2>&1
-	rm -f "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf" >/dev/null 2>&1
+	rm -rf "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_custom_domain.conf" >/dev/null 2>&1
+	rm -rf "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf" >/dev/null 2>&1
+	rm -rf "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf" >/dev/null 2>&1
 	rm -rf /tmp/etc/openclash >/dev/null 2>&1
 	rm -rf /tmp/openclash_announcement >/dev/null 2>&1
 	rm -f /tmp/openclash_clients.json >/dev/null 2>&1
 	rm -rf /www/luci-static/resources/openclash >/dev/null 2>&1
-	rm -f /tmp/oix_checkin /tmp/oix_core_install_tried /tmp/oix_google_login /tmp/oix_info >/dev/null 2>&1
+	rm -rf /tmp/oix* >/dev/null 2>&1
 	rm -rf /tmp/openclash_cfg_update_* >/dev/null 2>&1
-	rm -rf /tmp/openclash_jobs /tmp/openclash_jobs.d >/dev/null 2>&1
-	rm -f /tmp/openclash_overwrite_cron /tmp/openclash_overwrite_cron.?????? >/dev/null 2>&1
+	rm -rf /tmp/lock/openclash_subs.lock >/dev/null 2>&1
+	rm -rf /tmp/openclash_jobs >/dev/null 2>&1
+	rm -rf /tmp/yaml_* >/dev/null 2>&1
 	sed -i 's/\(HTTP_MAX_CONTENT[[:space:]]*=[[:space:]]*\)[0-9][0-9]*\([[:space:]]*\*[[:space:]]*[0-9][0-9]*\)*/\11024*100/' /usr/lib/lua/luci/http.lua >/dev/null 2>&1
 	sed -i 's/\(HTTP_MAX_CONTENT[[:space:]]*=[[:space:]]*\)[0-9][0-9]*\([[:space:]]*\*[[:space:]]*[0-9][0-9]*\)*/\11024*100/' /usr/share/ucode/luci/http.uc >/dev/null 2>&1
 	rm -f /etc/nginx/conf.d/openclash.conf >/dev/null 2>&1
@@ -330,18 +197,6 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/*.*.lmo $(1)/usr/lib/lua/luci/i18n/
 	$(CP) $(PKG_BUILD_DIR)/root/* $(1)/
 	$(CP) $(PKG_BUILD_DIR)/luasrc/* $(1)/usr/lib/lua/luci/
-	$(if $(filter y,$(CONFIG_USE_APK)),$(INSTALL_DATA) $(CURDIR)/files/apk-assets.sh $(1)/usr/share/openclash/apk-assets.sh)
-	$(if $(filter y,$(CONFIG_USE_APK)),$(INSTALL_DIR) $(1)/etc/apk/protected_paths.d && $(INSTALL_DATA) $(CURDIR)/files/apk-protected.list $(1)/etc/apk/protected_paths.d/openclash.list)
 endef
 
-# The SDK's default hooks start or stop init scripts even after a failed package hook.
-# Keep the packaged init script and first-boot defaults, and let our hooks control their order.
-ifneq ($(CONFIG_USE_APK),y)
-$(PKG_NAME)_COMMANDS += cp $(CURDIR)/files/ipk-hook.sh prerm && cp prerm postinst && chmod 0755 prerm postinst || exit 1;
-endif
-
 $(eval $(call BuildPackage,$(PKG_NAME)))
-
-ifeq ($(CONFIG_USE_APK),y)
-APK_SCRIPTS_$(PKG_NAME) := $(subst /pre-deinstall",/prerm-pkg",$(subst /post-install",/postinst-pkg",$(subst /post-upgrade",/postinst-pkg",$(APK_SCRIPTS_$(PKG_NAME)))))
-endif

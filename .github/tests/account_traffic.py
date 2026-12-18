@@ -75,7 +75,7 @@ oix_info()
 assert(result.today_used==nil)
 print("PASS UTC+8 cache, failure, in-flight rollover, personal and team usage")
 """
-subprocess.run([shutil.which("luajit") or "lua", "-"], input=fixture, text=True, check=True)
+subprocess.run([shutil.which("luajit") or shutil.which("lua5.1") or shutil.which("lua") or "lua", "-"], input=fixture, text=True, check=True)
 
 js = root / 'root/www/luci-static/resources/openclash/js'
 subprocess.run(['node', '-'], cwd=js, text=True, check=True, input=r"""

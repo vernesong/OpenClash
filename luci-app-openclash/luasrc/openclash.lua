@@ -978,7 +978,8 @@ function change_age_keys(cursor, name, proposed, current, uploaded, section)
 				local entries = dir(directory)
 				if not entries then return false end
 				for _, file in ipairs(entries) do
-					if IsYamlExt(file) and age_config_name(file) == name and (not current.separate or file == current.name)
+					if (directory == "/etc/openclash/config/" or IsYamlExt(file))
+						and age_config_name(file) == name and (not current.separate or file == current.name)
 						and not replace(directory .. file) then return false end
 				end
 			end
@@ -1000,11 +1001,11 @@ end
 function config_refs(old_file_name, new_file_name, writer)
 	if not old_file_name or old_file_name == "" then return end
 	local old_file_full = basename(old_file_name)
-	local old_name_no_ext = filename(old_file_full)
+	local old_name_no_ext = age_config_name(old_file_full)
 	local new_file_full, new_name_no_ext
 	if new_file_name and new_file_name ~= "" then
 		new_file_full = basename(new_file_name)
-		new_name_no_ext = filename(new_file_full)
+		new_name_no_ext = age_config_name(new_file_full)
 	end
 
 	local ok = true
@@ -1049,7 +1050,7 @@ function config_refs(old_file_name, new_file_name, writer)
 		local entries = dir("/etc/openclash/config/")
 		if not entries then return false end
 		for _, file in ipairs(entries) do
-			if file ~= old_file_full and file ~= new_file_full and IsYamlExt(file) then
+			if file ~= old_file_full and file ~= new_file_full then
 				local alias = age_config_name(file)
 				if keys.section and alias == new_name_no_ext then return false end
 				if alias == old_name_no_ext then sibling = true end
@@ -1108,7 +1109,7 @@ function detached_config_history(name)
 	local entries = dir("/etc/openclash/config/")
 	if not entries then return end
 	for _, file in ipairs(entries) do
-		if IsYamlExt(file) and filename(file) == stem then return end
+		if filename(file) == stem and (IsYamlExt(file) or isfile("/etc/openclash/config/" .. file)) then return end
 	end
 	return "/etc/openclash/history/" .. stem .. ".db"
 end
@@ -1319,10 +1320,11 @@ end
 function config_file_path(name)
 	if not name or name == "" then return nil end
 	local base = name:match("([^/]+)$") or name
-	if base:match("%.ya?ml$") then
-		return "/etc/openclash/config/" .. base
+	local path = "/etc/openclash/config/" .. base
+	if isfile(path) or base:match("%.ya?ml$") then
+		return path
 	end
-	return "/etc/openclash/config/" .. base .. ".yaml"
+	return path .. ".yaml"
 end
 
 --- Parses one dedicated overwrite link line: url[#name=...][&ua=...].

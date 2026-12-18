@@ -174,7 +174,7 @@ var Guide = {
                     + '<li><b><%:Specify URL%></b><span class="guide-sep"></span><%:points the config at another subscription link%></li>'
                     + '<li><b><%:Prev / Next%></b><span class="guide-sep"></span><%:steps through the config files and previews each one%></li>'
                     + '</ul>'
-                    + '<p class="guide-info"><%:A plain YAML file shows only its name and the last modified time%></p>';
+                    + '<p class="guide-info"><%:A plain config file shows only its name and the last modified time%></p>';
             }
         },
         {
@@ -421,7 +421,7 @@ var Guide = {
             body: function () {
                 return '<p><%:Two tabs, two input methods:%></p>'
                     + '<ul>'
-                    + '<li><b><%:Upload File%></b><span class="guide-sep"></span><%:an existing YAML file, copied in as it is%></li>'
+                    + '<li><b><%:Upload File%></b><span class="guide-sep"></span><%:an existing config file, copied in as it is%></li>'
                     + '<li><b><%:Subscribe Link%></b><span class="guide-sep"></span><%:a subscription URL from the provider, refreshable later%></li>'
                     + '</ul>';
             }
@@ -433,7 +433,7 @@ var Guide = {
             place: 'bottom',
             tab: 'upload',
             body: function () {
-                return '<p><%:Click this area to pick a YAML file, or drop one onto it%><span class="guide-tag req"><%:Required%></span></p>';
+                return '<p><%:Click this area to pick a config file, or drop one onto it%><span class="guide-tag req"><%:Required%></span></p>';
             }
         },
         {

@@ -1,13 +1,11 @@
 """Offline tests for subscription, resource and package updates."""
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
 
 APP = Path(__file__).resolve().parents[2] / "luci-app-openclash"
 SCRIPTS = APP / "root/usr/share/openclash"
-DEFAULTS = (APP / "root/etc/uci-defaults/luci-openclash").read_text()
 
 
 def function(source, name):
@@ -210,60 +208,6 @@ test -e invalid && test "$exit_code" = 1 && test "$(cat "$CONFIG_FILE")" = old &
 """, work)
             self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_partial_dashboard_preserves_working_assets(self):
-        restore = DEFAULTS[DEFAULTS.index("openclash_restore_ui()"):DEFAULTS.index("restore_package_tree()")]
-        with tempfile.TemporaryDirectory() as work:
-            base = Path(work)
-            complete = '<script src="./assets/app.js?v=1"></script>'
-            for panel, entry in (("metacubexd", None), ("zashboard", ""), ("yacd", None), ("dashboard", complete)):
-                live, backup = base / "live" / panel, base / "backup" / panel
-                for folder, content in ((live, "working"), (backup, "saved")):
-                    (folder / "assets").mkdir(parents=True)
-                    (folder / "assets/app.js").write_text(content)
-                    (folder / "registerSW.js").write_text(content)
-                (live / "index.html").write_text("working")
-                if entry is not None:
-                    (backup / "index.html").write_text(entry)
-                (backup / "assets/.custom").write_text("custom")
-            for tag in ('<script src=\n"./missing.js"></script>', '<link href=missing.css>', '<script src="empty.js"></script>'):
-                (base / "backup/yacd/index.html").write_text(tag)
-                (base / "backup/yacd/empty.js").touch()
-                result = run(restore + "\nopenclash_restore_ui backup live", work)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((base / "live/yacd/index.html").read_text(), "working")
-            for panel in ("metacubexd", "zashboard", "yacd", "dashboard"):
-                live = base / "live" / panel
-                expected = complete if panel == "dashboard" else "working"
-                self.assertEqual((live / "index.html").read_text(), expected)
-                self.assertEqual((live / "assets/.custom").read_text(), "custom")
-                for path in ("registerSW.js", "assets/app.js"):
-                    self.assertEqual((live / path).read_text(), "saved" if panel == "dashboard" else "working")
-
-    @unittest.skipUnless(Path("/proc/self/mountinfo").is_file(), "APK restore uses Linux mount metadata")
-    def test_apk_partial_dashboard_merge(self):
-        hook = (APP / "files/apk-assets.sh").read_text()
-        ruby = hook.split("<<'RUBY'\n", 1)[1].split("\nRUBY\n", 1)[0]
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            live, backup = root / "ui", root / "backup"
-            ruby = ruby.replace("/usr/share/openclash/ui", str(live))
-            for path, data in ((live, "working"), (backup, "saved")):
-                (path / "yacd/assets").mkdir(parents=True)
-                (path / "yacd/assets/app.js").write_text(data)
-            (live / "yacd/index.html").write_text("working")
-            (backup / "yacd/index.html").touch()
-            (backup / "yacd/assets/custom.js").write_text("custom")
-            topology = root / "mounts"
-            topology.write_bytes(subprocess.check_output(["ruby", "-", "--topology", live], input=ruby.encode()))
-            for entry in ("", '<script src=\n"missing.js"></script>', '<link href=missing.css>',
-                          '<script src="assets/app.js"></script>'):
-                (backup / "yacd/index.html").write_text(entry)
-                partial = "app.js" not in entry
-                subprocess.run(["ruby", "-", backup, live, topology], input=ruby, text=True, check=True)
-                self.assertEqual((live / "yacd/index.html").read_text(), "working" if partial else entry)
-                self.assertEqual((live / "yacd/assets/app.js").read_text(), "working" if partial else "saved")
-                self.assertEqual((live / "yacd/assets/custom.js").read_text(), "custom")
-
     def test_package_versions(self):
         version = function((APP.parent / "install.sh").read_text(), "installed_plugin_version")
         verify = function((SCRIPTS / "openclash_update.sh").read_text(), "check_install_success")
@@ -314,176 +258,6 @@ update_chnroute route "$2" url ./rules 1 route
                         else:
                             self.assertEqual(rules, "old")
                         self.assertFalse(list(path.glob(".openclash-file.*")))
-
-    def test_apk_only_requires_verified_mounts_for_resources_being_saved(self):
-        hook = (APP / "files/apk-assets.sh").read_text()
-        start = hook.index("\tmount_topology()")
-        hook = hook[:start] + '\tmount_topology() { echo "parent unverified"; }\n' + hook[hook.index("\tsame_topology()", start):]
-        hook = hook.replace("/usr/share/openclash/ui", "ui").replace("/www/luci-static/resources/openclash/pac", "pac")
-        hook = hook.replace("/tmp/", "tmp/") + '\nopenclash_apk_assets backup pkg\n'
-        for asset in ("", "ui", "pac", "tmp/openclash_ui", "tmp/pac"):
-            with tempfile.TemporaryDirectory() as work:
-                root = Path(work)
-                (root / "pkg").mkdir()
-                (root / "tmp").mkdir()
-                (root / "tmp/openclash.bak").touch()
-                if asset:
-                    (root / asset).mkdir()
-                result = run(hook, work)
-                self.assertEqual(result.returncode, 1 if asset else 0, (asset, result.stderr))
-
-    def test_incomplete_backup_preserves_apk_assets(self):
-        makefile = (APP / "Makefile").read_text()
-
-        def macro(name):
-            return makefile.split("define " + name + "\n", 1)[1].split("\nendef", 1)[0]
-
-        with tempfile.TemporaryDirectory() as work:
-            backup = Path(work) / "package-backup"
-            backup.mkdir()
-            hooks = {}
-            for hook, arg, expected in (("preinst", "openclash-preflight", []),
-                                        ("preinst", "upgrade", []),
-                                        ("preinst", "1", ["restore", "hold"]),
-                                        ("postinst", "1", ["restore"])):
-                script = macro("Package/$(PKG_NAME)/" + hook)
-                script = script.replace("$(OpenClash/apk_assets)", 'openclash_apk_assets() { echo "$1"; }')
-                script = script.replace("$(OpenClash/check_backup)", macro("OpenClash/check_backup"))
-                script = script.replace("$(OpenClash/backup)", "exit 88")
-                script = script.replace("/tmp/openclash-package-backup", "package-backup")
-                script = script.replace("/etc/", "etc/").replace("/tmp/", "tmp/").replace("$$", "$")
-                hooks[hook] = script
-                for populated in (False, True):
-                    partial = backup / "openclash.bak"
-                    if populated:
-                        partial.write_text("partial")
-                    result = run(script, work, arg, "old")
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertEqual(result.stdout.splitlines(), expected, (hook, arg))
-                    if populated:
-                        self.assertEqual(partial.read_text(), "partial")
-                        partial.unlink()
-
-            # A completed snapshot from a failed earlier install must not authorize this one.
-            (backup / "ready").touch()
-            (backup / "apk-mounts").mkdir()
-            (backup / "apk-prepared").touch()
-            pre = hooks["preinst"].replace('echo "$1";', 'echo "$1"; [ "$1" != restore-backup ];')
-            result = run(pre, work, "1", "old")
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertEqual(result.stdout.splitlines(), ["restore", "restore-backup", "hold"])
-            post = hooks["postinst"].split("keep_stopped=0", 1)[0] + "echo configure"
-            result = run(post, work, "1", "old")
-            self.assertEqual(result.stdout.splitlines(), ["restore"])
-            self.assertEqual(result.returncode, 1)
-            self.assertTrue((backup / "ready").exists())
-
-            pre = hooks["preinst"].replace("exit 88", ":")
-            self.assertEqual(run(pre, work, "1", "old").returncode, 0)
-            self.assertEqual(run(post, work, "1", "old").stdout.splitlines(), ["restore", "configure"])
-            self.assertNotEqual(run(post, work, "1", "old").returncode, 0)
-
-
-    @staticmethod
-    def restore_script():
-        restore = DEFAULTS[:DEFAULTS.index("# First-boot")]
-        restore += DEFAULTS[DEFAULTS.index("openclash_restore_ui()"):DEFAULTS.index("#allow large config")]
-        restore = re.sub(r"(?<![\w.])/(etc|lib|tmp|usr|www)/", r"./\1/", restore.replace("/sbin/uci", "uci"))
-        restore = restore.replace("restore_package_tree /tmp ", "restore_package_tree ./tmp ")
-        return restore
-
-    def test_only_complete_package_snapshots_are_restored(self):
-        with tempfile.TemporaryDirectory() as work:
-            base = Path(work)
-            for name in ("etc/config", "etc/openclash", "tmp/openclash-package-backup"):
-                (base / name).mkdir(parents=True)
-            live = base / "etc/config/openclash"
-            legacy = base / "tmp/openclash.bak"
-            backup = base / "tmp/openclash-package-backup"
-            live.write_text("current")
-            partial = backup / "openclash.bak"
-            partial.write_text("incomplete")
-            run_restore = "uci() { return 0; }\n" + self.restore_script()
-            for coexist in (False, True):
-                if coexist:
-                    legacy.write_text("previous")
-                result = run(run_restore, work)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(live.read_text(), "current")
-                self.assertEqual(partial.read_text(), "incomplete")
-            self.assertEqual(legacy.read_text(), "previous")
-            partial.unlink()
-            self.assertNotEqual(run(run_restore, work).returncode, 0)
-            backup.rmdir()
-            self.assertEqual(run(run_restore, work).returncode, 0)
-            self.assertEqual(live.read_text(), "previous")
-            self.assertFalse(legacy.exists())
-
-    def test_snapshot_failure_keeps_original_files(self):
-        with tempfile.TemporaryDirectory() as work:
-            base = Path(work)
-            for name in ("etc/config", "etc/openclash/uci", "tmp"):
-                (base / name).mkdir(parents=True)
-            config = base / "etc/config/openclash"
-            dynamic = base / "etc/openclash/uci/openclash"
-            snapshot = base / "tmp/openclash.config.before_merge"
-            config.write_text("config openclash 'config'\n")
-            dynamic.write_text("config servers 'sample'\n")
-            snapshot.write_text("previous")
-            commands = """
-mv() { return 1; }
-uci() { touch called; }
-"""
-            result = run(commands + self.restore_script(), work)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse((base / "called").exists())
-            self.assertTrue(dynamic.exists())
-            self.assertEqual(snapshot.read_text(), "previous")
-            self.assertFalse(list((base / "tmp").glob("openclash.config.before_merge.*")))
-
-    def test_pending_backup_survives_failed_import_and_commit(self):
-        restore = self.restore_script()
-        commands = r'''
-fail=$1
-uci() {
-    case "$2" in
-        -f) [ "$fail" != import ] && cp "$3" imported ;;
-        commit) [ "$fail" != commit ] || return 1
-                if [ -f imported ]; then mv imported ./etc/config/openclash; fi ;;
-    esac
-}
-'''
-        with tempfile.TemporaryDirectory() as work:
-            base = Path(work)
-            backup = base / "tmp/openclash-package-backup"
-            for name in ("etc/config", "etc/openclash", "tmp/openclash", "tmp/openclash-package-backup/openclash/uci"):
-                (base / name).mkdir(parents=True)
-            for marker in ("ready", "keep-stopped"):
-                (backup / marker).touch()
-            (base / "tmp/openclash.bak").write_text("legacy")
-            (base / "tmp/openclash/custom").write_text("preserved")
-            original = "config openclash 'config'\n option enabled '1'\nconfig servers 'old'\n"
-            (backup / "openclash.bak").write_text(original)
-            snapshot = base / "tmp/openclash.config.before_merge"
-            dynamic = backup / "openclash/uci/openclash"
-            dynamic.write_text("config servers 'sample'\n")
-            for fail in ("import", "commit"):
-                result = run(commands + restore, work, fail)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertTrue((backup / "keep-stopped").exists())
-                self.assertTrue(dynamic.exists())
-                self.assertEqual(snapshot.read_text(), original)
-            result = run(commands + restore, work, "")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("config servers 'sample'", (base / "etc/config/openclash").read_text())
-            self.assertIn("option enabled '1'", (base / "etc/config/openclash").read_text())
-            self.assertEqual((base / "etc/openclash/custom").read_text(), "preserved")
-            self.assertFalse((base / "etc/openclash/uci/openclash").exists())
-            self.assertFalse(backup.exists())
-            self.assertNotIn("config servers 'old'", (base / "etc/config/openclash").read_text())
-            self.assertEqual(snapshot.read_text(), original)
-            self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
-
 
 if __name__ == "__main__":
     unittest.main()

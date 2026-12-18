@@ -436,7 +436,7 @@ sub_info_get()
       target_name="$2"
       target_base="${target_name##*/}"
       case "$target_base" in
-         *.yaml|*.yml) target_base="${target_base%.*}" ;;
+         *.*) target_base="${target_base%.*}" ;;
       esac
       name_base="$name"
       case "$name_base" in
@@ -445,6 +445,15 @@ sub_info_get()
       if [ "$target_name" != "$CONFIG_FILE" ] && [ "$target_name" != "$name" ] && [ "$target_name" != "$name_base" ] && [ "$target_base" != "$name_base" ]; then
          return
       fi
+   fi
+
+   if [ -n "$OPENCLASH_TARGET_CONFIG" ]; then
+      case "$OPENCLASH_TARGET_CONFIG" in
+         /etc/openclash/config/*)
+            CONFIG_FILE="$OPENCLASH_TARGET_CONFIG"
+            CFG_FILE="/tmp/${CONFIG_FILE##*/}"
+            ;;
+      esac
    fi
 
    # Older sign-ins used the smart suffix. Keep that file usable until the account page migrates it.
@@ -469,9 +478,9 @@ sub_info_get()
       return
    fi
 
-   SECRET_KEY=$(uci_get_age_secret_keys "$name" "$name.yaml") || { exit_code=1; return; }
+   SECRET_KEY=$(uci_get_age_secret_keys "$name" "${CONFIG_FILE##*/}") || { exit_code=1; return; }
    if [ -z "$oix_token" ]; then
-      public_key=$(uci_age_key_lookup public "$name" "$name.yaml") || { exit_code=1; return; }
+      public_key=$(uci_age_key_lookup public "$name" "${CONFIG_FILE##*/}") || { exit_code=1; return; }
       if [ -z "$public_key" ] && [ -n "$SECRET_KEY" ]; then
          local core="/etc/openclash/core/clash_meta"
          [ "$(uci_get_config "small_flash_memory")" = "1" ] && core="/tmp/etc/openclash/core/clash_meta"

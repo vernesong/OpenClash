@@ -3227,8 +3227,8 @@ msgstr "订阅链接"
 msgid "Click to select file or drag and drop"
 msgstr "点击选择文件或拖拽上传"
 
-msgid "Support YAML file"
-msgstr "支持 YAML 文件"
+msgid "Support config files"
+msgstr "支持配置文件"
 
 msgid "Support txt,conf files"
 msgstr "支持 txt,conf 文件"
@@ -4472,8 +4472,8 @@ msgstr "快捷键"
 msgid "How to add a config"
 msgstr "如何添加配置"
 
-msgid "Click this area to pick a YAML file, or drop one onto it"
-msgstr "点击此区域选择 YAML 文件，或拖入文件"
+msgid "Click this area to pick a config file, or drop one onto it"
+msgstr "点击此区域选择配置文件，或拖入文件"
 
 msgid "Save the config"
 msgstr "保存配置"
@@ -4667,8 +4667,8 @@ msgstr "内核占用的内存和 CPU"
 msgid "which release line to follow, the default is fine"
 msgstr "跟哪条发布分支，默认就行"
 
-msgid "an existing YAML file, copied in as it is"
-msgstr "已有的 YAML 文件，原样复制导入"
+msgid "an existing config file, copied in as it is"
+msgstr "已有的配置文件，原样复制导入"
 
 msgid "content written manually, or uploaded from a txt or conf file"
 msgstr "手动编写内容，或上传 txt/conf 文件"
@@ -5153,8 +5153,8 @@ msgstr "为该配置指定其它订阅链接"
 msgid "steps through the config files and previews each one"
 msgstr "逐个切换配置并预览"
 
-msgid "A plain YAML file shows only its name and the last modified time"
-msgstr "普通 YAML 文件仅显示名称与最后修改时间"
+msgid "A plain config file shows only its name and the last modified time"
+msgstr "普通配置文件仅显示名称与最后修改时间"
 
 msgid "Empty until the first config is added"
 msgstr "添加首个配置前，此区域为空"

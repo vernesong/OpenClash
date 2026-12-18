@@ -1,14 +1,4 @@
 #!/bin/sh
-package_backup=/tmp/openclash-package-backup
-if [ -L "$package_backup" ] || { [ -e "$package_backup" ] && [ ! -f "$package_backup/ready" ]; }; then
-	echo "OpenClash: incomplete package backup, leaving it untouched" >&2
-	exit 1
-fi
-# First-boot defaults also run outside apk, including after failed package scripts.
-if [ "${OPENCLASH_PACKAGE_CONFIGURE:-0}" != 1 ] && [ -r /lib/apk/db/installed ] &&
-	awk '/^P:/ { pkg=($0=="P:luci-app-openclash") } pkg && /^f:.*s/ { broken=1; exit } END { exit !broken }' /lib/apk/db/installed; then
-	exit 1
-fi
 . /lib/functions.sh
 . /usr/share/openclash/uci.sh
 
@@ -36,6 +26,19 @@ mkdir -p /usr/share/openclash/backup/overwrite
 if [ ! -f "/etc/openclash/custom/openclash_custom_system_hosts.list" ]; then
 	mkdir -p /etc/openclash/custom
 	: > "/etc/openclash/custom/openclash_custom_system_hosts.list"
+fi
+
+#move the dynamic sections written by older builds (separate storage directory) into the
+#main configuration, and drop the section types that no longer exist
+if [ -f /etc/openclash/uci/openclash ]; then
+	cp -f /etc/config/openclash /tmp/openclash.config.before_merge 2>/dev/null
+	awk -v keep=1 '/^config /{ keep = ($2 != "groups" && $2 != "proxy-provider" && $2 != "servers") } keep' /etc/config/openclash > /tmp/openclash.merged 2>/dev/null
+	echo >> /tmp/openclash.merged
+	cat /etc/openclash/uci/openclash >> /tmp/openclash.merged
+	if /sbin/uci -q -f /tmp/openclash.merged import openclash && /sbin/uci -q commit openclash; then
+		rm -rf /etc/openclash/uci
+	fi
+	rm -f /tmp/openclash.merged
 fi
 
 mkdir -p /lib/upgrade/keep.d
@@ -85,9 +88,10 @@ fi
 #Set Authentication
 if [ -z "$(uci -q get openclash.@authentication[0])" ]; then
 	uci_name_tmp=$(uci -q add openclash authentication)
-	uci -q set "openclash.$uci_name_tmp.enabled=1"
-	uci -q set "openclash.$uci_name_tmp.username=Clash"
-	uci -q set "openclash.$uci_name_tmp.password=$(tr -cd 'a-zA-Z0-9' </dev/urandom 2>/dev/null| head -c8 || date +%N| md5sum |head -c8)"
+	uci_set="uci -q set openclash.$uci_name_tmp."
+	${uci_set}enabled="1"
+	${uci_set}username="Clash"
+	${uci_set}password="$(tr -cd 'a-zA-Z0-9' </dev/urandom 2>/dev/null| head -c8 || date +%N| md5sum |head -c8)"
 fi
 
 #Set Core Model
@@ -179,118 +183,58 @@ cp -f "/etc/openclash/overwrite/default" "/usr/share/openclash/backup/overwrite/
 cp -f "/etc/openclash/rule_provider/oc-cn-domain.mrs" "/usr/share/openclash/backup/oc-cn-domain.mrs" >/dev/null 2>&1
 
 #Restore
-# Preserve custom entries without replacing a working dashboard with a partial backup.
-openclash_restore_ui() (
-	# Check relative script and stylesheet references before replacing a bundled panel.
-	dashboard_ready() (
-		[ -f "$1/index.html" ] && [ -s "$1/index.html" ] || return 1
-		while IFS= read -r ref; do
-			ref="${ref%%[?#]*}"
-			case "$ref" in
-				/*|*:*) continue ;;
-				*.js|*.css) [ -f "$1/$ref" ] && [ -s "$1/$ref" ] || return 1 ;;
-			esac
-		done <<-EOF
-		$(tr '\r\n' '  ' < "$1/index.html" |
-			grep -Eio "[[:space:]](src|href)[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*'|[^[:space:]\"'<>]+)" |
-			sed -E "s/^[^=]*=[[:space:]]*['\"]?//;s/['\"]$//")
-		EOF
-	)
-	# A partial panel can contribute custom files, never replacements for live assets.
-	restore_missing_ui() (
-		for file in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-			[ -e "$file" ] || [ -L "$file" ] || continue
-			dest="$2/${file##*/}"
-			if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
-				cp -a "$file" "$dest" || return 1
-			elif [ -d "$file" ] && [ ! -L "$file" ] && [ -d "$dest" ] && [ ! -L "$dest" ]; then
-				restore_missing_ui "$file" "$dest" || return 1
-			fi
-		done
-	)
-	source_ui=$1
-	live_ui=$2
-	[ ! -L "$source_ui" ] && [ ! -L "$live_ui" ] || return 1
-	mkdir -p "$live_ui" || return 1
-	for item in "$source_ui"/* "$source_ui"/.[!.]* "$source_ui"/..?*; do
-		[ -e "$item" ] || [ -L "$item" ] || continue
-		name=${item##*/}
-		case "$name" in
-		metacubexd|zashboard|yacd|dashboard)
-			if [ -s "$live_ui/$name/index.html" ] && ! dashboard_ready "$item"; then
-				[ -d "$item" ] && [ ! -L "$item" ] && [ ! -L "$live_ui/$name" ] || return 1
-				restore_missing_ui "$item" "$live_ui/$name" || return 1
-				continue
-			fi
-			;;
-		esac
-		cp -af "$item" "$live_ui/" || return 1
-	done
-)
-
-restore_package_tree() {
-	backup_root=$1
-	if [ -n "$FW4" ]; then route_format=define; else route_format=create; fi
-	for entry in "$backup_root/openclash"/* "$backup_root/openclash"/.[!.]* "$backup_root/openclash"/..?*; do
-		[ -e "$entry" ] || [ -L "$entry" ] || continue
-		name=${entry##*/}
-		case $name in
-		GeoSite.dat) [ ! "/etc/openclash/GeoSite.dat" -nt "$entry" ] || continue ;;
-		china_ip_route.ipset|china_ip6_route.ipset)
-			grep -q "$route_format ${name%.ipset}" "$entry" || { [ "$?" = 1 ] && continue; return 1; }
-			;;
-		esac
-		cp -af "$entry" /etc/openclash/ || return 1
-	done
-	if [ "$apk_assets_restored" = 0 ]; then
-		if [ -d "$backup_root/openclash_ui/" ]; then openclash_restore_ui "$backup_root/openclash_ui" /usr/share/openclash/ui || return 1; fi
-		if [ -d "$backup_root/pac/" ]; then cp -af "$backup_root/pac/." /www/luci-static/resources/openclash/pac/ || return 1; fi
+if [ -f "/tmp/openclash.bak" ]; then
+	#delete old geosite database first
+	if [ "/etc/openclash/GeoSite.dat" -nt "/tmp/openclash/GeoSite.dat" ]; then
+		rm -rf "/tmp/openclash/GeoSite.dat" >/dev/null 2>&1
 	fi
-	if [ -f "$backup_root/openclash.bak" ]; then saved_config="$backup_root/openclash.bak"; fi
-	return 0
-}
-
-if [ -f /tmp/openclash.bak ] || [ -f "$package_backup/ready" ]; then
-	saved_config=
-	apk_assets_restored=0
-	if [ -d "$package_backup/apk-mounts" ] || { [ -r /lib/apk/db/installed ] && [ -f /usr/share/openclash/apk-assets.sh ]; }; then
-		command -v openclash_apk_assets >/dev/null 2>&1 || . /usr/share/openclash/apk-assets.sh || exit 1
-		openclash_apk_assets restore-backup "$package_backup" || exit 1
-		apk_assets_restored=1
-	fi
-	# An old prerm may have only copied part of the tree. Preserve legacy-only files, then prefer the live snapshot.
-	if [ -f /tmp/openclash.bak ]; then restore_package_tree /tmp || exit 1; fi
-	if [ -f "$package_backup/ready" ]; then restore_package_tree "$package_backup" || exit 1; fi
-	if [ -f "/usr/share/openclash/backup/oc-cn-domain.mrs" ]; then
-		cp -f "/usr/share/openclash/backup/oc-cn-domain.mrs" "/etc/openclash/rule_provider/oc-cn-domain.mrs" || exit 1
-	fi
-	if [ -n "$saved_config" ]; then
-		config_tmp=$(mktemp /etc/config/.openclash.XXXXXX) || exit 1
-		if ! cp -p "$saved_config" "$config_tmp" || ! mv -f "$config_tmp" /etc/config/openclash; then
-			rm -f "$config_tmp"
-			exit 1
+	#delete error china_ip_route first
+	if [ -n "$FW4" ]; then
+		if [ -z "$(cat "/tmp/openclash/china_ip_route.ipset" |grep "define china_ip_route")" ]; then
+			rm -f "/tmp/openclash/china_ip_route.ipset" >/dev/null 2>&1
+			rm -f "/tmp/openclash/china_ip6_route.ipset" >/dev/null 2>&1
+		fi
+	else
+		if [ -z "$(cat "/tmp/openclash/china_ip_route.ipset" |grep "create china_ip_route")" ]; then
+			rm -f "/tmp/openclash/china_ip_route.ipset" >/dev/null 2>&1
+			rm -f "/tmp/openclash/china_ip6_route.ipset" >/dev/null 2>&1
 		fi
 	fi
-fi
-
-# Restore the main configuration before importing sections from older releases.
-if [ -f /etc/openclash/uci/openclash ]; then
-	# Keep the restored config, including sections the import below will replace.
-	before_merge=/tmp/openclash.config.before_merge
-	snapshot=$(mktemp "$before_merge.XXXXXX") || exit 1
-	if [ -d "$before_merge" ] || ! cat /etc/config/openclash > "$snapshot" || ! mv -f "$snapshot" "$before_merge"; then
-		rm -f "$snapshot"
-		exit 1
+	mv -f "/tmp/openclash.bak" "/etc/config/openclash" >/dev/null 2>&1
+	cp -rf "/tmp/openclash/." "/etc/openclash/" >/dev/null 2>&1
+	#ui
+	if [ -d "/tmp/openclash_ui/" ]; then
+		if [ -s "/tmp/openclash_ui/metacubexd/index.html" ] || [ -s "/tmp/openclash_ui/zashboard/index.html" ] || [ -s "/tmp/openclash_ui/yacd/index.html" ] || [ -s "/tmp/openclash_ui/dashboard/index.html" ]; then
+			rm -rf "/usr/share/openclash/ui/" >/dev/null 2>&1
+			cp -rf "/tmp/openclash_ui/." "/usr/share/openclash/ui/" >/dev/null 2>&1
+		fi
+		rm -rf "/tmp/openclash_ui/" >/dev/null 2>&1
 	fi
-	merged=$(mktemp /tmp/openclash.merged.XXXXXX) || exit 1
-	if ! awk -v keep=1 '/^config /{ keep = ($2 != "groups" && $2 != "proxy-provider" && $2 != "servers") } keep' "$before_merge" > "$merged" ||
-		! echo >> "$merged" || ! cat /etc/openclash/uci/openclash >> "$merged" ||
-		! /sbin/uci -q -f "$merged" import openclash || ! /sbin/uci -q commit openclash; then
-		rm -f "$merged"
-		exit 1
+	rm -rf "/tmp/openclash_yacd" "/tmp/openclash_dashboard" >/dev/null 2>&1
+	#pac
+	if [ -d "/tmp/pac/" ]; then
+		rm -rf "/www/luci-static/resources/openclash/pac/" >/dev/null 2>&1
+		cp -rf "/tmp/pac/." "/www/luci-static/resources/openclash/pac/" >/dev/null 2>&1
+		rm -rf "/tmp/pac/" >/dev/null 2>&1
 	fi
-	rm -f "$merged" /etc/openclash/uci/openclash || exit 1
-	rmdir /etc/openclash/uci 2>/dev/null || :
+	#oc-domain
+	if [ -f "/etc/openclash/rule_provider/oc-cn-domain.mrs" ]; then
+		cp -f "/usr/share/openclash/backup/oc-cn-domain.mrs" "/etc/openclash/rule_provider/oc-cn-domain.mrs" >/dev/null 2>&1
+	fi
+	rm -rf "/etc/openclash/openclash" >/dev/null 2>&1
+	rm -rf "/tmp/openclash" >/dev/null 2>&1
+	rm -rf "/tmp/openclash.bak" >/dev/null 2>&1
+	#old version files
+	rm -rf "/etc/openclash/fake_filter.list" >/dev/null 2>&1
+	rm -rf "/etc/openclash/openclash_servers_fake_filter.conf" >/dev/null 2>&1
+	rm -rf "/etc/openclash/core/clash" >/dev/null 2>&1
+	rm -rf "/etc/openclash/core/clash_tun" >/dev/null 2>&1
+	rm -rf "/etc/openclash/accelerated-domains.china.conf" >/dev/null 2>&1
+	rm -rf "/etc/openclash/custom/openclash_force_sniffing_domain.yaml" >/dev/null 2>&1
+	rm -rf "/etc/openclash/custom/openclash_sniffing_ports_filter.yaml" >/dev/null 2>&1
+	rm -rf "/etc/openclash/custom/openclash_sniffing_port_filter.yaml" >/dev/null 2>&1
+	rm -rf "/etc/openclash/custom/openclash_sniffing_domain_filter.yaml" >/dev/null 2>&1
+	rm -rf "/etc/openclash/backup" >/dev/null 2>&1
 fi
 
 # A previous refresh could remove the legacy file without updating its selection.
@@ -321,12 +265,12 @@ if [ "$(uci -q get openclash.config.config_path)" = "$old_oix_config" ] &&
 	uci -q set openclash.config.config_path="$new_oix_config" && uci -q commit openclash || exit 1
 fi
 
-# Never recursively remove custom or mounted dashboard contents.
-if [ "$(readlink -f /usr/share/openclash/ui)" = /usr/share/openclash/ui ]; then
-	for panel in metacubexd zashboard yacd dashboard; do
-		rmdir "/usr/share/openclash/ui/$panel" 2>/dev/null || :
-	done
-fi
+#Remove empty or broken leftover dashboard directories (e.g. after upgrading from older builds that bundled yacd/dashboard)
+for panel in metacubexd zashboard yacd dashboard; do
+	if [ -d "/usr/share/openclash/ui/$panel" ] && [ ! -s "/usr/share/openclash/ui/$panel/index.html" ]; then
+		rm -rf "/usr/share/openclash/ui/$panel" >/dev/null 2>&1
+	fi
+done
 
 #oixCloud keeps no saved credentials or optional parameters
 uci -q delete openclash.config.oix_email
@@ -334,27 +278,7 @@ uci -q delete openclash.config.oix_passwd
 rm -f /tmp/oix_info /tmp/oix_checkin
 uci -q delete openclash.config.oix_params
 uci -q delete openclash.config.oix_default_params
-uci -q commit openclash || exit 1
-
-if [ -f /tmp/openclash.bak ] || [ -f "$package_backup/ready" ]; then
-	if [ -f /tmp/openclash.bak ]; then
-		rm -rf /tmp/openclash /tmp/openclash_ui /tmp/pac && rm -f /tmp/openclash.bak || exit 1
-	fi
-	rm -rf "$package_backup" || exit 1
-	rm -rf /tmp/openclash_yacd /tmp/openclash_dashboard
-	#old version files
-	rm -rf "/etc/openclash/fake_filter.list" >/dev/null 2>&1
-	rm -rf "/etc/openclash/openclash_servers_fake_filter.conf" >/dev/null 2>&1
-	rm -rf "/etc/openclash/core/clash" >/dev/null 2>&1
-	rm -rf "/etc/openclash/core/clash_tun" >/dev/null 2>&1
-	rm -rf "/etc/openclash/accelerated-domains.china.conf" >/dev/null 2>&1
-	rm -rf "/etc/openclash/custom/openclash_force_sniffing_domain.yaml" >/dev/null 2>&1
-	rm -rf "/etc/openclash/custom/openclash_sniffing_ports_filter.yaml" >/dev/null 2>&1
-	rm -rf "/etc/openclash/custom/openclash_sniffing_port_filter.yaml" >/dev/null 2>&1
-	rm -rf "/etc/openclash/custom/openclash_sniffing_domain_filter.yaml" >/dev/null 2>&1
-	rm -rf "/etc/openclash/backup" >/dev/null 2>&1
-fi
-
+uci -q commit openclash
 rm -f "/etc/openclash/.oix_params" "/etc/openclash/.oix_default_params" >/dev/null 2>&1
 
 #allow large config file upload (HTTP_MAX_CONTENT) and long-running requests (streaming log)

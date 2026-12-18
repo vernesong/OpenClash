@@ -34,7 +34,7 @@
 
 	function fileAccept() {
 		var t = typeSel ? typeSel.value : 'config';
-		return (t === 'clash_meta' || t === 'backup-file') ? '.tar.gz' : '.yaml,.yml';
+		return (t === 'clash_meta' || t === 'backup-file') ? '.tar.gz' : '';
 	}
 
 	function updateSubmitState() {
