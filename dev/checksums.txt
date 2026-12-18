@@ -1,2 +1,2 @@
-7b68669349b62923b057bb951442a4ee47278b10a00806dd48eddf7c1f9e1248  ./luci-app-openclash-0.48.022.apk
-311de6c76af3f22ad5be1d1cb5eecd1c7b4df1831a64944c5a81cf82284e41fd  ./luci-app-openclash_0.48.022_all.ipk
+9307acc24a02bd81578a6abd43ac0718670fd381d488fc953d0ccdea82d8bad7  ./luci-app-openclash-0.48.023.apk
+53e100d5ff1fac1df44ecf6ce9cb82d7d9985c69fe7c2aac7efdc5957a349271  ./luci-app-openclash_0.48.023_all.ipk
