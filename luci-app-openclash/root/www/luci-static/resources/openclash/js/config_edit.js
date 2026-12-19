@@ -2372,8 +2372,8 @@ var ConfigEditor = {
                 </div>
                 <div class="form-group" id="overwrite-subscribe-url-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                    <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4"${isDedicated ? ' disabled' : ''} placeholder="${'<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>'}">${urlValue}</textarea>
-                    <div class="form-help">${'<%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%>'}</div>
+                    <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4"${isDedicated ? ' disabled' : ''} placeholder="${'<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>'}">${urlValue}</textarea>
+                    <div class="form-help">${'<%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%>'}</div>
                 </div>
                 <div class="form-group" id="overwrite-subscribe-update-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Update Time%>'}:</label>
@@ -2476,8 +2476,8 @@ var ConfigEditor = {
                     <div id="overwrite-source-subscribe" class="oc-hidden">
                         <div class="form-group">
                             <label for="overwrite-subscribe-url">${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                            <textarea class="form-textarea" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>'}"></textarea>
-                            <div class="form-help">${'<%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%>'}</div>
+                            <textarea class="form-textarea" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>'}"></textarea>
+                            <div class="form-help">${'<%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%>'}</div>
                         </div>
                     </div>
                 </div>

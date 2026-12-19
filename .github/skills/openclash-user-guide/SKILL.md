@@ -1,6 +1,6 @@
 ---
 name: openclash-user-guide
-description: 'OpenClash（OpenWrt 上的 Mihomo (Clash Meta) 客户端插件）用户功能指南：说明运行模式、代理开关、DNS、流量控制、访问控制、IPv6、规则/GEO 更新、自动重启、仪表盘、订阅与覆写模块、连接异常排查等功能的配置方式，并标注每项对应的 UCI 配置项、所改的 Mihomo YAML 配置段与触发脚本；适用于启用、配置或排查 OpenClash 各项功能的问题。'
+description: 'OpenClash（OpenWrt 上的 Mihomo (Clash Meta) 客户端插件）用户功能指南：说明运行模式、代理开关、DNS、流量控制、访问控制、IPv6、规则/GEO 更新、自动重启、仪表盘、订阅与专属覆写模块、自动 User-Agent、自定义请求头、配置备份恢复、连接异常排查等功能的配置方式，并标注每项对应的 UCI 配置项、所改的 Mihomo YAML 配置段与触发脚本；适用于启用、配置或排查 OpenClash 各项功能的问题。'
 license: MIT
 compatibility: Designed for Claude Code / Copilot CLI / Codex / OpenCode / Gemini CLI / Cursor / Windsurf / Roo Code / Continue / Kiro / Trae / OpenHands 等 agent；需 SSH 访问运行 OpenClash 的 OpenWrt 路由器；路由器端需 uci、nft、curl、opkg、dnsmasq-full、ruby
 metadata:
@@ -83,11 +83,11 @@ disable-model-invocation: false
 | 插件设置·DNS / 黑白名单 / 流媒体 / IPv6 | `09-settings-dns-ac-ipv6.md` | §9.1 DNS、§9.2 黑白名单（含 Fake-IP 分流依赖）、§9.3 流媒体、§9.4 外部控制、§9.5 IPv6（「插件设置→DNS」读本文件） |
 | 插件设置·GEO / 其他 / 来源流量 | `10-settings-geo-misc-src.md` | §10.1 GEO、§10.2 其他杂项、§10.3 来源流量控制 |
 | 覆写设置页(CBI)·常规/DNS/Meta/Smart/规则/认证 | `11-overwrite-settings.md` | §11.2 常规、§11.3 DNS、§11.4 Meta、§11.5 Smart、§11.6 规则、§11.7 认证（「覆写设置→DNS」读 §11.3） |
-| 订阅 / 配置管理 | `12-subscribe-config.md` | §12.1–12.3 订阅更新、§12.4–12.8 配置管理 |
+| 订阅 / 配置管理 / UA / 请求头 / 专属模块 / 备份 | `12-subscribe-config.md` | §12.1–12.3 订阅更新、§12.4–12.8 配置管理 |
 | 运行日志 / 调试日志 | `13-logs.md` | §13.1 总览、§13.2 三标签页、§13.5 31 章节清单 |
 | CLI 诊断 / AI 自助修复 | `14-diagnostics.md` | §14.2 决策树（含 §14.2.7 TFO）、§14.3 命令、§14.4 脚本、§14.5 认证前置、§14.6 自助诊断、§14.7 覆写修复 |
 | LuCI / Mihomo HTTP API | `15-api.md` | §15.1 LuCI API、§15.2 Mihomo API |
-| 覆写模块格式 / 操作符 | `16-overwrite-module-format.md` | §16.1 是什么、§16.2 格式（§16.2.1 General、§16.2.2 Overwrite、§16.2.3 YAML 操作符、§16.2.5 `#!`） |
+| 覆写模块格式 / 操作符 / 专属模块 | `16-overwrite-module-format.md` | §16.1 是什么（含 §16.1.1 专属模块操作）、§16.2 格式（§16.2.1 General、§16.2.2 Overwrite、§16.2.3 YAML 操作符、§16.2.5 `#!`） |
 | 覆写模块示例 / UCI 结构 | `17-overwrite-module-examples.md` | §17.3 示例、§17.5 UCI 结构 |
 | 未覆盖的查询 | `99-out-of-scope.md` | 外部资源优先级与查询流程 |
 

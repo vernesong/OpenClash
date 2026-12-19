@@ -72,7 +72,7 @@ nft insert rule inet fw4 openclash position 0 tcp \
 
 ### 5.3 Tailscale（MagicDNS / `ts.net` / accept-dns）
 
-> 关联：`04-firewall-chains.md` §4.2.1、`06-firewall-options-dnsmasq.md` §6.2、`16-overwrite-module-format.md` §16。
+> 关联：`04-firewall-chains.md` §4.2.1、`06-firewall-options-dnsmasq.md` §6.2、`16-overwrite-module-format.md` §16.1。
 > 「stub」= Tailscale DNS：v4 `100.100.100.100:53`、v6 `fd7a:115c:a1e0::53`。
 
 #### 5.3.1 地址与行为

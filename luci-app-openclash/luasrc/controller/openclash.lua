@@ -6110,6 +6110,15 @@ function action_template_preview()
 	})
 end
 
+local function convert_uploaded_overwrite(stage)
+	local converter = "/usr/share/openclash/openclash_sub_overwrite.rb"
+	if not fs.access(converter) then return nil end
+	local rc = SYS.call(string.format("ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 %s normalize %s >/dev/null 2>&1",
+		UTIL.shellquote(converter), UTIL.shellquote(stage)))
+	if rc == 0 then return nil end
+	return "Invalid overwrite module content"
+end
+
 function action_upload_overwrite()
 	local overwrite_dir = "/etc/openclash/overwrite/"
 	local filename
@@ -6118,7 +6127,7 @@ function action_upload_overwrite()
 		if not is_safe_filename(filename) then return nil, "Invalid filename" end
 		nixio.fs.mkdir(overwrite_dir)
 		return overwrite_dir .. filename
-	end, nil, nil, install_module)
+	end, convert_uploaded_overwrite, nil, install_module)
 	HTTP.prepare_content("application/json")
 	if failure then HTTP.write_json({status = "error", message = failure}); return end
 
@@ -6406,7 +6415,7 @@ function action_overwrite_subscribe_info()
 				return
 			end
 			if need_download then
-				if content_type ~= "config" and content_type ~= "module" then
+				if content_type ~= "config" and content_type ~= "module" and content_type ~= "converted" then
 					respond_json({status="error", message="Invalid overwrite module content"})
 					return
 				end
@@ -6434,7 +6443,7 @@ function action_overwrite_subscribe_info()
 					if stored_ua == "" then stored_ua = nil end
 				else
 					stored_url = parsed_links[1] and parsed_links[1].url or url
-					stored_extract = nil
+					stored_extract = content_type == "converted" and "1" or nil
 					stored_ua = parsed_links[1] and parsed_links[1].ua or nil
 					if (not stored_ua or stored_ua == "") and normalized_links_text == existing_url and existing_ua ~= "" then
 						stored_ua = existing_ua

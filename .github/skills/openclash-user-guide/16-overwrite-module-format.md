@@ -34,7 +34,8 @@
 - **`order`**: 表单里没有该字段，自动取「现有最大 order + 1」（排最后）
 - **`type`**: 订阅来源固定 `http`，本地来源 `file`
 - **默认关闭**: 新建模块注册时 `enable=0`（与内置 `default`/`Google_Play` 一致），需手动开开关并重启
-- **复制模块**: 每个模块条目第三个按钮（复制图标）→ POST `/duplicate_overwrite_module`，按 `<名称>_copy`（重复复制递增 `_copy2`…）复制文件正文，并继承 `config`（无匹配时回落 `all`）、`param`、`desc`；副本固定 `type=file`（脱离订阅 URL）、`enable=0`、`order=最大+1`，`official` 不继承 ⇒ 内置模块的副本可直接编辑/删除；复制完成后自动切换到副本并载入编辑器
+- **复制模块**: 每个模块条目第三个按钮（复制图标）→ POST `/duplicate_overwrite_module`，按 `<名称>_copy`（重复复制递增 `_copy2`…）复制文件正文，并继承 `config`（无匹配时回落 `all`）、`param`、`desc`；副本固定 `type=file`（脱离订阅 URL）、`enable=0`、`order=最大+1`，`official` 与 `dedicated` 不继承 ⇒ 内置模块的副本可直接编辑/删除，专属模块的副本成为普通本地模块；复制完成后自动切换到副本并载入编辑器
+- **专属模块（订阅管理）**: 由订阅编辑页或配置上传弹窗的「Create Dedicated Module」（`sub_overwrite_url`）创建/维护，UCI 带 `dedicated=1`（`type=http`、`enable=1`）；编辑弹窗顶部横幅提示「专属模块由订阅管理，名称、类型和链接不可修改」，名称/类型/链接输入框禁用，后端拒绝重命名；描述、匹配配置与更新时间仍可修改；模块列表第二行显示「专属 / Dedicated」标签。订阅保存或更新时按链接刷新正文，保留已有匹配配置与定时设置
 - **`#!` 元信息回填**: 文件带 `#!` 标识时（§16.2.5）自动填表单，**只填留空或自动填入的字段，不覆盖手动输入**
 - **内置模块六个**: `default`、`Google_Play`、`Tailscale`、`WiFi_Calling`、`BT_PT_Download`（随包安装）、`openclash_custom_overwrite.sh`（在 `custom/` 且不可改名）；这六项第二行带内联蓝底标签「内建 / Built-in」。`openclash_custom_overwrite.sh` **恒为第一个条目且不可拖动**
 - **开关与拖拽只改 UCI，不重新下载正文**；只有「刷新」、改订阅 URL、新建订阅模块才拉远程内容（避免手工编辑被覆盖）。下载失败不写 UCI、不清空原文件；新建订阅模块下载失败则不注册
@@ -55,7 +56,7 @@ INI 风格分段，支持三段：
 # 原始 YAML 片段，合并到运行配置
 ```
 
-> **⚠️ 强制要求**: 文件**必须包含至少一个段头**，否则内容全部忽略。`overwrite_file()` 按段头解析——`in_general`/`in_overwrite`/`in_yaml` 初始为 `0`，只有遇到对应段头才置 `1`；段头前与无段头的内容都被跳过。空行与 `#`/`;` 开头的注释行安全忽略。
+> **⚠️ 强制要求**: 文件**必须包含至少一个可识别段头（`[General]` / `[Overwrite]` / `[YAML]`）或 `#!` 元信息标识**；否则启动加载时 `overwrite_module_valid()` 判定无效，记录 `Overwrite Module Content Invalid, Skip Loading【Module => 模块名】` 并跳过该模块。`overwrite_file()` 按段头解析——`in_general`/`in_overwrite`/`in_yaml` 初始为 `0`，只有遇到对应段头才置 `1`；段头前与无段头的内容都被跳过。空行与 `#`/`;` 开头的注释行安全忽略。
 > **AI 输出任何覆写示例时，代码块第一行必须是段头**，禁止输出不含段头的裸 YAML/Shell/INI。
 
 #### 16.2.1 `[General]` 段 — 键值对/环境变量
@@ -285,3 +286,7 @@ STACK_TYPE = mips
 ```
 
 > 内置模块头部已声明可参考：`WiFi_Calling`（`NAME`/`DESC`/`ENV`）、`Google_Play`/`Tailscale`（`NAME`/`DESC`）、`default`（格式说明）。注释里的示例别写成行首 `#!KEY=VALUE`，否则会被当真实标识读取。
+
+#### 16.2.6 外部客户端模块转换
+
+`openclash_sub_overwrite.sh process` 调用 `openclash_sub_overwrite.rb` 解析「Create Dedicated Module」链接或上传内容：标准 OpenClash 模块原样保存；Clash 订阅配置提取 `dns`/`hosts` 写入带 `#!NAME` 的 YAML 模块；Surge / Stash / Shadowrocket / Loon 模块转换为 `[YAML]` 覆写模块，只保留 Mihomo 支持的顶层键与规则类型（`FINAL` → `MATCH`、`DEST-PORT` → `DST-PORT`）。`dns-server` / `encrypted-dns-server` / `doh-server` / `doq-server` / `doh3-server` 按 Mihomo 命名服务器格式改写，`system` DNS 被忽略；Stash 模块按元信息与嵌套字段白名单过滤，无效内容不会写入模块文件。

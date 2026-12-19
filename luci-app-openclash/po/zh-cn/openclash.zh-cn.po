@@ -2870,8 +2870,8 @@ msgstr "更换延迟计算方式，通过去除握手等额外开销来降低延
 msgid "If the download fails, try setting the CDN in Overwrite Settings - General Settings - GitHub Address Proxy Options"
 msgstr "如果下载失败，您可以尝试在覆写设置 - 常规设置 -  GitHub 地址代理中设置 CDN"
 
-msgid "Used for Downloading Subscriptions, Defaults to"
-msgstr "用于下载订阅时指定 UA，默认为"
+msgid "Subscription download User-Agent. Default:"
+msgstr "订阅下载 User-Agent，默认："
 
 msgid "Set Proxies Address Skip: Bypass"
 msgstr "绕过代理服务器地址设置：跳过"
@@ -4820,8 +4820,8 @@ msgstr "“下一步”会切换到该标签页"
 msgid "No dashboard installed: install one in Plugin Settings → Dashboard Settings"
 msgstr "尚未安装面板：在“插件设置 → 面板设置”中安装"
 
-msgid "Only some providers need these two boxes"
-msgstr "仅部分服务商需要这两项"
+msgid "Optional settings for special cases"
+msgstr "特殊情况的可选设置"
 
 msgid "Paste the provider link, one per line"
 msgstr "粘贴服务商链接，每行一个"
@@ -5456,8 +5456,8 @@ msgstr "内核文件解压到 /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "备份文件用于恢复此前的设置"
 
-msgid "Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent"
-msgstr "标准模块链接会按原样下载并保存为覆写模块；订阅链接按 Clash 配置解析，其中的 dns 与 hosts 配置写入带 #!NAME 文件头的 YAML 覆写模块。#name 指定模块名，#ua 指定下载使用的 User-Agent"
+msgid "OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected."
+msgstr "OpenClash 模块原样保存。Clash 链接提取 dns/hosts 并生成带 #!NAME 的 YAML 模块；Surge、Stash、Shadowrocket、Loon 模块转换为 [YAML]。可用 #name、#ua 指定名称与下载 UA；无效内容会被拒绝。"
 
 msgid "Switch and enable"
 msgstr "切换并启用"
@@ -6062,14 +6062,14 @@ msgstr "配置已保存，尚未确认节点连通性"
 msgid "Paused"
 msgstr "已暂停"
 
-msgid "Create Dedicated Module"
-msgstr "创建专属模块"
+msgid "Dedicated Module"
+msgstr "专属模块"
 
 msgid "Dedicated"
 msgstr "专属"
 
-msgid "One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts"
-msgstr "每行一个 HTTP(S) 链接，可在链接后附加 #name=<模块名>&ua=<User-Agent>；标准模块链接按原样保存，订阅链接解析为包含 dns 和 hosts 的 YAML 模块"
+msgid "One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash"
+msgstr "每行一个 HTTP(S) 链接，例如 https://example.com/mod#name=名称&ua=Clash"
 
 msgid "Subscription Overwrite Config Download Failed, Trying to Download Without Agent..."
 msgstr "订阅配置下载失败，尝试不使用代理直连下载..."
@@ -6094,3 +6094,15 @@ msgstr "保存下载的文件失败"
 
 msgid "Restore settings from a full backup or a backup excluding cores"
 msgstr "请使用完整备份或不含内核的备份恢复设置"
+
+msgid "Format: one User-Agent, or multiple client identifiers separated by spaces (combined UA); auto uses all preset UAs combined"
+msgstr "格式：单个 User-Agent，或以空格分隔的多个客户端标识（组合 UA）；auto 使用全部预置 UA 的组合值"
+
+msgid "Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA."
+msgstr "自动模式先合并全部预置 UA，再逐项尝试；预设或自定义使用固定 UA。"
+
+msgid "extracts Clash dns/hosts or converts Surge, Stash, Shadowrocket, and Loon modules"
+msgstr "提取 Clash 的 dns/hosts，或转换 Surge、Stash、Shadowrocket、Loon 模块"
+
+msgid "Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules."
+msgstr "支持 OpenClash 模块与 Clash 配置（dns/hosts），并转换 Surge、Stash、Shadowrocket、Loon 模块。"

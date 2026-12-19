@@ -593,7 +593,8 @@ EOF
    else
       ua_list=$(ua_candidates "$sub_ua")
    fi
-   for ua_candidate in $ua_list; do
+   while IFS= read -r ua_candidate; do
+      [ -n "$ua_candidate" ] || continue
       sub_ua="$ua_candidate"
       config_download
       if [ "$DOWNLOAD_RESULT" -eq 2 ]; then
@@ -620,7 +621,9 @@ EOF
          fi
          rm -f "$CFG_FILE"
       fi
-   done
+   done <<EOF
+$ua_list
+EOF
    if [ "$ua_done" = "1" ]; then
       config_su_check
    elif [ "$ua_done" = "2" ]; then

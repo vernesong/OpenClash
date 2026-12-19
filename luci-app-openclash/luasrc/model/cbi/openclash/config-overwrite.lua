@@ -337,9 +337,12 @@ o.description = font_red..bold_on..translate("Change The Delay Calculation Metho
 o.default = "0"
 
 o = s:taboption("meta", Value, "global_ua", translate("Global User-Agent"))
+o.description = translate("Format: one User-Agent, or multiple client identifiers separated by spaces (combined UA); auto uses all preset UAs combined")
 o:value("0", translate("Disable"))
 for _, value in ipairs(fs.sub_ua_presets()) do
-        if value ~= "auto" then
+        if value == "auto" then
+                o:value(value, translate("Auto"))
+        else
                 o:value(value)
         end
 end

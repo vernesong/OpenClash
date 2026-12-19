@@ -68,7 +68,9 @@
 | 指定 URL 按钮 | 设置订阅信息查询 URL | `/set_subinfo_url` |
 | 订阅进度条 | 订阅流量使用情况 | `/sub_info_get` 轮询 |
 
-> 「指定 URL」每行链接末尾可追加 `#name=显示名` 与 `&ua=User-Agent` 标记（如 `https://example.com/sub#name=机场A&ua=clash-verge/v2.5.10`）：`ua` 仅作用于该链接的流量信息查询（缺省用配置订阅的同名 `sub_ua`），保存后重新打开会原样回填。
+> 「指定 URL」每行链接末尾可追加 `#name=显示名` 与 `&ua=User-Agent` 标记（如 `https://example.com/sub#name=机场A&ua=clash-verge/v2.5.10`）：`ua` 仅作用于该链接的流量信息查询（缺省用配置订阅的 `sub_ua`；`sub_ua=auto` 时逐个尝试预设 UA 候选），保存后重新打开会原样回填。
+>
+> 配置文件列表首次加载失败会弹出 `Failed to load config files` 错误提示，后续重试不重复弹窗。
 
 ### 7.6 控制面板卡片
 

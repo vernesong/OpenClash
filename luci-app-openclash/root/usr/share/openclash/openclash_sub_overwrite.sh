@@ -335,7 +335,8 @@ download_file()
 {
    local url="$1" ua="$2" dest="$3" etag_path="$4"
    local candidate rc
-   for candidate in $(ua_candidates "$ua"); do
+   while IFS= read -r candidate; do
+      [ -n "$candidate" ] || continue
       if direct_download_available; then
          download_file_race "$url" "$candidate" "$dest" "$etag_path"
          rc=$?
@@ -346,7 +347,9 @@ download_file()
       if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
          return "$rc"
       fi
-   done
+   done <<EOF
+$(ua_candidates "$ua")
+EOF
    return 1
 }
 
@@ -536,7 +539,7 @@ $link_line"
       content_type=$(cat "$process_type" 2>/dev/null)
    fi
 
-   if [ "$rc" -eq 0 ] && [ "$content_type" = "module" ]; then
+   if [ "$rc" -eq 0 ] && { [ "$content_type" = "module" ] || [ "$content_type" = "converted" ]; }; then
       cp "$block" "$final"
       if [ ! -s "$final" ]; then
          make_blank_module "$group_name" "$final"
@@ -656,8 +659,8 @@ commit_sync()
    return 0
 }
 
-# Downloads and classifies links for the add-module dialog. Prints "config" or "module"
-# on stdout; exit codes: 2 no valid links, 3 download failed, 4 invalid content, 5 unsupported mix, 6 not modified.
+# Downloads and classifies links for the add-module dialog. Prints "config", "module"
+# or "converted" on stdout; exit codes: 2 no valid links, 3 download failed, 4 invalid content, 5 unsupported mix, 6 not modified.
 process_links()
 {
    local links_file="$1" out_file="$2" default_ua="$3" module_name="$4" etag_target="$5" etag_meta_file="$6"

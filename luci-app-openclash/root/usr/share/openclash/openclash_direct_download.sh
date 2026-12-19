@@ -20,12 +20,12 @@ direct_download_available()
    [ "$self_proxy" = "1" ] && pidof clash >/dev/null 2>&1
 }
 
-# Shared with the LuCI page and controller through res/sub_ua.list; auto expands to
-# its concrete entries. The built-in fallback keeps downloads working when an older
-# or partial deployment lacks the preset file (keep in sync with sub_ua_presets).
+# Shared with the LuCI page and controller through res/sub_ua.list; auto tries one
+# combined User-Agent built from all concrete entries first, then each entry in order.
+# The preset file is the only source of built-in UA values.
 ua_candidates()
 {
-   local ua="$1" line found=0
+   local ua="$1" line combined="" found=0
    case "$ua" in
       ''|auto)
          if [ -r "$SUB_UA_LIST_FILE" ]; then
@@ -34,13 +34,21 @@ ua_candidates()
                line="${line#"${line%%[![:space:]]*}"}"
                line="${line%"${line##*[![:space:]]}"}"
                if [ -n "$line" ] && [ "$line" != "auto" ]; then
-                  printf '%s\n' "$line"
+                  combined="${combined:+$combined }$line"
                   found=1
                fi
             done < "$SUB_UA_LIST_FILE"
-         fi
-         if [ "$found" = 0 ]; then
-            printf '%s\n' "clash-verge/v2.5.10" "clash.meta/1.19.33" "Clash"
+            if [ "$found" = 1 ]; then
+               printf '%s\n' "$combined"
+               while IFS= read -r line || [ -n "$line" ]; do
+                  line="${line%%#*}"
+                  line="${line#"${line%%[![:space:]]*}"}"
+                  line="${line%"${line##*[![:space:]]}"}"
+                  if [ -n "$line" ] && [ "$line" != "auto" ]; then
+                     printf '%s\n' "$line"
+                  fi
+               done < "$SUB_UA_LIST_FILE"
+            fi
          fi
          ;;
       *)

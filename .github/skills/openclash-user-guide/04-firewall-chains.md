@@ -39,7 +39,7 @@ nft insert rule inet fw4 dstnat position 0 \
   counter redirect to <dnsmasq_port> comment "OpenClash DNS Hijack"
 ```
 
-选项与完整实现见 `09-settings-dns-ac-ipv6.md` §9.1.1。
+选项与完整实现见 `09-settings-dns-ac-ipv6.md` §9.1。
 
 #### 4.2.2 非 TUN 模式链（`en_mode_tun` 为空或 `2`）
 

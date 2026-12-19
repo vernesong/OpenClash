@@ -10,6 +10,7 @@ USE_PROCD=1
 . $IPKG_INSTROOT/usr/share/openclash/log.sh
 . $IPKG_INSTROOT/usr/share/openclash/uci.sh
 . $IPKG_INSTROOT/usr/share/openclash/openclash_curl.sh
+. $IPKG_INSTROOT/usr/share/openclash/openclash_direct_download.sh
 . $IPKG_INSTROOT/usr/share/openclash/openclash_quick.sh
 
 [ -f /etc/openwrt_release ] && {
@@ -3667,6 +3668,27 @@ expand_env_vars()
    printf '%s' "$_env_out"
 }
 
+overwrite_module_valid()
+{
+   local file="$1" line trimmed meta
+   [ -r "$file" ] || return 1
+   while IFS= read -r line || [ -n "$line" ]; do
+      trimmed="${line#"${line%%[![:space:]]*}"}"
+      trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+      case "$trimmed" in
+         "[General]"*|"[Overwrite]"*|"[YAML]"*) return 0;;
+         "#!"*)
+            meta="${trimmed#\#!}"
+            meta="${meta#"${meta%%[![:space:]]*}"}"
+            case "$meta" in
+               NAME*|DESC*|CONFIG*|CRON*|ENV*) return 0;;
+            esac
+            ;;
+      esac
+   done < "$file"
+   return 1
+}
+
 overwrite_file()
 {
    local overwrite_cron_next cron_job
@@ -3838,6 +3860,11 @@ overwrite_file()
 
       file="/etc/openclash/overwrite/${name}"
       [ ! -f "$file" ] && continue
+
+      if ! overwrite_module_valid "$file"; then
+         LOG_ERROR "Overwrite Module Content Invalid, Skip Loading【Module => $name】"
+         continue
+      fi
 
       LOG_TIP "Processing Overwrite Module【$name】"
 
@@ -4248,6 +4275,10 @@ get_config()
    geosite_custom_url=$(uci_get_config "geosite_custom_url" || echo 0)
    geoasn_custom_url=$(uci_get_config "geoasn_custom_url" || echo 0)
    global_ua=$(uci_get_config "global_ua" || echo 0)
+   if [ "$global_ua" = "auto" ]; then
+      global_ua=$(ua_candidates auto | sed -n '1p')
+      [ -n "$global_ua" ] || global_ua=0
+   fi
    auto_smart_switch=$(uci_get_config "auto_smart_switch" || echo 0)
    lgbm_auto_update=$(uci_get_config "lgbm_auto_update" || echo 0)
    lgbm_custom_url=$(uci_get_config "lgbm_custom_url" || echo "https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin")
