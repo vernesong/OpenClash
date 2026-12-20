@@ -1351,7 +1351,7 @@
             url: '<%=url("admin", "services", "openclash", "startlog")%>',
             script: scriptName,
             fresh: !!initialMessage,
-            initialMessage: initialMessage ? '<b style="color:var(--primary-color)">' + initialMessage + '</b>' : '',
+            initialMessage: initialMessage || '',
             maxWaitMs: initialMessage ? 600000 : 0,
             display: displayLog,
             onSession: function(info) {
