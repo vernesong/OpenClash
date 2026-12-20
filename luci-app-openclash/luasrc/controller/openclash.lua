@@ -7382,9 +7382,16 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
 	-- A missing geodata file makes the test download it first and fail on cold boot,
 	-- so the test only runs when the database is present; a timeout only warns.
+	-- uWSGI multi-thread workers can mask SIGALRM/SIGTERM (breaking busybox timeout
+	-- timers), so bound this test with an unblockable SIGKILL watchdog.
 	local test_rc = 0
 	if fs.access("/etc/openclash/Country.mmdb") then
-		test_rc = SYS.call("OIX_TEAM_MEMBER_ID=" .. oix_quote(seat) .. " OIX_TOKEN=" .. oix_quote(token) .. " OIX_CLIENT=openclash timeout 30 " .. oix_quote(meta_core_path) .. " -t -d /etc/openclash -f " .. oix_quote(temporary) .. " -age-secret-key " .. oix_quote(age_secret) .. " >/dev/null 2>&1")
+		local test_cmd = "OIX_TEAM_MEMBER_ID=" .. oix_quote(seat)
+			.. " OIX_TOKEN=" .. oix_quote(token)
+			.. " OIX_CLIENT=openclash " .. oix_quote(meta_core_path)
+			.. " -t -d /etc/openclash -f " .. oix_quote(temporary)
+			.. " -age-secret-key " .. oix_quote(age_secret)
+		test_rc = SYS.call("(" .. test_cmd .. " >/dev/null 2>&1 & _oix_pid=$!; ( sleep 30; kill -9 $_oix_pid 2>/dev/null ) & _oix_wd=$!; wait $_oix_pid; _oix_rc=$?; kill -9 $_oix_wd 2>/dev/null; wait $_oix_wd 2>/dev/null; exit $_oix_rc) >/dev/null 2>&1")
 	end
 	if test_rc ~= 0 and test_rc ~= 124 and test_rc ~= 137 and test_rc ~= 143 then
 		return fail("Subscription failed core validation; existing configuration was kept")
@@ -8021,27 +8028,27 @@ local function clients_wireless_online()
 	return online
 end
 
--- stale neighbours are confirmed by a small batch of parallel pings, rotating across
--- polls; the result is written back into the kernel neighbour state the next poll reads
+-- stale neighbours are revalidated by triggering kernel neighbour probes in a small
+-- rotating batch; the kernel writes the resulting state back for the next poll
 local function clients_probe_trigger(cache, candidates)
 	local now = os.time()
-	local pinged = type(cache.ping) == "table" and cache.ping or {}
-	cache.ping = pinged
+	local triggered = type(cache.probe_triggered) == "table" and cache.probe_triggered or {}
+	cache.probe_triggered = triggered
 	local todo = {}
 	for _, item in ipairs(candidates) do
-		if item.dev and now - (tonumber(pinged[item.mac]) or 0) >= CLIENTS_PROBE_TTL then
+		if item.dev and now - (tonumber(triggered[item.mac]) or 0) >= CLIENTS_PROBE_TTL then
 			todo[#todo + 1] = item
 		end
 	end
-	for mac, t in pairs(pinged) do
-		if now - (tonumber(t) or 0) > 600 then pinged[mac] = nil end
+	for mac, t in pairs(triggered) do
+		if now - (tonumber(t) or 0) > 600 then triggered[mac] = nil end
 	end
 	if #todo == 0 then return false end
 	local cursor = (tonumber(cache.probe_cursor) or 0) % #todo
 	local args = {}
 	for i = 1, math.min(#todo, CLIENTS_PROBE_MAX) do
 		local item = todo[(cursor + i - 1) % #todo + 1]
-		pinged[item.mac] = now
+		triggered[item.mac] = now
 		args[#args + 1] = UTIL.shellquote(item.dev) .. " " .. UTIL.shellquote(item.ip) .. " " .. UTIL.shellquote(item.mac)
 	end
 	cache.probe_cursor = (cursor + #args) % #todo
@@ -8226,6 +8233,7 @@ function action_clients_ac()
 	cache.ip_mac = ip_mac
 	local now = os.time()
 	local candidates = {}
+	local probe_pending = false
 	for ip, mac in pairs(ip_mac) do
 		if now - (tonumber(mac.t) or 0) > 600 then ip_mac[ip] = nil end
 	end
@@ -8240,8 +8248,9 @@ function action_clients_ac()
 			if wireless[mac] then
 				d.online = true
 				probe[mac] = { t = now, ok = 1 }
-			-- DELAY/PROBE are transitional states, they are confirmed by ping below
+			-- DELAY/PROBE are transitional states, resolved by kernel neighbour probes below
 			elseif state == "STALE" or state == "DELAY" or state == "PROBE" then
+				if state == "PROBE" then probe_pending = true end
 				local p = probe[mac]
 				-- a known-offline device stays offline until a reply is observed
 				if type(p) == "table" and (now - (tonumber(p.t) or 0) < CLIENTS_PROBE_TTL or p.ok == 0) then
@@ -8251,6 +8260,7 @@ function action_clients_ac()
 				end
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
 			elseif state == "FAILED" or state == "INCOMPLETE" then
+				if state == "INCOMPLETE" then probe_pending = true end
 				d.online = false
 				probe[mac] = { t = now, ok = 0 }
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
@@ -8271,7 +8281,7 @@ function action_clients_ac()
 		end
 	end
 
-	local probing = clients_probe_trigger(cache, candidates)
+	local probing = clients_probe_trigger(cache, candidates) or probe_pending
 
 	-- list entries without a current neighbour stay manageable while offline; a MAC is
 	-- paired with its leased or last-seen address so one device keeps one row

@@ -3789,7 +3789,7 @@ var ocLang = window.ocLang || '';
                     self.applyEnvUI();
                     if (!self.busy) self.renderList();
                     if (data.probing) {
-                        // the ping batch writes the neighbour state back within a couple of seconds
+                        // kernel neighbour probes settle within a few seconds; keep polling until they do
                         if (self.probeTimer) clearTimeout(self.probeTimer);
                         self.probeTimer = setTimeout(function() { self.probeTimer = null; self.refreshEnv(); }, 3000);
                     }

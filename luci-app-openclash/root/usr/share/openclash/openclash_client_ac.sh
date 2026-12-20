@@ -31,7 +31,8 @@ if [ "$1" = "wireless" ]; then
    exit 0
 fi
 
-# the ping result is written back into the kernel neighbour state, which the page reads
+# trigger kernel neighbour probes; the kernel writes the resulting NUD state
+# asynchronously (REACHABLE/FAILED), which the page reads on its next poll
 if [ "$1" = "probe" ]; then
    shift
    while [ $# -ge 3 ]; do
@@ -42,13 +43,7 @@ if [ "$1" = "probe" ]; then
       case "$AC_IP" in *[!0-9.]*|"") continue ;; esac
       case "$AC_DEV" in *[!0-9A-Za-z_.-]*|"") continue ;; esac
       case "$AC_MAC" in *[!0-9a-f:]*|"") continue ;; esac
-      (
-         if ping -c 1 -W 1 -w 2 "$AC_IP" >/dev/null 2>&1; then
-            ip neigh replace "$AC_IP" dev "$AC_DEV" lladdr "$AC_MAC" nud reachable 2>/dev/null
-         else
-            ip neigh replace "$AC_IP" dev "$AC_DEV" lladdr "$AC_MAC" nud failed 2>/dev/null
-         fi
-      ) &
+      ip neigh replace "$AC_IP" dev "$AC_DEV" lladdr "$AC_MAC" nud probe 2>/dev/null
    done
    exit 0
 fi

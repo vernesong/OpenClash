@@ -57,7 +57,8 @@ run_with_timeout() {
    shift
    "$@" &
    local _pid=$!
-   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends
+   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
+   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -67,7 +68,7 @@ run_with_timeout() {
    local _watchdog=$!
    wait $_pid 2>/dev/null
    local _ret=$?
-   kill $_watchdog 2>/dev/null
+   kill -9 $_watchdog 2>/dev/null
    wait $_watchdog 2>/dev/null
    return $_ret
 }
@@ -344,7 +345,8 @@ run_with_timeout() {
    shift
    "$@" &
    local _pid=$!
-   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends
+   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
+   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -354,7 +356,7 @@ run_with_timeout() {
    local _watchdog=$!
    wait $_pid 2>/dev/null
    local _ret=$?
-   kill $_watchdog 2>/dev/null
+   kill -9 $_watchdog 2>/dev/null
    wait $_watchdog 2>/dev/null
    return $_ret
 }
