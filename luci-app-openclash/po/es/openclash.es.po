@@ -1577,7 +1577,7 @@ msgstr "Error al actualizar; inténtalo más tarde."
 msgid "Start Picking Nodes..."
 msgstr "iniciando selección de nodos..."
 
-msgid "Config File Test Successful, Check If There is Any Update..."
+msgid "Config File Test Successful, Check If There Is Any Update..."
 msgstr "Archivo de configuración válido; comprobando cambios..."
 
 msgid "Are Updates, Start Replacing..."
@@ -1679,8 +1679,8 @@ msgstr "Descarga fallida: respuesta HTML detectada, aborto de la actualización.
 msgid "Download Failed: Database Content Invalid, Abort Update..."
 msgstr "Descarga fallida: contenido de la base de datos no válido, aborto de la actualización..."
 
-msgid "Local Database File Damaged, Delete And Re-Download..."
-msgstr "Archivo de base de datos local dañado; eliminación y nueva descarga..."
+msgid "Local Database File Damaged, Re-Download..."
+msgstr "Archivo de base de datos local dañado; nueva descarga..."
 
 msgid "Download Success, Check Updated..."
 msgstr "Descarga correcta, comprobando actualizaciones..."
@@ -1913,6 +1913,9 @@ msgstr "Descarga completada"
 msgid "Load File Failed,"
 msgstr "Fallo al cargar el archivo,"
 
+msgid "Load Config File Failed"
+msgstr "Error al cargar el archivo de configuración"
+
 msgid "Set General Failed,"
 msgstr "Fallo al modificar la sección General,"
 
@@ -1949,11 +1952,20 @@ msgstr "Fallo al aplicar reglas personalizadas,"
 msgid "Set BT/P2P DIRECT Rules Failed,"
 msgstr "Fallo al aplicar reglas DIRECT para BT/P2P,"
 
-msgid "Filter Proxies Failed,"
-msgstr "Fallo en el filtrado de nodos,"
+msgid "Filter Proxies Failed, existing configuration was kept"
+msgstr "Fallo en el filtrado de nodos; se conservó la configuración existente"
 
 msgid "Unable To Parse Config File,"
 msgstr "No se pudo analizar el archivo de configuración,"
+
+msgid "Ambiguous AGE key"
+msgstr "Clave AGE ambigua"
+
+msgid "Unable To Prepare Overwrite Schedule"
+msgstr "No se pudo preparar la programación de sobrescritura"
+
+msgid "Skipping overwrite download with invalid schedule"
+msgstr "Programación de sobrescritura no válida; se omite la descarga"
 
 msgid "Edit Provider Path Failed,"
 msgstr "Fallo al modificar la ruta del proveedor,"
@@ -6027,6 +6039,9 @@ msgstr "Este mes"
 msgid "Update the oixCloud core to use team plans"
 msgstr "Actualiza el núcleo de oixCloud para usar planes de equipo"
 
+msgid "Team plans require an updated oixCloud core"
+msgstr "Actualiza el núcleo de oixCloud para usar planes de equipo"
+
 msgid "Invalid connection plan"
 msgstr "Plan de conexión no válido"
 
@@ -6057,6 +6072,9 @@ msgstr "En pausa"
 msgid "Dedicated Module"
 msgstr "Módulo dedicado"
 
+msgid "Dedicated Module: on"
+msgstr "Módulo dedicado: activado"
+
 msgid "Dedicated"
 msgstr "Dedicado"
 
@@ -6077,6 +6095,9 @@ msgstr "Contenido del módulo de sobrescritura de suscripción no válido..."
 
 msgid "Invalid overwrite module content"
 msgstr "Contenido del módulo de sobrescritura no válido"
+
+msgid "Overwrite Module Content Invalid, Skip Loading"
+msgstr "Contenido del módulo de sobrescritura no válido; se omite la carga"
 
 msgid "Subscribe URL cannot be empty"
 msgstr "La URL de suscripción no puede estar vacía"

@@ -3693,7 +3693,7 @@ var ConfigUploader = {
             if (advancedSummaryEnable && advancedSummaryEnable.checked && subOverwriteSummaryInput && subOverwriteSummaryInput.value.trim()) {
                 var parsedSubLinks = (typeof ocParseOverwriteLinks === 'function') ? ocParseOverwriteLinks(subOverwriteSummaryInput.value) : null;
                 var subLinkCount = parsedSubLinks ? parsedSubLinks.links.length : 0;
-                if (subLinkCount > 0) advParts.push('<%:Dedicated Module%> ' + subLinkCount);
+                if (subLinkCount > 0) advParts.push('<%:Dedicated Module: on%>');
             }
             sumAdvanced.textContent = advParts.length > 0 ? advParts.join(' · ') : '<%:Default%>';
         }

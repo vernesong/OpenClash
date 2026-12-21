@@ -1779,26 +1779,33 @@ function claude_unlock_test()
 	return region
 end
 
+-- gemini_unlock_test treats the page as blocked when the 45631641 flag is false and, when
+-- the flag is absent (A/B rollouts), checks the gbar country tuple against Google's
+-- unsupported-region list (support.google.com/gemini/answer/13575153, 2026-12). The flag
+-- appears as the legacy tuple (45631641,null,true|false) or escaped in the TSDtV WIZ map
+-- (\"45631641\":true|false); matching the bare id treats false as available.
 function gemini_unlock_test()
 	status = 0
 	local url = "https://gemini.google.com/"
 	local regex, old_region, old_regex = probe_context()
 	local region = ""
+	local unsupported = { AFG = true, BLR = true, CHN = true, CUB = true, IRN = true, PRK = true, RUS = true, SYR = true }
 	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' '%s'", UA, url))
 	if not data or string.sub(data, 1, 4) == "curl" then
-		status = 1
 		return region
 	end
-
-	-- The region marker also appears on other Google pages; the feature id keeps the probe
-	-- tied to Gemini without depending on the obsolete value sequence.
-	local cc = string.find(data, "45631641", 1, true) and string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
-	if cc and cc ~= "" then
+	local cc = string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
+	local is_gemini = string.find(data, 'content="Gemini"', 1, true) or string.find(data, 'content="https://gemini.google.com"', 1, true)
+	if not is_gemini or not cc then
+		return region
+	end
+	local flag = string.match(data, '%f[%d]45631641\\?":%s*(%a+)') or string.match(data, '%f[%d]45631641,%s*null,%s*(%a+)')
+	if flag == "false" or (flag ~= "true" and unsupported[cc]) then
+		status = 1
+	else
 		region = cc
 		status = 2
 		finish_region_test(region, regex, old_region, old_regex)
-	else
-		status = 1
 	end
 	return region
 end

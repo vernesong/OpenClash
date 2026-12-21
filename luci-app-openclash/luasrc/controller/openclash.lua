@@ -1830,15 +1830,6 @@ function process_status(name)
 	return result ~= nil and result ~= "" and not result:match("^%s*$")
 end
 
--- Liveness of a start-log session: every LOG_* line refreshes the file's mtime, so a
--- viewer that only tails the file can tell a running run from a settled one by age.
-local START_LOG_IDLE = 10
-
-local function start_log_live(logfile)
-	local stat = fs.stat(logfile)
-	return stat ~= nil and (stat.size or 0) > 0 and os.time() - (stat.mtime or 0) < START_LOG_IDLE
-end
-
 -- One definition of "an updater or the restart it triggers is still running": every
 -- updater keeps a PID file in the job registry until it exits, and the restart runs as
 -- the init script. The watcher defines it as a shell function, the Lua side calls it once.
@@ -1851,14 +1842,6 @@ local OP_RUNNING_DEF =
 -- write the log.
 local function start_log_op_running()
 	return SYS.call(OP_RUNNING_DEF .. "op_running") == 0
-end
-
--- start_log_busy answers whether an operation can still write the file. A download can
--- stay silent for minutes (curl prints nothing while it transfers), and a tail-only
--- viewer would take that quiet stretch for the end of the run, dropping every line of
--- the update and restart that follow.
-local function start_log_busy(logfile)
-	return start_log_live(logfile) or start_log_op_running()
 end
 
 -- grep patterns for the script a viewer asked to follow; the bracket around the first
@@ -1997,16 +1980,13 @@ function action_start()
 	-- disk; any other name is the script that caller just started to follow
 	local script = (HTTP.formvalue("script") or ""):gsub("[^%w_.%-]", "")
 	local patterns = (script ~= "" and script ~= "view") and liveness_patterns(script) or nil
-	-- a viewer that just started an operation must not replay a finished session; keep
-	-- young files (the new run may already have written its first line). EventSource
-	-- repeats the whole URL on every reconnect, so a session that can still receive lines
-	-- must not be wiped here: the replay is skipped by line id and the tail survives
-	if fresh then
-		local first = (fs.readfile(logfile) or ""):match("^([^\n]*)")
-		local ts = first and start_log_time(first)
-		if ts and os.time() - ts > 10 and not start_log_busy(logfile) then
-			fs.writefile(logfile, "")
-		end
+	-- a viewer that just started an operation must not replay a finished session: a run
+	-- that is not live cannot own the file, even when its last line is still inside the
+	-- settle window. EventSource repeats the whole URL on every reconnect, so a running
+	-- operation's file must not be wiped here: its replay is skipped by line id and the
+	-- tail survives
+	if fresh and not start_log_op_running() then
+		fs.writefile(logfile, "")
 	end
 
 	local cmd
@@ -2070,7 +2050,7 @@ function action_start()
 	else
 		-- the log is append-only and several scripts write it: a page-load probe shows it
 		-- only while a start script runs, otherwise it replays output from earlier runs
-		if HTTP.formvalue("probe") == "1" and not start_log_busy(logfile) then
+		if HTTP.formvalue("probe") == "1" and not start_log_op_running() then
 			if sse then
 				sse_frame(nil, "done", "{}")
 			else
