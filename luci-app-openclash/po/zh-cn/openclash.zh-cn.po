@@ -704,6 +704,9 @@ msgstr "XUDP 支持"
 msgid "obfs-mode"
 msgstr "传输协议"
 
+msgid "v6 only, must match the server; v6 psk must be 12 to 255 bytes"
+msgstr "仅 v6 可用，需与服务端一致；v6 的 psk 长度须为 12 到 255 字节"
+
 msgid "obfs-hosts"
 msgstr "混淆参数（HOST）"
 
@@ -1021,6 +1024,12 @@ msgstr "自定义模板地址"
 
 msgid "Custom Template"
 msgstr "自定义模板"
+
+msgid "Default Template"
+msgstr "默认模板"
+
+msgid "Leave this field blank to use subconverter's default configuration"
+msgstr "留空则使用默认配置"
 
 msgid "Emoji"
 msgstr "添加 Emoji"
@@ -1511,8 +1520,8 @@ msgstr "下载失败..."
 msgid "Failed to get version information, please try again later..."
 msgstr "获取版本信息失败，请稍后再试..."
 
-msgid "OpenClash has not been updated, stop continuing!"
-msgstr "OpenClash 没有更新，停止继续操作！"
+msgid "OpenClash is already up to date; update skipped"
+msgstr "OpenClash 已是最新版本，跳过更新"
 
 msgid "Core Version Check Error, Please Try Again Later..."
 msgstr "内核最新版本检测失败，请稍后再试..."
@@ -1844,11 +1853,17 @@ msgstr "重置 OpenClash 防火墙规则..."
 msgid "Manually Reload Firewall Rules..."
 msgstr "重置 OpenClash 防火墙规则..."
 
+msgid "Switching DNS Hijack Mode..."
+msgstr "正在切换 DNS 劫持模式..."
+
 msgid "OpenClash Now Disabled, Need Start From Luci Page, Exit..."
 msgstr "OpenClash 目前处于未启用状态，请从插件页面启动本插件，脚本退出..."
 
 msgid "Log Size Limit, Clean Up All Log Records..."
 msgstr "因日志大小限制，清理所有日志内容..."
+
+msgid "Setting Firewall For Missing Rules..."
+msgstr "检测到防火墙规则缺失，重置插件防火墙规则..."
 
 msgid "Setting Firewall For Rules Order..."
 msgstr "检测到防火墙规则顺序有误，修改插件防火墙规则..."
@@ -2819,11 +2834,11 @@ msgstr "配置文件下载成功，使用内核测试是否有错误..."
 msgid "configuration file"
 msgstr "配置文件"
 
-msgid "test failed"
-msgstr "测试失败"
+msgid "test failed..."
+msgstr "测试失败..."
 
-msgid "test is successful"
-msgstr "测试成功"
+msgid "test is successful..."
+msgstr "测试成功..."
 
 msgid "Config File Tested Failed, Please Check The Log Infos!"
 msgstr "配置文件测试失败，请查看《内核日志》排查失败原因！"
@@ -2858,8 +2873,8 @@ msgstr "更换延迟计算方式，通过去除握手等额外开销来降低延
 msgid "If the download fails, try setting the CDN in Overwrite Settings - General Settings - GitHub Address Proxy Options"
 msgstr "如果下载失败，您可以尝试在覆写设置 - 常规设置 -  GitHub 地址代理中设置 CDN"
 
-msgid "Used for Downloading Subscriptions, Defaults to"
-msgstr "用于下载订阅时指定 UA，默认为"
+msgid "Subscription download User-Agent. Default:"
+msgstr "订阅下载 User-Agent，默认："
 
 msgid "Set Proxies Address Skip: Bypass"
 msgstr "绕过代理服务器地址设置：跳过"
@@ -2885,8 +2900,8 @@ msgstr "遵循规则"
 msgid "Whether or not The Connection to the DNS Server Follow the Rules in Config"
 msgstr "与 DNS 服务器的连接是否遵循配置文件中的规则"
 
-msgid "To Use in Fake-IP Mode, Please Switch The Dns Redirect Mode To Firewall Forwarding"
-msgstr "要在 Fake-IP 模式下使用，请将 Dns 重定向模式切换为防火墙转发模式"
+msgid "In Fake-IP Mode, DNS Queries of Direct Devices Must Bypass The Core And Proxied Devices Must Go Through It"
+msgstr "Fake-IP 模式下，直连设备的 DNS 查询不得经过内核，代理设备的 DNS 查询必须经过内核"
 
 msgid "Skip Proxy Address"
 msgstr "绕过服务器地址"
@@ -2973,10 +2988,10 @@ msgid "For Avoiding Proxies Server Resolve Loop..."
 msgstr "以避免代理服务器解析回环..."
 
 msgid "Downloading URL"
-msgstr "订阅的下载链接为"
+msgstr "的下载链接为"
 
 msgid "Downloading User-Agent"
-msgstr "订阅的 User-Agent 为"
+msgstr "的 User-Agent 为"
 
 msgid "Option"
 msgstr "选项"
@@ -3272,7 +3287,7 @@ msgstr "保存订阅"
 msgid "Config enabled"
 msgstr "配置已启用"
 
-msgid "Kernel service is not running"
+msgid "Core service is not running"
 msgstr "内核服务未运行"
 
 msgid "Program starting..."
@@ -3496,9 +3511,6 @@ msgstr "选择的配置文件无效"
 
 msgid "Failed to load the interface, please refresh the page and try again"
 msgstr "界面加载失败，请刷新页面后重试"
-
-msgid "New version available"
-msgstr "发现新版本"
 
 msgid "RAW"
 msgstr "直链"
@@ -3755,6 +3767,36 @@ msgstr "跳过不安全的覆写命令"
 msgid "Processing Overwrite Module"
 msgstr "执行覆写模块"
 
+msgid "Subscription Overwrite Config Download Failed..."
+msgstr "订阅配置下载失败..."
+
+msgid "Subscription Overwrite Config Parse Failed..."
+msgstr "订阅配置解析失败..."
+
+msgid "No DNS Or Hosts In Subscription Overwrite Config..."
+msgstr "订阅配置中没有 DNS 或 hosts 字段..."
+
+msgid "Subscription Overwrite Module Name Invalid..."
+msgstr "订阅专属覆写模块名称无效..."
+
+msgid "Subscription Overwrite Module Save Failed..."
+msgstr "订阅专属覆写模块保存失败..."
+
+msgid "Subscription Overwrite Module Updated..."
+msgstr "订阅专属覆写模块已更新..."
+
+msgid "Subscription Overwrite Module No Change, Stop Updating..."
+msgstr "订阅专属覆写模块未变化，停止更新..."
+
+msgid "Subscription Overwrite Module Sync Failed..."
+msgstr "订阅专属覆写模块同步失败..."
+
+msgid "Start Downloading Subscription Overwrite Module"
+msgstr "开始下载订阅专属覆写模块"
+
+msgid "Subscription Overwrite Module"
+msgstr "订阅专属覆写模块"
+
 msgid "Load Overwrite Script"
 msgstr "加载覆写命令"
 
@@ -3806,8 +3848,8 @@ msgstr "暗色主题"
 msgid "Set Subscription Info URL"
 msgstr "设置订阅信息来源地址"
 
-msgid "Enter URLs, one per line, use #name=example end for specifing display name"
-msgstr "输入订阅信息来源地址，多个地址请每行一个，在最后可以使用 #name=example 指定名字"
+msgid "Enter URLs, one per line, use #name=example and &ua=example at the end to set the display name and User-Agent"
+msgstr "输入订阅信息来源地址，多个地址请每行一个，在最后可以使用 #name=example 指定名字、&ua=example 指定 User-Agent"
 
 msgid "Set to Default"
 msgstr "设为默认"
@@ -3890,7 +3932,7 @@ msgstr "登录中..."
 msgid "Logout..."
 msgstr "退出中..."
 
-msgid "Checkin..."
+msgid "Check-in..."
 msgstr "签到中..."
 
 msgid "oixCloud Login Failed"
@@ -3911,8 +3953,8 @@ msgstr "退出账号"
 msgid "Account Login"
 msgstr "账号登录"
 
-msgid "Simple & trustworthy"
-msgstr "简单 & 值得信赖"
+msgid "Simple and trustworthy"
+msgstr "简单可靠"
 
 msgid "Cross-platform Support"
 msgstr "丰富的第三方应用兼容性"
@@ -3962,26 +4004,20 @@ msgstr "登录失败"
 msgid "email or passwd is wrong"
 msgstr "邮箱或密码错误"
 
-msgid "oixCloud Checkin Failed! Please Check And Try Again..."
-msgstr "oixCloud 签到失败，请稍后再试！"
+msgid "oixCloud check-in failed, please try again later"
+msgstr "oixCloud 签到失败，请稍后再试"
 
-msgid "Account Email Address"
-msgstr "账号地址"
+msgid "Account email"
+msgstr "账号邮箱"
 
 msgid "Account Password"
 msgstr "账号密码"
 
-msgid "Checkin Multiple"
-msgstr "签到倍数"
-
 msgid "Node Filter"
 msgstr "节点筛选"
 
-msgid "Open the oixCloud website to choose the nodes delivered to OpenClash"
-msgstr "前往 oixCloud 网站选择下发给 OpenClash 的节点"
-
-msgid "oixCloud configuration and nodes are ready"
-msgstr "oixCloud 配置与节点已加载"
+msgid "Review the recommended nodes for your plan on the oixCloud website"
+msgstr "在 oixCloud 网站查看套餐的智能优选节点"
 
 msgid "Loading managed nodes..."
 msgstr "正在加载托管节点..."
@@ -4031,14 +4067,17 @@ msgstr "无法保存订阅，请检查存储空间和写入权限，已保留原
 msgid "Subscription update failed; existing configuration was kept"
 msgstr "订阅更新失败，已保留原配置"
 
-msgid "Unable to update the oixCloud core"
-msgstr "无法更新 oixCloud 内核，请检查网络与内核架构设置"
-
-msgid "Unable to select the OpenClash account"
-msgstr "无法切换到 OpenClash 对应的账户令牌，请稍后重试"
-
 msgid "Installing oixCloud core and restarting..."
 msgstr "正在安装 oixCloud 内核并重启..."
+
+msgid "Starting the oixCloud core (%d s)"
+msgstr "正在启动 oixCloud 内核（%d 秒）"
+
+msgid "Waiting for Google sign-in..."
+msgstr "等待 Google 登录..."
+
+msgid "Signed in; the oixCloud core is still starting, please wait"
+msgstr "已登录，oixCloud 内核仍在启动，请稍候"
 
 msgid "Usage Help"
 msgstr "使用帮助"
@@ -4076,11 +4115,20 @@ msgstr "我的问题是："
 msgid "Copied!"
 msgstr "已复制！"
 
+msgid "oixCloud check-in succeeded:"
+msgstr "oixCloud 签到成功："
+
+msgid "oixCloud check-in failed:"
+msgstr "oixCloud 签到失败："
+
 msgid "oixCloud Checkin Successful, Result:"
 msgstr "oixCloud 签到成功，结果："
 
 msgid "oixCloud Checkin Failed, Result:"
 msgstr "oixCloud 签到失败，结果："
+
+msgid "oixCloud Checkin Failed! Please Check And Try Again..."
+msgstr "oixCloud 签到失败，请稍后再试！"
 
 msgid "Checking backend version..."
 msgstr "正在检测后端版本..."
@@ -4104,7 +4152,7 @@ msgid "Token Login"
 msgstr "Token 登录"
 
 msgid "Please enter your oixCloud token"
-msgstr "请输入您的 oixCloud Token"
+msgstr "请输入 oixCloud Token"
 
 msgid "Show Password"
 msgstr "显示密码"
@@ -4133,31 +4181,31 @@ msgstr "请输入密码"
 msgid "Please enter a valid token"
 msgstr "请输入有效的 Token"
 
-msgid "Checkin"
+msgid "Check-in"
 msgstr "试试手气"
 
-msgid "Auto Checkin"
+msgid "Auto check-in"
 msgstr "自动签到"
 
-msgid "Auto check-in for traffic rewards and penalties"
-msgstr "自动签到来获取流量奖励（惩罚）"
+msgid "Auto check-in for traffic rewards"
+msgstr "自动签到，领取流量奖励"
 
-msgid "Multiple Must Be a Positive Integer and No More Than 100"
-msgstr "倍数必须是正整数且不大于 100"
+msgid "Check-in multiple must be a whole number up to 100"
+msgstr "签到倍数需为不超过 100 的整数"
 
-msgid "Checkin Interval"
-msgstr "签到间隔"
+msgid "Check-in interval must be between 1 and 720 hours"
+msgstr "签到间隔需在 1–720 小时之间"
 
-msgid "Hours"
-msgstr "小时"
+msgid "Check-in interval (hours):"
+msgstr "签到间隔（小时）："
 
-msgid "Checkin interval must be between 1 and 720"
-msgstr "签到间隔必须为 1 到 720 小时之间的整数"
+msgid "Check-in multiple:"
+msgstr "签到倍数："
 
-msgid "Checkin settings saved"
+msgid "Check-in settings saved"
 msgstr "签到设置已保存"
 
-msgid "Failed to save checkin settings, please try again"
+msgid "Failed to save check-in settings, please try again"
 msgstr "签到设置保存失败，请重试"
 
 msgid "Network request failed, please check your connection and try again"
@@ -4184,7 +4232,7 @@ msgstr "oixCloud 登录失败："
 msgid "oixCloud Logout Failed:"
 msgstr "oixCloud 退出失败："
 
-msgid "Checkin Failed:"
+msgid "Check-in failed:"
 msgstr "签到失败："
 
 msgid "Fetching data..."
@@ -4427,8 +4475,8 @@ msgstr "快捷键"
 msgid "How to add a config"
 msgstr "如何添加配置"
 
-msgid "Click this area to pick a YAML file, or drop one onto it"
-msgstr "点击此区域选择 YAML 文件，或拖入文件"
+msgid "Click this area to pick a config file, or drop one onto it"
+msgstr "点击此区域选择配置文件，或拖入文件"
 
 msgid "Save the config"
 msgstr "保存配置"
@@ -4622,8 +4670,8 @@ msgstr "内核占用的内存和 CPU"
 msgid "which release line to follow, the default is fine"
 msgstr "跟哪条发布分支，默认就行"
 
-msgid "an existing YAML file, copied in as it is"
-msgstr "已有的 YAML 文件，原样复制导入"
+msgid "an existing config file, copied in as it is"
+msgstr "已有的配置文件，原样复制导入"
 
 msgid "content written manually, or uploaded from a txt or conf file"
 msgstr "手动编写内容，或上传 txt/conf 文件"
@@ -4715,8 +4763,8 @@ msgstr "窗口分两步：选择来源，然后确认详情"
 msgid "Select the txt or conf file to upload here:"
 msgstr "在这里选择要上传的 txt/conf 文件："
 
-msgid "Choosing the file reads it and jumps to the details step"
-msgstr "选择文件后会读取内容并跳转到详情步骤"
+msgid "Choosing the file reads it; click Next to review the details"
+msgstr "选择文件后会读取内容，点击「下一步」查看详情"
 
 msgid "Paste the module link here:"
 msgstr "在这里粘贴模块链接："
@@ -4775,8 +4823,8 @@ msgstr "“下一步”会切换到该标签页"
 msgid "No dashboard installed: install one in Plugin Settings → Dashboard Settings"
 msgstr "尚未安装面板：在“插件设置 → 面板设置”中安装"
 
-msgid "Only some providers need these two boxes"
-msgstr "仅部分服务商需要这两项"
+msgid "Optional settings for special cases"
+msgstr "特殊情况的可选设置"
 
 msgid "Paste the provider link, one per line"
 msgstr "粘贴服务商链接，每行一个"
@@ -5108,8 +5156,8 @@ msgstr "为该配置指定其它订阅链接"
 msgid "steps through the config files and previews each one"
 msgstr "逐个切换配置并预览"
 
-msgid "A plain YAML file shows only its name and the last modified time"
-msgstr "普通 YAML 文件仅显示名称与最后修改时间"
+msgid "A plain config file shows only its name and the last modified time"
+msgstr "普通配置文件仅显示名称与最后修改时间"
 
 msgid "Empty until the first config is added"
 msgstr "添加首个配置前，此区域为空"
@@ -5120,8 +5168,8 @@ msgstr "添加配置后，此处显示订阅信息栏：名称、修改时间、
 msgid "Prev / Next"
 msgstr "上一个 / 下一个"
 
-msgid "Covers the OpenClash setup first, then the other sections of this page"
-msgstr "先介绍 OpenClash 的启用步骤，再说明本页其它区域"
+msgid "Three steps get OpenClash running; the rest of this page is optional"
+msgstr "三步即可启用，页面其余部分按需查看"
 
 msgid "installs or updates the core"
 msgstr "安装或更新内核"
@@ -5411,8 +5459,8 @@ msgstr "内核文件解压到 /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "备份文件用于恢复此前的设置"
 
-msgid "Advanced Subscription Options"
-msgstr "订阅高级选项"
+msgid "OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected."
+msgstr "OpenClash 模块原样保存。Clash 链接提取 dns/hosts 并生成带 #!NAME 的 YAML 模块；Surge、Stash、Shadowrocket、Loon 模块转换为 [YAML]。可用 #name、#ua 指定名称与下载 UA；无效内容会被拒绝。"
 
 msgid "Switch and enable"
 msgstr "切换并启用"
@@ -5495,6 +5543,9 @@ msgstr "暗色"
 msgid "Auto"
 msgstr "自动"
 
+msgid "Dedicated modules are managed by the subscription; name, type and link cannot be modified"
+msgstr "专属模块由订阅管理，名称、类型和链接不可修改"
+
 msgid "Light Mode"
 msgstr "亮色模式"
 
@@ -5576,9 +5627,6 @@ msgstr "已恢复自动识别"
 msgid "Camera"
 msgstr "摄像头"
 
-msgid "Click to set name and icon"
-msgstr "点击设置名称与图标"
-
 msgid "Connections"
 msgstr "连接数"
 
@@ -5614,6 +5662,12 @@ msgstr "全部直连"
 
 msgid "Download Rate"
 msgstr "下载速率"
+
+msgid "Ensure DNS queries of direct devices bypass the core"
+msgstr "请确保直连设备的 DNS 查询不经过内核"
+
+msgid "Ensure DNS queries of proxy devices go through the core"
+msgstr "请确保代理设备的 DNS 查询经过内核"
 
 msgid "Using access control in Fake-IP mode requires DNS hijack set to Firewall Forwarding"
 msgstr "Fake-IP 模式下使用访问控制需要将 DNS 劫持方式切换为防火墙转发"
@@ -5723,18 +5777,6 @@ msgstr "新设备默认继承的策略"
 msgid "Saved; applies at the next start"
 msgstr "已保存，下次启动后生效"
 
-msgid "All devices default to proxy"
-msgstr "所有设备默认代理"
-
-msgid "All devices default to direct"
-msgstr "所有设备默认直连"
-
-msgid "Current default is proxy mode"
-msgstr "当前为默认代理模式"
-
-msgid "Current default is direct mode"
-msgstr "当前为默认直连模式"
-
 msgid "Note: routing switches close existing connections"
 msgstr "注意：分流切换时会关闭旧连接"
 
@@ -5842,3 +5884,303 @@ msgstr "恢复将覆盖现有 OpenClash 文件和设置，是否继续？"
 
 msgid "For a manually created Access Token, bind the current token to a non-primary subscription URL in Access Token Management on the website, then edit the node filter for that URL"
 msgstr "使用手动创建的 Access Token 时，请先到网页「Access Token 管理」将当前 Token 绑定到非主订阅地址，再编辑该地址的节点筛选"
+
+msgid "Sign in with Google"
+msgstr "使用 Google 登录"
+
+msgid "Complete Google sign-in in the pop-up window"
+msgstr "请在弹出窗口中完成 Google 登录"
+
+msgid "Allow pop-up windows for this page to sign in with Google"
+msgstr "请允许此页面打开弹出窗口以使用 Google 登录"
+
+msgid "This browser does not support Google sign-in"
+msgstr "当前浏览器不支持 Google 登录"
+
+msgid "Unable to start Google sign-in"
+msgstr "无法发起 Google 登录"
+
+msgid "Only oixCloud accounts can sign in with Google"
+msgstr "仅支持已注册 oixCloud 的账号"
+
+msgid "Open the oixCloud website to choose the nodes delivered to OpenClash"
+msgstr "前往 oixCloud 网站选择下发给 OpenClash 的节点"
+
+msgid "Click to set name and icon"
+msgstr "点击设置名称与图标"
+
+msgid "Current default is proxy mode"
+msgstr "当前默认是代理模式"
+
+msgid "All devices default to proxy"
+msgstr "所有设备默认走代理"
+
+msgid "Current default is direct mode"
+msgstr "当前默认是直连模式"
+
+msgid "All devices default to direct"
+msgstr "所有设备默认走直连"
+
+msgid "New version available"
+msgstr "发现新版本"
+
+msgid "Google sign-in is only available when OpenClash is opened from a local network address"
+msgstr "仅在通过局域网地址访问 OpenClash 时可使用 Google 登录"
+
+msgid "Google sign-in timed out, please try again"
+msgstr "Google 登录已超时，请重试"
+
+msgid "Google sign-in expired or could not be verified, please try again"
+msgstr "Google 登录已过期或无法验证，请重试"
+
+msgid "System Hosts"
+msgstr "系统 Hosts"
+
+msgid "Write The Entries Below To The System /etc/hosts While OpenClash Is Running"
+msgstr "在 OpenClash 运行期间将下列条目写入系统 /etc/hosts"
+
+msgid "One IP Domain Pair Per Line, Invalid Lines Are Ignored"
+msgstr "每行一条「IP 域名」记录，非法行会被忽略"
+
+msgid "Unable to open the page"
+msgstr "无法打开页面"
+
+msgid "Allow pop-up windows for this page"
+msgstr "请允许本页面打开弹出窗口"
+
+msgid "The oixCloud core is not installed or too old; install it from the Core settings and try again"
+msgstr "oixCloud 内核未安装或版本过旧，请在内核设置中安装"
+
+msgid "Sign-in token is invalid or expired, please sign in again"
+msgstr "登录令牌无效或已过期，请重新登录"
+
+msgid "Needs The oixCloud Core, Please Install It First"
+msgstr "需要 oixCloud 内核，请先安装"
+
+msgid "Downloading Through The Core..."
+msgstr "正在通过内核下载..."
+
+msgid "Needs An oixCloud Sign-In, Nothing Was Updated"
+msgstr "需要登录 oixCloud，未更新任何内容"
+
+msgid "Copy Module"
+msgstr "复制模块"
+
+msgid "Copy failed"
+msgstr "复制失败"
+
+msgid "Click Next without a file to create a blank module with a comment skeleton"
+msgstr "不选择文件直接点「下一步」会创建带注释骨架的空白模块"
+
+msgid "br_netfilter: Set bridge-nf-call-iptables To 0 For TPROXY, Enable It Per Bridge If That Bridge Needs iptables: ip link set dev <bridge> type bridge nf_call_iptables 1"
+msgstr "br_netfilter：已将 bridge-nf-call-iptables 置为 0 以保证 TPROXY 生效；若某个网桥仍需网桥层 iptables，请单独开启：ip link set dev <bridge> type bridge nf_call_iptables 1"
+
+msgid "br_netfilter: Can't Set bridge-nf-call-iptables To 0, TPROXY For Bridge Traffic May Fail, Run: sysctl -w net.bridge.bridge-nf-call-iptables=0 And Restart The Plugin"
+msgstr "br_netfilter：无法将 bridge-nf-call-iptables 置为 0，网桥流量的 TPROXY 可能失效，请执行 sysctl -w net.bridge.bridge-nf-call-iptables=0 后重启插件"
+
+msgid "br_netfilter: Set bridge-nf-call-ip6tables To 0 For IPv6 TPROXY, Enable It Per Bridge If That Bridge Needs ip6tables: ip link set dev <bridge> type bridge nf_call_ip6tables 1"
+msgstr "br_netfilter：已将 bridge-nf-call-ip6tables 置为 0 以保证 IPv6 TPROXY 生效；若某个网桥仍需网桥层 ip6tables，请单独开启：ip link set dev <bridge> type bridge nf_call_ip6tables 1"
+
+msgid "br_netfilter: Can't Set bridge-nf-call-ip6tables To 0, IPv6 TPROXY For Bridge Traffic May Fail, Run: sysctl -w net.bridge.bridge-nf-call-ip6tables=0 And Restart The Plugin"
+msgstr "br_netfilter：无法将 bridge-nf-call-ip6tables 置为 0，网桥流量的 IPv6 TPROXY 可能失效，请执行 sysctl -w net.bridge.bridge-nf-call-ip6tables=0 后重启插件"
+
+msgid "oixCloud configuration is active and nodes are reachable"
+msgstr "oixCloud 配置已启用，节点连通正常"
+
+msgid "Checking node connectivity..."
+msgstr "正在检查节点连通性..."
+
+msgid "Configuration is active, but node connectivity checks did not pass; check network diagnostics or select another node"
+msgstr "配置已启用，但节点连通性检查未通过，请检查网络诊断或选择其他节点"
+
+msgid "Configuration is active and another node is reachable; the selected node did not pass the connectivity check"
+msgstr "配置已启用，其他节点可连通，但当前所选节点未通过连通性检查"
+
+msgid "Configuration was saved, but OpenClash could not start"
+msgstr "配置已保存，但 OpenClash 未能启动"
+
+msgid "Configuration was saved, but activation failed: %s"
+msgstr "配置已保存，但启用失败：%s"
+
+msgid "check the device clock and time synchronization"
+msgstr "请检查路由器时间和时间同步服务"
+
+msgid "the request was refused by the server"
+msgstr "服务器拒绝了请求，请检查网络诊断或联系支持"
+
+msgid "cannot resolve the oixCloud panel address"
+msgstr "无法解析 oixCloud 服务地址，请检查 DNS"
+
+msgid "cannot establish a secure connection; check the device clock and network"
+msgstr "无法建立安全连接，请检查路由器时间和网络"
+
+msgid "cannot reach the oixCloud panel"
+msgstr "无法连接 oixCloud 服务，请检查网络"
+
+msgid "cannot use the local proxy; check proxy authentication and settings"
+msgstr "无法使用本机代理，请检查代理认证和设置"
+
+msgid "timed out reaching the oixCloud panel"
+msgstr "连接 oixCloud 服务超时，请检查网络或稍后重试"
+
+msgid "the oixCloud panel failed to answer"
+msgstr "oixCloud 服务响应异常，请稍后重试"
+
+msgid "too many requests, try again later"
+msgstr "请求过于频繁，请稍后重试"
+
+msgid "rate limited"
+msgstr "请求受到限流，请稍后重试"
+
+msgid "Signed in, but subscription update failed: %s"
+msgstr "已登录，但订阅更新失败：%s"
+
+msgid "Sign-in changed; please retry the subscription update"
+msgstr "登录状态已变更，请重新更新订阅"
+
+msgid "Update subscription"
+msgstr "更新订阅"
+
+msgid "Subscription update failed:"
+msgstr "订阅更新失败："
+
+msgid "Unable to save sign-in; check router storage and try again"
+msgstr "无法保存登录状态，请检查路由器存储空间后重试"
+
+msgid "Configuration was saved, but settings could not be saved; check router storage and try again"
+msgstr "配置文件已保存，但设置保存失败，请检查路由器存储空间后重试"
+
+msgid "Subscription was saved; the active configuration was kept"
+msgstr "订阅已保存，当前使用的配置保持不变"
+
+msgid "A file with this name already exists"
+msgstr "已存在同名文件"
+
+msgid "After you sign in, OpenClash sends oixCloud a randomly generated identity for this device so the website can list it separately and manage it."
+msgstr "登录后，OpenClash 会向 oixCloud 发送为这台设备随机生成的身份标识，用于在网站上单独列出这台设备并进行管理。"
+
+msgid "the oixCloud panel did not accept this device for this sign-in; sign in again"
+msgstr "oixCloud 未接受这台路由器的本次登录，请重新登录"
+
+msgid "the oixCloud panel did not accept this device; try again later"
+msgstr "oixCloud 未接受这台路由器，请稍后重试"
+
+msgid "the device enrollment was refused; update the client and try again"
+msgstr "设备登记被拒绝，请更新插件和内核后重试"
+
+msgid "Pin to top"
+msgstr "置顶"
+
+msgid "Unpin"
+msgstr "取消置顶"
+
+msgid "Installs or updates the plugin and the core"
+msgstr "安装或更新插件与内核"
+
+msgid "The mode decides how domains are resolved, pick one of the two"
+msgstr "决定域名如何解析，两种模式任选其一"
+
+msgid "The mode decides how traffic enters the core, pick one of the three"
+msgstr "决定流量如何进入内核，三种方式任选其一"
+
+msgid "Update the plugin or the core from this window"
+msgstr "在这个窗口里更新插件或内核"
+
+msgid "Check toolbar"
+msgstr "检查工具栏"
+
+msgid "After you sign in, OpenClash generates a random device identifier and sends it to oixCloud so the site can list and manage your subscribed devices"
+msgstr "登录后，OpenClash 会生成并向 oixCloud 发送设备的随机标识，用于在网站上列出订阅设备并进行管理"
+
+msgid "Switch plan"
+msgstr "切换套餐"
+
+msgid "Connection plan"
+msgstr "连接套餐"
+
+msgid "Activate the selected oixCloud configuration and restart OpenClash?"
+msgstr "启用所选套餐的 oixCloud 配置并重启 OpenClash？"
+
+msgid "Personal plan"
+msgstr "个人套餐"
+
+msgid "My usage"
+msgstr "我的用量"
+
+msgid "This month"
+msgstr "本月"
+
+msgid "Update the oixCloud core to use team plans"
+msgstr "使用团队套餐请先更新 oixCloud 内核"
+
+msgid "Invalid connection plan"
+msgstr "连接套餐无效"
+
+msgid "Shared data exhausted"
+msgstr "共享流量已用尽"
+
+msgid "Seat limit exceeded"
+msgstr "超出席位上限"
+
+msgid "Team plan ended"
+msgstr "团队套餐已结束"
+
+msgid "No available routes"
+msgstr "无可用线路"
+
+msgid "Could not confirm the selected plan. Refresh the page and check your plan"
+msgstr "无法确认所选套餐，请刷新页面并核对当前套餐"
+
+msgid "Signed in. Subscription update and node connectivity have not been confirmed"
+msgstr "已登录，尚未确认订阅更新结果和节点连通性"
+
+msgid "Configuration saved. Node connectivity has not been confirmed"
+msgstr "配置已保存，尚未确认节点连通性"
+
+msgid "Paused"
+msgstr "已暂停"
+
+msgid "Dedicated Module"
+msgstr "专属模块"
+
+msgid "Dedicated"
+msgstr "专属"
+
+msgid "One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash"
+msgstr "每行一个 HTTP(S) 链接，例如 https://example.com/mod#name=名称&ua=Clash"
+
+msgid "Subscription Overwrite Config Download Failed, Trying to Download Without Agent..."
+msgstr "订阅配置下载失败，尝试不使用代理直连下载..."
+
+msgid "Subscription Overwrite Config Unavailable, Creating Blank Module..."
+msgstr "订阅配置不可用，已创建空白模块..."
+
+msgid "Subscription Overwrite URL Invalid, Skipped..."
+msgstr "订阅覆写链接格式无效，已跳过..."
+
+msgid "Subscription Overwrite Module Content Invalid..."
+msgstr "订阅专属覆写模块内容无效..."
+
+msgid "Invalid overwrite module content"
+msgstr "覆写模块内容无效"
+
+msgid "Subscribe URL cannot be empty"
+msgstr "订阅链接不能为空"
+
+msgid "Failed to save downloaded file"
+msgstr "保存下载的文件失败"
+
+msgid "Restore settings from a full backup or a backup excluding cores"
+msgstr "请使用完整备份或不含内核的备份恢复设置"
+
+msgid "Format: one User-Agent, or multiple client identifiers separated by spaces (combined UA); auto uses all preset UAs combined"
+msgstr "格式：单个 User-Agent，或以空格分隔的多个客户端标识（组合 UA）；auto 使用全部预置 UA 的组合值"
+
+msgid "Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA."
+msgstr "自动模式先合并全部预置 UA，再逐项尝试；预设或自定义使用固定 UA。"
+
+msgid "extracts Clash dns/hosts or converts Surge, Stash, Shadowrocket, and Loon modules"
+msgstr "提取 Clash 的 dns/hosts，或转换 Surge、Stash、Shadowrocket、Loon 模块"
+
+msgid "Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules."
+msgstr "支持 OpenClash 模块与 Clash 配置（dns/hosts），并转换 Surge、Stash、Shadowrocket、Loon 模块。"

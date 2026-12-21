@@ -54,7 +54,7 @@ INSTALL_DNS="223.5.5.5 119.29.29.29 1.1.1.1"
 RESOLV_MANAGED=0
 RESOLV_EXISTED=0
 RESOLV_WRITTEN=""
-BASE_DEPS="bash ip-full ruby ruby-yaml unzip kmod-tun ruby-psych ruby-pstore"
+BASE_DEPS="ip-full ruby ruby-yaml unzip kmod-tun ruby-psych ruby-pstore"
 FIREWALL_DEPS=""
 PKG_INDEX_UPDATED=0
 STAGE=0
@@ -689,7 +689,7 @@ installed_plugin_version() {
 		apk list luci-app-openclash 2>/dev/null | grep '\[installed\]' | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1
 	else
 		rm -f /var/lock/opkg.lock 2>/dev/null
-		opkg status luci-app-openclash 2>/dev/null | grep 'Version' | awk -F 'Version: ' '{ print $2 }' | head -n 1 | sed 's/-r[0-9]*$//'
+		opkg status luci-app-openclash 2>/dev/null | grep 'Version' | awk -F 'Version: ' '{ print $2 }' | head -n 1 | sed -E 's/-r?[0-9]+$//'
 	fi
 }
 

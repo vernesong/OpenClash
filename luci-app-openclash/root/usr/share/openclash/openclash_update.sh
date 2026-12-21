@@ -1,27 +1,16 @@
-#!/bin/bash
+#!/bin/sh
 . /usr/share/openclash/log.sh
 . /usr/share/openclash/uci.sh
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/openclash_ps.sh
 
-set_lock() {
-   exec 878>"/tmp/lock/openclash_update.lock" 2>/dev/null
-   flock -x 878 2>/dev/null
-}
-
-del_lock() {
-   flock -u 878 2>/dev/null
-   rm -rf "/tmp/lock/openclash_update.lock" 2>/dev/null
-}
-
 early_exit() {
-   dec_job_counter_and_restart "0"
-   del_lock
+   job_done 0
    exit "${1:-0}"
 }
 
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_update.lock"
 
 RELEASE_BRANCH=$(uci_get_config "release_branch" || echo "master")
 
@@ -68,7 +57,8 @@ run_with_timeout() {
    shift
    "$@" &
    local _pid=$!
-   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends
+   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
+   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -78,7 +68,7 @@ run_with_timeout() {
    local _watchdog=$!
    wait $_pid 2>/dev/null
    local _ret=$?
-   kill $_watchdog 2>/dev/null
+   kill -9 $_watchdog 2>/dev/null
    wait $_watchdog 2>/dev/null
    return $_ret
 }
@@ -178,7 +168,8 @@ else
 fi
 
 if [ "$PLUGIN_DIRECT" -eq 1 ]; then
-   # Direct download URL (historical version / downgrade) — skip version compare
+   # Direct download URL (historical version / downgrade); skip when the URL's
+   # target version is already installed, including queued duplicate requests.
    if [ "$PKG_TYPE" = "opkg" ]; then
       DOWNLOAD_URL="$3"
       DOWNLOAD_PATH="/tmp/openclash.ipk"
@@ -187,11 +178,17 @@ if [ "$PLUGIN_DIRECT" -eq 1 ]; then
       DOWNLOAD_PATH="/tmp/openclash.apk"
    fi
    LAST_VER=$(echo "$DOWNLOAD_URL" | grep -oE 'luci-app-openclash[_-][0-9]+(\.[0-9]+)*' | head -1 | sed 's/^luci-app-openclash[_-]//')
+   installed_ver=$(printf '%s' "$OP_CV" | sed -E 's/-r?[0-9]+$//')
+   target_ver=$(printf '%s' "$LAST_VER" | sed -E 's/-r?[0-9]+$//')
+   if [ -n "$target_ver" ] && [ -n "$installed_ver" ] && [ "$installed_ver" = "$target_ver" ]; then
+      LOG_TIP "OpenClash is already up to date; update skipped"
+      early_exit
+   fi
    LOG_TIP "Start downloading【OpenClash - v$LAST_VER】..."
 elif [ -n "$OP_CV" ] && [ -n "$OP_LV" ] && version_compare "$OP_CV" "$OP_LV" && [ -n "$PLUGIN_LATEST" ]; then
    LOG_TIP "Start downloading【OpenClash - v$LAST_VER】..."
    if [ "$github_address_mod" != "0" ]; then
-      if [ "$github_address_mod" == "https://cdn.jsdelivr.net/" ] || [ "$github_address_mod" == "https://fastly.jsdelivr.net/" ] || [ "$github_address_mod" == "https://testingcf.jsdelivr.net/" ]; then
+      if [ "$github_address_mod" = "https://cdn.jsdelivr.net/" ] || [ "$github_address_mod" = "https://fastly.jsdelivr.net/" ] || [ "$github_address_mod" = "https://testingcf.jsdelivr.net/" ]; then
          if [ "$PKG_TYPE" = "opkg" ]; then
             DOWNLOAD_URL="${github_address_mod}gh/vernesong/OpenClash@package/${RELEASE_BRANCH}/luci-app-openclash_${LAST_VER}_all.ipk"
             DOWNLOAD_PATH="/tmp/openclash.ipk"
@@ -221,7 +218,7 @@ else
    if [ -z "$PLUGIN_LATEST" ] || [ -z "$OP_CV" ] || [ -z "$OP_LV" ]; then
       LOG_ERROR "Failed to get version information, please try again later..."
    else
-      LOG_TIP "OpenClash has not been updated, stop continuing!"
+      LOG_TIP "OpenClash is already up to date; update skipped"
    fi
    early_exit
 fi
@@ -299,25 +296,13 @@ else
    PKG_TYPE="opkg"
 fi
 
-UPDATE_LOCK="/tmp/lock/openclash_update_install.lock"
-mkdir -p /tmp/lock
-
-set_update_lock() {
-   exec 879>"$UPDATE_LOCK" 2>/dev/null
-   flock -n 879 2>/dev/null
-}
-
-del_update_lock() {
-   flock -u 879 2>/dev/null
-   rm -rf "$UPDATE_LOCK" 2>/dev/null
-}
-
-if ! set_update_lock; then
+# count the install phase as its own job; the main releases its slot once the
+# service is confirmed running
+job_start
+if ! job_lock "/tmp/lock/openclash_update_install.lock" -n; then
    echo "Update process is already running, exiting..."
    exit 1
 fi
-
-trap 'del_update_lock; exit' INT TERM EXIT
 
 check_install_success()
 {
@@ -325,7 +310,7 @@ check_install_success()
    local current_version=""
 
    if [ "$PKG_TYPE" = "opkg" ]; then
-      current_version=$(rm -f /var/lock/opkg.lock && opkg status luci-app-openclash 2>/dev/null |grep 'Version' |awk -F 'Version: ' '{print $2}' 2>/dev/null)
+      current_version=$(rm -f /var/lock/opkg.lock && opkg status luci-app-openclash 2>/dev/null |grep 'Version' |awk -F 'Version: ' '{print $2}' 2>/dev/null | sed -E 's/-r?[0-9]+$//')
    else
       current_version=$(apk list luci-app-openclash 2>/dev/null |grep "installed" | grep -oE '[0-9]+(\.[0-9]+)*' | head -1 2>/dev/null)
    fi
@@ -360,7 +345,8 @@ run_with_timeout() {
    shift
    "$@" &
    local _pid=$!
-   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends
+   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
+   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -370,7 +356,7 @@ run_with_timeout() {
    local _watchdog=$!
    wait $_pid 2>/dev/null
    local _ret=$?
-   kill $_watchdog 2>/dev/null
+   kill -9 $_watchdog 2>/dev/null
    wait $_watchdog 2>/dev/null
    return $_ret
 }
@@ -522,8 +508,7 @@ if [ "$(uci -q get openclash.config.enable)" = "1" ]; then
       restart_flag=1
    fi
 fi
-dec_job_counter_and_restart "$restart_flag"
-del_update_lock
+job_done "$restart_flag"
 EOF
    chmod 4755 /tmp/openclash_update.sh
 
@@ -559,8 +544,7 @@ EOF
    if [ "$service_started" = false ]; then
       LOG_ERROR "Failed to start update service after 3 attempts, please check and try again later..."
    fi
+   job_done 0
 
    (sleep 15; rm -f /tmp/openclash_update.sh) &
 fi
-
-del_lock

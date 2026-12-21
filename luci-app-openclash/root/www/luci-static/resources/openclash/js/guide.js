@@ -65,14 +65,18 @@ var Guide = {
             target: null,
             wide: true,
             body: function () {
-                return '<svg class="guide-cover" viewBox="0 0 320 84" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><rect class="cv-bg" x="0.5" y="0.5" width="319" height="83" rx="12"/><circle class="cv-ring" cx="64" cy="42" r="25"/><path class="cv-check" d="M50 42.5 l9 9 l18 -21"/><rect class="cv-line" x="112" y="20" width="132" height="8" rx="4"/><rect class="cv-line cv-faint" x="112" y="38" width="106" height="8" rx="4"/><rect class="cv-line cv-faint" x="112" y="56" width="78" height="8" rx="4"/><path class="cv-spark" d="M262 22 l0 10 M257 27 l10 0"/><path class="cv-spark" d="M290 50 l0 8 M286 54 l8 0"/><circle class="cv-dot" cx="252" cy="56" r="3"/><circle class="cv-dot cv-faint" cx="270" cy="66" r="3"/></svg>'
-                    + '<p><%:Covers the OpenClash setup first, then the other sections of this page%></p>'
-                    + '<ul>'
+                return '<p><%:Three steps get OpenClash running; the rest of this page is optional%></p>'
+                    + '<ol class="guide-steps">'
                     + '<li><b><%:Check Update%></b><span class="guide-sep"></span><%:installs or updates the core%></li>'
                     + '<li><b><%:Add a config file%></b><span class="guide-sep"></span><%:uploads a config file or a subscription%></li>'
                     + '<li><b><%:Start OpenClash%></b><span class="guide-sep"></span><%:turns the plugin on%></li>'
-                    + '</ul>'
-                    + '<p class="guide-info"><%:The buttons below or the arrow keys step through the guide; Esc closes it%></p>';
+                    + '</ol>'
+                    + '<label class="guide-pref">'
+                    + '<span class="guide-pref-main"><b><%:Open this guide automatically when the core is missing%></b>'
+                    + '<small><%:The guide can be reopened with the “Quick Start” button at the bottom right%></small></span>'
+                    + '<input type="checkbox" id="guide-autostart" onchange="Guide.setAutostart(this.checked)">'
+                    + '<i class="guide-switch" aria-hidden="true"></i>'
+                    + '</label>';
             }
         },
         {
@@ -85,8 +89,7 @@ var Guide = {
             entry: 'update',
             done: function (s) { return s.core === true; },
             body: function () {
-                return '<p><%:Checks for updates and opens this window%></p>'
-                    + '<p class="guide-tip"><%:“Open and continue” opens this window and starts the matching guide%></p>'
+                return '<p><%:Installs or updates the plugin and the core%></p>'
                     + '<p class="guide-info" id="guide-arch"></p>';
             }
         },
@@ -125,8 +128,7 @@ var Guide = {
             done: function (s) { return s.configs.length > 0; },
             body: function () {
                 return '<p><%:A config contains the proxies, groups and rules; OpenClash needs one to run%><span class="guide-tag req"><%:Required%></span></p>'
-                    + '<p class="guide-tip"><%:Upload a config file, or add a subscription link%></p>'
-                    + '<p class="guide-tip"><%:“Open and continue” opens this window and starts the matching guide%></p>';
+                    + '<p class="guide-tip"><%:Upload a config file, or add a subscription link%></p>';
             }
         },
         {
@@ -172,7 +174,7 @@ var Guide = {
                     + '<li><b><%:Specify URL%></b><span class="guide-sep"></span><%:points the config at another subscription link%></li>'
                     + '<li><b><%:Prev / Next%></b><span class="guide-sep"></span><%:steps through the config files and previews each one%></li>'
                     + '</ul>'
-                    + '<p class="guide-info"><%:A plain YAML file shows only its name and the last modified time%></p>';
+                    + '<p class="guide-info"><%:A plain config file shows only its name and the last modified time%></p>';
             }
         },
         {
@@ -185,9 +187,7 @@ var Guide = {
             priority: 4,
             done: function (s) { return s.running; },
             body: function () {
-                return '<p><%:Turns the plugin on%></p>'
-                    + '<p><b><%:Start%></b><span class="guide-sep"></span><%:starts and stops the plugin%><span class="guide-tag req"><%:Required%></span></p>'
-                    + '<p class="guide-info"><%:The first start may download missing GEO data and external rule sets; the network must be reachable%></p>'
+                return '<p><%:The first start may download missing GEO data and external rule sets; the network must be reachable%><span class="guide-tag req"><%:Required%></span></p>'
                     + '<p class="guide-tip"><%:Restart OpenClash after changing a config or an overwrite module%></p>'
                     + '<p class="guide-note" id="guide-run-state"></p>';
             }
@@ -209,8 +209,7 @@ var Guide = {
                     + '<li><b><%:Config Subscribe%></b><span class="guide-sep"></span><%:builds a subscription and refreshes it%></li>'
                     + '<li><b><%:Config Manage%></b><span class="guide-sep"></span><%:uploads, renames, downloads or removes config files%></li>'
                     + '<li><b><%:Server Logs%></b><span class="guide-sep"></span><%:core log, plugin log, debug log%></li>'
-                    + '</ul>'
-                    + '<p class="guide-info"><%:Arrow keys step through the guide; Esc closes it%></p>';
+                    + '</ul>';
             }
         },
         {
@@ -235,8 +234,7 @@ var Guide = {
             entry: 'overwrite',
             body: function () {
                 return '<p><%:An overwrite module overrides the plugin and config file options%></p>'
-                    + '<p class="guide-info"><%:OpenClash rebuilds the running config on every start; direct edits can be lost%></p>'
-                    + '<p class="guide-tip"><%:“Open and continue” opens this window and starts the matching guide%></p>';
+                    + '<p class="guide-info"><%:OpenClash rebuilds the running config on every start; direct edits can be lost%></p>';
             }
         },
         {
@@ -247,12 +245,13 @@ var Guide = {
             body: function () {
                 // the names of the two modes depend on the build, so they are read from the page
                 var m = Guide.dnsModes();
-                return '<p><%:DNS mode in use:%> <b>' + (m.active || '--') + '</b></p>'
+                return '<p><%:The mode decides how domains are resolved, pick one of the two%></p>'
                     + '<ul>'
                     + '<li><b>' + m.fake + '</b><span class="guide-sep"></span>(<%:cloud icon%>) <%:fake address; the real address resolves after the rules match%><span class="guide-tag rec"><%:Recommended%></span></li>'
                     + '<li><b>' + m.redir + '</b><span class="guide-sep"></span>(<%:desktop icon%>) <%:uses real addresses, for local services%></li>'
                     + '</ul>'
-                    + '<p class="guide-info"><%:Switching restarts OpenClash%></p>';
+                    + '<p class="guide-info"><%:Switching restarts OpenClash%></p>'
+                    + '<p class="guide-note" id="guide-dns-state"></p>';
             }
         },
         {
@@ -263,13 +262,14 @@ var Guide = {
             body: function () {
                 // the button texts come from the page, some builds rename the first one
                 var m = Guide.runModeLabels();
-                return '<p><%:Traffic takeover method in use:%> <b>' + (m.active || '--') + '</b></p>'
+                return '<p><%:The mode decides how traffic enters the core, pick one of the three%></p>'
                     + '<ul>'
                     + '<li><b>' + m.normal + '</b><span class="guide-sep"></span><%:redirect mode, TCP and UDP%></li>'
                     + '<li><b>' + m.tun + '</b><span class="guide-sep"></span><%:virtual network card, TCP and UDP%></li>'
                     + '<li><b>' + m.mix + '</b><span class="guide-sep"></span><%:TUN plus redirect%><span class="guide-tag rec"><%:Recommended%></span></li>'
                     + '</ul>'
-                    + '<p class="guide-info"><%:TUN and Mix require the TUN kernel module%></p>';
+                    + '<p class="guide-info"><%:TUN and Mix require the TUN kernel module%></p>'
+                    + '<p class="guide-note" id="guide-runmode-state"></p>';
             }
         },
         {
@@ -369,7 +369,7 @@ var Guide = {
         },
         {
             key: 'mytoolbar',
-            title: '<%:Access Check%>',
+            title: '<%:Check toolbar%>',
             target: '.myip-toolbar',
             place: 'bottom',
             body: function () {
@@ -401,16 +401,11 @@ var Guide = {
             title: '<%:Done%>',
             target: null,
             body: function () {
-                return '<svg class="guide-cover" viewBox="0 0 320 84" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><rect class="cv-bg" x="0.5" y="0.5" width="319" height="83" rx="12"/><circle class="cv-ring" cx="96" cy="42" r="24"/><path class="cv-check" d="M85 42.5 l8 8 l16 -18"/><path class="cv-wave" d="M150 60 l10 -14 l9 9 l12 -20 l9 11 l8 -6"/><path class="cv-spark" d="M240 26 l0 10 M235 31 l10 0"/><path class="cv-spark" d="M268 46 l0 8 M264 50 l8 0"/><circle class="cv-dot" cx="230" cy="54" r="3"/><circle class="cv-dot cv-faint" cx="248" cy="62" r="3"/></svg>'
-                    + '<p id="guide-summary"></p>'
+                return '<p id="guide-summary"></p>'
                     + '<ul class="guide-receipt" id="guide-receipt"></ul>'
                     + (Guide.mode === 'main'
                         ? '<button type="button" class="btn upload-btn guide-more" onclick="Guide.walkPage()"><%:Continue with the rest of the page%></button>'
-                        : '')
-                    + '<div class="guide-prefs">'
-                    + '<label class="guide-checkbox"><input type="checkbox" id="guide-autostart" onchange="Guide.setAutostart(this.checked)"> <%:Open this guide automatically when the core is missing%></label>'
-                    + '<p class="guide-tip"><%:The guide can be reopened with the “Quick Start” button at the bottom right%></p>'
-                    + '</div>';
+                        : '');
             }
         }
     ],
@@ -426,7 +421,7 @@ var Guide = {
             body: function () {
                 return '<p><%:Two tabs, two input methods:%></p>'
                     + '<ul>'
-                    + '<li><b><%:Upload File%></b><span class="guide-sep"></span><%:an existing YAML file, copied in as it is%></li>'
+                    + '<li><b><%:Upload File%></b><span class="guide-sep"></span><%:an existing config file, copied in as it is%></li>'
                     + '<li><b><%:Subscribe Link%></b><span class="guide-sep"></span><%:a subscription URL from the provider, refreshable later%></li>'
                     + '</ul>';
             }
@@ -438,7 +433,7 @@ var Guide = {
             place: 'bottom',
             tab: 'upload',
             body: function () {
-                return '<p><%:Click this area to pick a YAML file, or drop one onto it%><span class="guide-tag req"><%:Required%></span></p>';
+                return '<p><%:Click this area to pick a config file, or drop one onto it%><span class="guide-tag req"><%:Required%></span></p>';
             }
         },
         {
@@ -469,8 +464,7 @@ var Guide = {
             target: function () { return Guide.inDialog('.config-upload-footer'); },
             place: 'top',
             body: function () {
-                return '<p><%:Cancel discards the input; the blue button adds the config%></p>'
-                    + '<p class="guide-info"><%:After saving, press Switch in the config list to use the config%></p>';
+                return '<p class="guide-info"><%:After saving, press Switch in the config list to use the config%></p>';
             }
         },
         {
@@ -480,8 +474,7 @@ var Guide = {
             place: 'bottom',
             switchTo: 'subscribe',
             body: function () {
-                return '<p><%:The second method: a subscription link from the provider%></p>'
-                    + '<p class="guide-tip"><%:Next switches to this tab%></p>';
+                return '<p><%:The second method: a subscription link from the provider%></p>';
             }
         }
     ],
@@ -506,7 +499,8 @@ var Guide = {
             tab: 'subscribe',
             body: function () {
                 return '<p><%:Some providers answer only a specific client%></p>'
-                    + '<p><b><%:User-Agent%></b><span class="guide-sep"></span><%:select one here, or choose Custom and enter another%><span class="guide-tag opt"><%:Optional%></span></p>';
+                    + '<p><b><%:User-Agent%></b><span class="guide-sep"></span><%:select one here, or choose Custom and enter another%><span class="guide-tag opt"><%:Optional%></span></p>'
+                    + '<p class="guide-tip"><%:Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA.%></p>';
             }
         },
         {
@@ -615,14 +609,15 @@ var Guide = {
             title: '<%:Advanced Options%>',
             target: function () { return Guide.boxOf('#advanced-options-enable'); },
             tab: 'subscribe',
-            holeTo: function () { return Guide.boxList(['#subscribe-headers-add', '#age-encryption-group']); },
+            holeTo: function () { return Guide.boxList(['#subscribe-headers-add', '#age-encryption-group', '#sub-overwrite-options']); },
             place: 'bottom',
             wide: true,
             body: function () {
-                return '<p><%:Only some providers need these two boxes%></p>'
+                return '<p><%:Optional settings for special cases%></p>'
                     + '<ul>'
                     + '<li><b><%:Custom Headers%></b><span class="guide-sep"></span><%:some providers require a certain request header, one row per header%><span class="guide-tag opt"><%:Optional%></span></li>'
                     + '<li><b><%:Age Key Type%></b><span class="guide-sep"></span><%:the secret key stays on this router and decrypts the config; the public key goes to the provider%><span class="guide-tag opt"><%:Optional%></span></li>'
+                    + '<li><b><%:Dedicated Module%></b><span class="guide-sep"></span><%:extracts Clash dns/hosts or converts Surge, Stash, Shadowrocket, and Loon modules%><span class="guide-tag opt"><%:Optional%></span></li>'
                     + '</ul>';
             }
         },
@@ -650,22 +645,6 @@ var Guide = {
     ],
 
     overwriteSteps: [
-        {
-            key: 'header',
-            title: '<%:Window buttons%>',
-            target: '#config-editor-overlay .config-editor-actions',
-            place: 'bottom',
-            wide: true,
-            body: function () {
-                return '<p><%:Three actions:%></p>'
-                    + '<ul>'
-                    + '<li><b><%:Download%></b><span class="guide-sep"></span><%:saves the current content to a file%></li>'
-                    + '<li><b><%:Save%></b><span class="guide-sep"></span><%:writes the module back; restart OpenClash to apply it%><span class="guide-tag req"><%:Required%></span></li>'
-                    + '<li><b><%:Close%></b><span class="guide-sep"></span><%:closes the editor%></li>'
-                    + '</ul>'
-                    + '<p class="guide-info"><%:A Compare button also appears here when a plain config file is edited%></p>';
-            }
-        },
         {
             key: 'warn',
             title: '<%:Read first%>',
@@ -701,8 +680,7 @@ var Guide = {
             place: 'right',
             entry: 'module',
             body: function () {
-                return '<p><%:Creates a module: a small file holding the values that override the config%></p>'
-                    + '<p class="guide-tip"><%:“Open and continue” opens this window and starts the matching guide%></p>';
+                return '<p><%:Creates a module: a small file holding the values that override the config%></p>';
             }
         },
         {
@@ -733,8 +711,8 @@ var Guide = {
             prepare: function () { Guide.ensureAddDialog(); Guide.ensureAddStep('source'); },
             body: function () {
                 return '<p><%:Select the txt or conf file to upload here:%></p>'
-                    + '<p class="guide-info"><%:Choosing the file reads it and jumps to the details step%></p>'
-                    + '<p class="guide-tip"><%:A file with #! info lines fills the name, description and variables automatically%></p>';
+                    + '<p class="guide-tip"><%:A file with #! info lines fills the name, description and variables automatically%></p>'
+                    + '<p class="guide-tip"><%:Click Next without a file to create a blank module with a comment skeleton%></p>';
             }
         },
         {
@@ -746,8 +724,7 @@ var Guide = {
             switchTo: 'moduleSubscribe',
             prepare: function () { Guide.ensureAddDialog(); Guide.ensureAddStep('source'); },
             body: function () {
-                return '<p><%:A module can also be fetched from a URL, keeping several routers on the same settings%></p>'
-                    + '<p class="guide-tip"><%:Next switches to this tab%></p>';
+                return '<p><%:A module can also be fetched from a URL, keeping several routers on the same settings%></p>';
             }
         },
         {
@@ -764,6 +741,7 @@ var Guide = {
             },
             body: function () {
                 return '<p><%:Paste the module link here:%></p>'
+                    + '<p class="guide-tip"><%:Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules.%></p>'
                     + '<p class="guide-tip"><%:Press Next again to continue without the file info%></p>';
             }
         },
@@ -799,8 +777,7 @@ var Guide = {
             place: 'top',
             inAdd: true,
             body: function () {
-                return '<p><%:Add saves the module; Back returns to the source step%></p>'
-                    + '<p class="guide-info"><%:A new module starts off; turn the switch on and restart OpenClash%></p>';
+                return '<p class="guide-info"><%:A new module starts off; turn the switch on and restart OpenClash%></p>';
             }
         },
         {
@@ -816,6 +793,7 @@ var Guide = {
                     + '<li><b>[Overwrite]</b> / <b>[General]</b><span class="guide-sep"></span><%:commands or plugin options, for dynamic cases%></li>'
                     + '<li><b>#!</b><span class="guide-sep"></span><%:optional module info lines read by the add dialog%></li>'
                     + '</ul>'
+                    + '<p class="guide-info"><%:A Compare button also appears here when a plain config file is edited%></p>'
                     + '<p class="guide-careful"><%:YAML indentation matters; an extra space can stop the core from starting%></p>';
             }
         },
@@ -826,23 +804,12 @@ var Guide = {
             place: 'top',
             wide: true,
             body: function () {
-                return '<p><%:The left side reports the state: ready, saving, saved or failed%></p>'
-                    + '<p class="guide-tip"><%:F11 toggles fullscreen, Escape leaves it, Ctrl + wheel zooms, the bottom right corner resizes%></p>';
+                return '<p class="guide-tip"><%:F11 toggles fullscreen, Escape leaves it, Ctrl + wheel zooms, the bottom right corner resizes%></p>';
             }
         }
     ],
 
     updateSteps: [
-        {
-            key: 'header',
-            title: '<%:Window buttons%>',
-            target: '.select-popup-header .config-editor-actions',
-            place: 'bottom',
-            wide: true,
-            body: function () {
-                return '<p><%:Refresh the version list and the mirror latency, ✕ closes the window%></p>';
-            }
-        },
         {
             key: 'param',
             title: '<%:What to install%>',
@@ -912,8 +879,7 @@ var Guide = {
             target: '.select-popup-status-bar',
             place: 'top',
             body: function () {
-                return '<p><%:The left side shows what the download is doing%></p>'
-                    + '<p class="guide-info"><%:Keep the window open while it downloads, the overview page log reports the result%></p>';
+                return '<p class="guide-info"><%:Keep the window open while it downloads, the overview page log reports the result%></p>';
             }
         }
     ],
@@ -1658,6 +1624,18 @@ var Guide = {
         return true;
     },
 
+    // a press on the progress bar goes to the mark it stands for, counted on the same filtered list
+    // the bar is built from; the direction only picks the slide animation, the rest of the walk is
+    // the state machine next and prev drive
+    jump: function (i) {
+        i = parseInt(i, 10);
+        var active = this.activeSteps();
+        if (isNaN(i) || i < 0 || i >= active.length) return false;
+        var target = this.groupSteps().indexOf(active[i]);
+        this.pinnedStep = true;
+        return this.show(target, (target < this.step) ? -1 : 1);
+    },
+
     prev: function () {
         this.pinnedStep = true;
         if (this.step === 0 && this.group === 'subscribe') {
@@ -1720,21 +1698,21 @@ var Guide = {
         var inDialog = (this.group !== 'main');
         var step = steps[this.step];
         var pop = document.getElementById('guide-pop');
-        var dots = '';
         var segments = '';
         var done = this.doneMap();
         // a step that hides itself is left out of the counter as well
         var active = this.activeSteps();
         var pos = active.indexOf(step);
-        // the marks in the footer carry the done state of the overview steps, the bar under the title
-        // only walks the order they are listed in
+        // the bar over the title is the only progress UI: it walks the same filtered list as the
+        // counter, every mark jumps on a press (the tooltip names the step) and carries the done state
+        // of the overview steps
         for (var i = 0; i < active.length; i++) {
             var isDone = inDialog ? (i < pos) : !!done[active[i].key];
-            dots += '<i' + (i === pos ? ' class="on"' : (isDone ? ' class="done"' : '')) + '></i>';
-            segments += '<i class="' + ((i < pos) ? 'done' : ((i === pos) ? 'on' : '')) + '"></i>';
+            var label = ocEscapeHtml(String((i + 1) + '. ' + (typeof active[i].title === 'function' ? active[i].title() : active[i].title)));
+            segments += '<button type="button" class="' + ((i < pos) ? 'done' : ((i === pos) ? 'on' : '')) + '"'
+                + ' title="' + label + '" aria-label="' + label + '"' + (i === pos ? ' aria-current="step"' : '')
+                + ' data-step="' + i + '" onclick="Guide.jump(this.getAttribute(\'data-step\'))"></button>';
         }
-        // the marks keep their full size on the wide callout, only a very long tour tightens them
-        var density = (active.length > 32) ? ' tiny' : ((active.length > 24) ? ' dense' : '');
         // a step that still has to open its window keeps "continue" even as the last one, a tab switch is "Next"
         var openWin = !!(step.entry && !this.entryVisible(step.entry));
         var switchTab = !!(step.switchTo && !this.tabActive(step.switchTo));
@@ -1749,17 +1727,22 @@ var Guide = {
         var nextTip = openWin ? '<%:Open this window and carry on%>'
             : (last ? (inDialog ? '<%:Close this window and go back to the guide%>' : '<%:End the guide, the settings all stay as they are%>') : '<%:Continue with the next step%>');
         pop.className = 'guide-pop' + (step.wide ? ' wide' : '') + (inDialog ? ' dialog' : '')
-            // a long tour needs the room for its step marks, so the callout widens for it
-            + ((active.length > 10) ? ' wide-dots' : '');
+            // a long tour needs the room for its many marks, so the callout widens for it
+            + ((active.length > 10) ? ' long-tour' : '');
         var section = this.sectionInfo();
         var html = '<div class="guide-arrow"></div>'
-            + '<div class="guide-progress">' + segments + '</div>'
-            + '<div class="guide-pop-head"><span class="guide-pop-title">' + (typeof step.title === 'function' ? step.title() : step.title) + '</span>'
-            + '<span class="guide-pop-step">' + (section.text ? '<span class="guide-pop-section ' + section.cls + '">' + section.text + '</span>' : '')
-            + '<span class="guide-pop-count">' + (pos + 1) + ' / ' + active.length + '</span></span></div>'
-            + '<div class="guide-pop-body">' + step.body() + '<p class="guide-wait oc-hidden" id="guide-wait"></p></div>'
+            // a group of a single step has nowhere to jump, so it carries no bar at all
+            + ((active.length > 1) ? '<div class="guide-progress">' + segments + '</div>' : '')
+            + '<div class="guide-pop-head">'
+            + '<span class="guide-pop-title">' + (typeof step.title === 'function' ? step.title() : step.title) + '</span>'
+            // the group and the position sit together at the right edge, both drawn as badges
+            + '<span class="guide-pop-meta">'
+            + (section.text ? '<span class="guide-pop-section ' + section.cls + '">' + section.text + '</span>' : '')
+            + '<span class="guide-pop-count">' + (pos + 1) + ' / ' + active.length + '</span>'
+            + '</span>'
+            + '</div>'
+            + '<div class="guide-pop-body">' + this.glueTags(step.body()) + '<p class="guide-wait oc-hidden" id="guide-wait"></p></div>'
             + '<div class="guide-pop-foot">'
-            + '<div class="guide-dots' + density + '" role="img" aria-label="' + '<%:Step%>' + ' ' + (pos + 1) + ' / ' + active.length + '">' + dots + '</div>'
             + '<div class="guide-actions">'
             + '<button type="button" class="btn cancel-btn guide-skip" title="' + skipTip + '" onclick="Guide.' + (inDialog ? 'leaveGroup(true, true)' : 'close()') + '">'
             + (inDialog ? '<%:Skip Section%>' : '<%:Skip Tour%>') + '</button>'
@@ -1786,7 +1769,6 @@ var Guide = {
         var newBody = pop.querySelector('.guide-pop-body');
         if (keepScroll && newBody) newBody.scrollTop = keepScroll;
         this.fitFooter(pop);
-        this.scrollDots();
         this.renderDynamic();
         this.focusCallout();
         this.announce();
@@ -1981,7 +1963,6 @@ var Guide = {
             this.setBodyMax(pop.querySelector('.guide-pop-body'), 0);
             var arrow = pop.querySelector('.guide-arrow');
             if (arrow) arrow.style.display = 'none';
-            this.scrollDots();
             return;
         }
         document.getElementById('guide-tour').classList.remove('full-dim');
@@ -2015,7 +1996,6 @@ var Guide = {
         if (still && (this.sheetHeight || pop.style.top)) {
             // the text itself can still have grown since the placement (a live note, a wait hint)
             if (!this.sheetHeight) this.clampPop(pop, vw, vh);
-            this.scrollDots();
             return;
         }
         // a bubble next to the target is preferred, the bottom sheet is only for a narrow screen or
@@ -2094,26 +2074,12 @@ var Guide = {
             pop.style.top = '';
             pop.style.left = '';
             if (arrowEl) arrowEl.style.display = 'none';
-            this.scrollDots();
             return;
         }
         var place = step.place || 'bottom';
         this.placePop(pop, place, r, pw, ph, vw, vh, gap);
         // the text area can still grow after the placement (a live note, a wait hint), so the box is pulled inside
         this.clampPop(pop, vw, vh);
-        this.scrollDots();
-    },
-
-    // the callout can be narrower than the tour is long, so the row scrolls to the mark of the current step
-    scrollDots: function () {
-        var pop = document.getElementById('guide-pop');
-        if (!pop) return;
-        var row = pop.querySelector('.guide-dots');
-        var mark = pop.querySelector('.guide-dots i.on');
-        if (!row || !mark || row.scrollWidth <= row.clientWidth) return;
-        var inside = mark.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
-        var want = Math.max(0, Math.round(inside - (row.clientWidth - mark.offsetWidth) / 2));
-        if (Math.abs(row.scrollLeft - want) > 1) row.scrollLeft = want;
     },
 
     placeOrder: function (want) {
@@ -2341,22 +2307,39 @@ var Guide = {
         if (node && node.innerHTML !== html) node.innerHTML = html;
     },
 
+    // a trailing tag must not start a line on its own: the run of copy in front of it is wrapped in a
+    // nowrap span, so a narrow callout drops the tag together with the words it belongs to. The run is
+    // capped at 8 characters, a longer phrase would not fit a phone line anyway
+    glueTags: function (html) {
+        return String(html).replace(/([^<>]{1,8})(<span class="guide-tag[^"]*">[^<]*<\/span>)/g, '<span class="tag-keep">$1$2</span>');
+    },
+
     renderDynamic: function () {
         var s = this.state;
         var arch = document.getElementById('guide-arch');
         if (arch) {
             var value = (s.update && s.update.corever && s.update.corever !== '0') ? s.update.corever : '<%:Not Set%>';
-            this.setHtml(arch, '<%:Detected architecture%>: <code>' + value + '</code>');
+            this.setHtml(arch, '<%:Detected architecture%><span class="guide-sep"></span><code>' + value + '</code>');
         }
         var runState = document.getElementById('guide-run-state');
         if (runState) {
-            this.setHtml(runState, '<%:Current state%>: ' + (s.running
+            this.setHtml(runState, '<%:Current state%><span class="guide-sep"></span>' + (s.running
                 ? '<b style="color:var(--success-color)"><%:Running%></b>'
                 : '<b style="color:var(--error-color)"><%:Not Running%></b>'));
         }
         var note = document.getElementById('guide-config-note');
         if (note) {
-            this.setHtml(note, s.current ? ('<%:Current config%>: <code>' + s.current + '</code>') : '<%:No config selected yet%>');
+            this.setHtml(note, s.current ? ('<%:Current config%><span class="guide-sep"></span><code>' + s.current + '</code>') : '<%:No config selected yet%>');
+        }
+        // the two mode steps keep their current value at the end of the copy, the way the start step
+        // reports the run state, so the lead of every step stays a statement of purpose
+        var dnsState = document.getElementById('guide-dns-state');
+        if (dnsState) {
+            this.setHtml(dnsState, '<%:DNS Mode%><span class="guide-sep"></span><b>' + (this.dnsModes().active || '--') + '</b>');
+        }
+        var runModeState = document.getElementById('guide-runmode-state');
+        if (runModeState) {
+            this.setHtml(runModeState, '<%:Running Mode%><span class="guide-sep"></span><b>' + (this.runModeLabels().active || '--') + '</b>');
         }
         var summary = document.getElementById('guide-summary');
         if (summary) {
@@ -2441,6 +2424,9 @@ var Guide = {
                 var active = document.activeElement;
                 if (!active || active.tagName !== 'BUTTON') Guide.next();
             } else if (e.keyCode === 37) Guide.prev();
+            // Home and End reach the ends of the tour the bar shows, the same way a press on it jumps
+            else if (e.keyCode === 36) Guide.jump(0);
+            else if (e.keyCode === 35) Guide.jump(Guide.activeSteps().length - 1);
         });
     }
 };

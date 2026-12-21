@@ -5,45 +5,30 @@ require "luci.util"
 require "luci.sys"
 local uci = require("luci.model.uci").cursor()
 local fs = require "luci.openclash"
-local json = require "luci.jsonc"
 
 local function oix_checkin()
-	local info, path, checkin
 	local token = fs.uci_get_config("config", "oix_token")
-	local enable = fs.uci_get_config("config", "oix_checkin") or 0
-	local interval = fs.uci_get_config("config", "oix_checkin_interval") or 1
-	local multiple = fs.uci_get_config("config", "oix_checkin_multiple") or 1
-	path = "/tmp/oix_checkin"
-	if token and enable == "1" then
-		checkin = string.format("curl -sL -m 20 --proto '=https' --proto-redir '=https' -H 'User-Agent: OpenClash for oixCloud' -H 'X-oixCloud-Client: openclash' -H 'Content-Type: application/json' -H 'Authorization: Bearer %s' -d '{\"multiple\":\"%s\"}' -X POST https://oix-api.dler.io/api/v1/checkin -o %s", token, multiple, path)
-		if fs.readfile(path) == "" or not fs.readfile(path) then
-			luci.sys.exec(checkin)
-		else
-			if (os.time() - fs.mtime(path) > interval*3600+1) then
-				fs.unlink(path)
-				luci.sys.exec(checkin)
-			else
-				os.exit(0)
-			end
-		end
-		if fs.readfile(path) == "" or not fs.readfile(path) then
-			fs.writefile(path, " ")
-		end
-		info = fs.readfile(path)
-		if info then
-			info = json.parse(info)
-		end
-		if info and info.ret == 200 then
-			luci.sys.exec(string.format('echo "%s [Info] oixCloud Checkin Successful, Result:【%s】" >> /tmp/openclash.log', os.date("%Y-%m-%d %H:%M:%S"), info.data.checkin))
-		else
-			if info and info.msg then
-				luci.sys.exec(string.format('echo "%s [Info] oixCloud Checkin Failed, Result:【%s】" >> /tmp/openclash.log', os.date("%Y-%m-%d %H:%M:%S"), info.msg))
-			else
-				luci.sys.exec(string.format('echo "%s [Info] oixCloud Checkin Failed! Please Check And Try Again..." >> /tmp/openclash.log', os.date("%Y-%m-%d %H:%M:%S")))
-			end
-		end
+	if not token or fs.uci_get_config("config", "oix_checkin") ~= "1" then return end
+	local path = "/tmp/oix_checkin"
+	local interval = tonumber(fs.uci_get_config("config", "oix_checkin_interval")) or 1
+	local cached = fs.readfile(path)
+	if cached and cached ~= "" and os.time() - (fs.mtime(path) or 0) <= interval * 3600 + 1 then return end
+
+	local multiple = tonumber(fs.uci_get_config("config", "oix_checkin_multiple")) or 1
+	local reply = fs.oix_cli("checkin", {token = token, multiple = math.floor(multiple)})
+	uci:load("openclash")
+	if uci:get("openclash", "config", "oix_token") ~= token then return end
+
+	-- Only the timestamp is used to schedule another attempt.
+	fs.writefile(path, "1")
+	local now = os.date("%Y-%m-%d %H:%M:%S")
+	if reply and not reply.error and reply.checkin then
+		fs.unlink("/tmp/oix_info")
+		fs.append_log(now .. " [Info] oixCloud Checkin Successful")
+	else
+		if reply and reply.error and reply.code == "auth" then fs.unlink("/tmp/oix_info") end
+		fs.append_log(now .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")
 	end
-	os.exit(0)
 end
 
 oix_checkin()

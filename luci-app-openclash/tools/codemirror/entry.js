@@ -1,9 +1,6 @@
 // ============================================================
 // CodeMirror 6 Bundle — OpenClash
-// Build (three files, from tools/codemirror):
-//   npx esbuild entry.js --bundle --format=iife --global-name=CM6 --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/cm6.min.js --legal-comments=none --loader:.css=text
-//   npx esbuild entry-md-render.js --bundle --format=iife --global-name=OCMarkdown --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/md-render.min.js --legal-comments=none --loader:.css=text
-//   npx esbuild entry-lint-worker.js --bundle --format=iife --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/lint-worker.min.js --legal-comments=none
+// Build (three files, from tools/codemirror): node build.mjs
 // ============================================================
 
 // ---- Core ----
@@ -322,7 +319,7 @@ const mihomoSnippets = [
     snippetCompletion("- name: \"#{1}\"\n  type: http\n  server: \"#{2}\"\n  port: #{3}\n  # username: \"\"\n  # password: \"\"\n  # tls: true\n  # skip-cert-verify: true\n#{}", {
         label: "http-template", type: "snippet", detail: "HTTP node"
     }),
-    snippetCompletion("- name: \"#{1}\"\n  type: snell\n  server: \"#{2}\"\n  port: #{3}\n  psk: \"#{4}\"\n  version: #{5}\n  # udp: true\n  # obfs-opts:\n  #   mode: http\n  #   host: bing.com\n#{}", {
+    snippetCompletion("- name: \"#{1}\"\n  type: snell\n  server: \"#{2}\"\n  port: #{3}\n  psk: \"#{4}\"\n  version: #{5}\n  # udp: true\n  # reuse: false\n  # mode: default # v6 only: default / unshaped / unsafe-raw\n  # obfs-opts:\n  #   mode: http\n  #   host: bing.com\n#{}", {
         label: "snell-template", type: "snippet", detail: "Snell node"
     }),
     snippetCompletion("- name: \"#{1}\"\n  type: hysteria\n  server: \"#{2}\"\n  port: #{3}\n  auth-str: \"#{4}\"\n  protocol: udp\n  up: \"#{5}\"\n  down: \"#{6}\"\n  # sni: \"\"\n  # skip-cert-verify: false\n  # alpn:\n  #   - h3\n#{}", {
@@ -436,7 +433,7 @@ const mihomoSnippets = [
     }),
 
     // --- sniffer ---
-    snippetCompletion("sniffer:\n  enable: #{1}\n  override-destination: #{2}\n  sniff:\n    TLS:\n      ports: [443]\n    HTTP:\n      ports: [80, 8080-8880]\n      override-destination: false\n    QUIC:\n      ports: [443]\n  # force-domain:\n  #   - +.v2ex.com\n  # skip-domain:\n  #   - Mijia Cloud\n  # parse-pure-ip: true\n  # force-dns-mapping: true\n#{}", {
+    snippetCompletion("sniffer:\n  enable: #{1}\n  override-destination: #{2}\n  sniff:\n    TLS:\n      ports: [443]\n    HTTP:\n      ports: [80, 8080-8880]\n      override-destination: true\n    QUIC:\n      ports: [443]\n  # force-domain:\n  #   - +.v2ex.com\n  # skip-domain:\n  #   - Mijia Cloud\n  # parse-pure-ip: true\n  # force-dns-mapping: true\n#{}", {
         label: "sniffer", type: "snippet", detail: "Domain sniffing configuration"
     }),
 
@@ -699,6 +696,11 @@ function parseAheadExtension(buffer = 1000, budget = 8, catchup = 45, chunk = 30
         constructor(view) {
             this.view = view
             this.rafId = null
+            // A dispatch during scrolling costs one extra layout pass per frame, which
+            // accumulates into visible text flicker, so it is deferred until scrolling stops.
+            this.scrollAt = 0
+            this.onScroll = () => { this.scrollAt = performance.now() }
+            document.addEventListener('scroll', this.onScroll, true)
             this.schedule()
         }
         update(u) {
@@ -716,6 +718,8 @@ function parseAheadExtension(buffer = 1000, budget = 8, catchup = 45, chunk = 30
         step() {
             var view = this.view
             if (!view) return
+            // Parsing during scrolling competes with rendering, so it waits for the scroll to stop
+            if (performance.now() - this.scrollAt < 120) { this.schedule(); return }
             if (!view.state.field(Language.state, false)) return
             var doc = view.state.doc
             var front = syntaxTree(view.state).length
@@ -733,6 +737,7 @@ function parseAheadExtension(buffer = 1000, budget = 8, catchup = 45, chunk = 30
         }
         destroy() {
             if (this.rafId !== null) cancelAnimationFrame(this.rafId)
+            document.removeEventListener('scroll', this.onScroll, true)
             this.view = null
         }
     })
@@ -745,24 +750,289 @@ function baseExtensions(extra = [], opts = {}) {
         rectangularSelection(), crosshairCursor(),
         bracketMatching(), foldGutter({ placeholderDOM: null }),
         indentOnInput(), history(),
-        highlightSelectionMatches(), EditorView.lineWrapping,
+        highlightSelectionMatches(),
         closeBrackets(),
         cmKeymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, ...closeBracketsKeymap, ...foldKeymap, { key: 'Tab', run: function(v) { return acceptCompletion(v) || indentMore(v) } }]),
+        scrollAnchorFix(),
+        scrollHoldFix(opts.holdRows, opts.freeze !== false),
+        cursorDrawFix(),
         ...extra
     ]
-    if (opts.preload !== false) list.push(parseAheadExtension())
+    // Wrapped rows are measured lazily, so callers that must scroll smoothly keep them unwrapped.
+    if (opts.wrap !== false) list.push(EditorView.lineWrapping)
+    // Off by default: with the whole document in the viewport the built-in highlighter already
+    // parses all of it, so only range-capped editors (merge panes) have anything to pre-parse.
+    if (opts.preload === true) list.push(parseAheadExtension())
     return list
 }
 
-// ============================================================
-// Custom indentation markers
-// Fixes left:2px→6px: @codemirror/view >=~6.29 changed .cm-line
-// padding from "0 2px" to "0 2px 0 6px".
-// The ::before pseudo-element fills the full line height (no gaps)
-// but is capped at one visual row (--oc-lh) so it never bleeds
-// through wrapped text on long lines.
-// ============================================================
+// CodeMirror skips its own anchor compensation on viewport-change frames, which is exactly when
+// lazily measured rows shift everything below them, so those rows jump for one frame.
+function scrollAnchorFix() {
+    var anchorOf = function(view) {
+        var block = view.lineBlockAt(view.viewport.from)
+        return { pos: block.from, top: block.top, scrollTop: view.scrollDOM.scrollTop }
+    }
+    return ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.anchor = anchorOf(view)
+        }
+        update(u) {
+            if (!u.docChanged && !u.viewportChanged && !u.heightChanged && !u.geometryChanged) return
+            // Reading scrollTop flushes the layout that the update just queued, and during a
+            // gesture that cost lands on every frame; the anchor is rebuilt once it settles.
+            if (u.view.__ocScrolling) return
+            var scroll = u.view.scrollDOM
+            if (u.docChanged || Math.abs(scroll.scrollTop - this.anchor.scrollTop) > 1) {
+                this.anchor = anchorOf(u.view)
+                return
+            }
+            var diff = u.view.lineBlockAt(this.anchor.pos).top - this.anchor.top
+            if (Math.abs(diff) > 1) scroll.scrollTop += diff
+            this.anchor = anchorOf(u.view)
+        }
+    })
+}
 
+// build.mjs makes the viewport margin read view.__ocMargin, so a gesture renders ahead and stops
+// re-rendering mid-scroll; the swap between ranges is what paints rows ahead of the offset.
+var ocHoldMargin = 2000
+var ocHoldMax = 120000
+var ocHoldRows = 1300
+var ocWarmSteps = 20
+function ocHoldTarget(view, maxRows) {
+    // contentHeight is the upstream height-map total, so it stays correct while rows above the
+    // viewport are still only estimated; scrollHeight would also fold in the scrollbar padding
+    if (view.__ocTarget) return view.__ocTarget
+    var scroller = view.scrollDOM
+    if (!scroller || !scroller.clientHeight) return 0
+    var docHeight = view.contentHeight
+    var rows = view.state.doc.lines
+    var limit = maxRows || ocHoldRows
+    // A long document (the log viewer reaches 5000 lines) is too expensive to render whole, so
+    // the range is scaled down to that many rows; the editor range covers the rest.
+    if (rows > limit) docHeight = Math.round(docHeight * limit / rows)
+    // Three screens of slack keep a fast gesture inside the rendered range on huge documents.
+    var slack = scroller.clientHeight * 3
+    var target = Math.max(ocHoldMargin, slack, Math.min(ocHoldMax, docHeight))
+    view.__ocTarget = target
+    return target
+}
+function ocHoldViewport(view, hold, maxRows, force) {
+    if (!view || view.destroyed) return
+    var target = hold ? ocHoldTarget(view, maxRows) : 0
+    if (hold && !target) return
+    // Measuring re-lays out every rendered row (270ms for a whole document), so it is skipped
+    // whenever the range already covers the document, or already reaches the scaled target.
+    if (!force && view.__ocMargin) {
+        var whole = view.state.doc.lines <= (maxRows || ocHoldRows)
+        // contentHeight drifts a few percent while rows get measured, so a scaled range within
+        // 5% of the target is kept instead of re-measuring hundreds of rows for it
+        if (whole ? view.__ocMargin * 2 + view.scrollDOM.clientHeight >= view.contentHeight : view.__ocMargin >= target * 0.95) return
+    }
+    view.__ocMargin = target
+    view.__ocDirty = 0
+    // Rendering synchronously keeps the swapped range from landing in the same frame as the
+    // scroll step that follows, which would repaint at the new offset again.
+    if (typeof view.measure === 'function') view.measure()
+    else view.requestMeasure()
+}
+
+// Rendering the whole range in one go stalls the frame before the first gesture (208ms on the
+// log viewer), so it is spread over ~20 frames while the editor sits idle after opening.
+function ocWarmViewport(view, maxRows) {
+    // A gesture already took the range over, and a hidden editor has no size to render against
+    if (view.__ocHold) return
+    if (!view.scrollDOM || !view.scrollDOM.clientHeight) return
+    view.__ocTarget = 0
+    var target = ocHoldTarget(view, maxRows)
+    // No height yet; the first gesture takes the range over once the editor is measured
+    if (!target) return
+    var token = view.__ocWarm = (view.__ocWarm || 0) + 1
+    var step = 0
+    var run = function() {
+        if (!view || view.destroyed || view.__ocWarm !== token) return
+        step++
+        view.__ocMargin = Math.max(ocHoldMargin, Math.round(target * step / ocWarmSteps))
+        view.requestMeasure()
+        if (step < ocWarmSteps) requestAnimationFrame(run)
+        // A fully warmed range is the state a gesture leaves behind, so the gesture itself costs
+        // nothing; rendering it in one go is the 208ms stall that used to land on the first scroll
+        else {
+            view.__ocHold = 1
+            view.__ocDirty = 0
+        }
+    }
+    requestAnimationFrame(run)
+}
+
+// The range is never narrowed once set: shrinking it only moves the same render cost to the next
+// gesture, and that gesture would start from a stale range (the external-ui-url flash). Typing only
+// stands anchor compensation down. Anchor compensation fights a moving offset, so it stays off
+// while scroll events keep arriving.
+var ocScrollWindow = 200
+function scrollHoldFix(maxRows, freeze) {
+    return ViewPlugin.fromClass(class {
+        constructor(view) {
+            var self = this
+            this.view = view
+            this.warm = 0
+            this.scrollTimer = 0
+            this.heightSeen = 0
+            this.selecting = 0
+            this.hold = () => {
+                view.__ocScrolling = 1
+                // readSelectionRange is patched to stand down while this is set: it flushes the
+                // whole page layout on every scroll frame, and a caret cannot move during a drag
+                view.__ocDragging = 1
+                clearTimeout(self.scrollTimer)
+                self.scrollTimer = setTimeout(function() {
+                    view.__ocScrolling = 0
+                    view.__ocDragging = 0
+                }, ocScrollWindow)
+                // The range only has to be rebuilt when the document outgrew it since it was set
+                if (view.__ocHold && !view.__ocDirty) return
+                // Warming is spread over frames and must not keep resizing while scrolling
+                view.__ocWarm = 0
+                clearTimeout(self.warm)
+                // A gesture that starts mid-warm lands on a partial range; the coverage check in
+                // ocHoldViewport decides whether that partial range is already enough
+                ocHoldViewport(view, true, maxRows)
+                // Nothing to grow to yet; the next gesture retries
+                if (!view.__ocMargin) return
+                view.__ocHold = 1
+            }
+            this.release = () => {
+                clearTimeout(self.scrollTimer)
+                view.__ocScrolling = 0
+                view.__ocDragging = 0
+            }
+            this.onPointerDown = e => {
+                if (e.target !== view.scrollDOM) return
+                // Widen before throttling so the initial expand is not skipped; throttling (not a
+                // full freeze) keeps scrolled-to rows rendering instead of leaving blank space.
+                this.hold()
+                if (freeze) view.__ocFreeze = 2
+            }
+            this.onDownText = e => {
+                if (e.target === view.scrollDOM || e.button !== 0) return
+                view.__ocDragging = 0
+                if (freeze) self.selecting = 1
+            }
+            // Wait for pointer movement before throttling measure so plain clicks settle on frame 1
+            this.onMoveText = e => {
+                if (!self.selecting) return
+                self.selecting = 0
+                if (e.buttons & 1) view.__ocFreeze = 2
+            }
+            this.onPointerUp = () => {
+                self.selecting = 0
+                if (!view.__ocFreeze) return
+                view.__ocFreeze = 0
+                view.requestMeasure()
+            }
+            window.addEventListener('pointermove', this.onMoveText, true)
+            window.addEventListener('pointerup', this.onPointerUp, true)
+            window.addEventListener('pointercancel', this.onPointerUp, true)
+            view.scrollDOM.addEventListener('scroll', this.hold, { passive: true })
+            view.scrollDOM.addEventListener('wheel', this.hold, { passive: true })
+            view.scrollDOM.addEventListener('pointerdown', this.onPointerDown, { passive: true })
+            view.dom.addEventListener('pointerdown', this.onDownText, true)
+            view.dom.addEventListener('keydown', this.release, true)
+            // The first hold renders a whole document's worth of rows in one frame (208ms on the
+            // log viewer), so it is paid while the editor sits idle after opening instead.
+            this.warm = setTimeout(function() {
+                self.warm = 0
+                if (!view.destroyed) ocWarmViewport(view, maxRows)
+            }, 600)
+        }
+        update(u) {
+            // CodeMirror reports geometry changes for plain scrolling too, and rebuilding the range
+            // there costs a forced layout on every frame of a drag; only a height change can make
+            // an existing range stop covering the document.
+            if (!u.docChanged && !u.geometryChanged) return
+            var height = this.view.contentHeight
+            var seen = this.heightSeen
+            // Keep the baseline until the 5% threshold is crossed, otherwise small incremental
+            // appends (e.g. live log lines) drift the baseline without ever marking dirty.
+            if (seen && Math.abs(height - seen) < seen * 0.05) return
+            this.heightSeen = height
+            this.view.__ocTarget = 0
+            this.view.__ocDirty = 1
+        }
+        destroy() {
+            clearTimeout(this.warm)
+            clearTimeout(this.scrollTimer)
+            this.view.__ocWarm = 0
+            this.view.__ocHold = 0
+            this.view.__ocTarget = 0
+            this.view.__ocDirty = 0
+            this.view.__ocScrolling = 0
+            this.view.__ocDragging = 0
+            this.view.__ocFreeze = 0
+            this.view.scrollDOM.removeEventListener('scroll', this.hold)
+            this.view.scrollDOM.removeEventListener('wheel', this.hold)
+            this.view.scrollDOM.removeEventListener('pointerdown', this.onPointerDown)
+            window.removeEventListener('pointermove', this.onMoveText, true)
+            window.removeEventListener('pointerup', this.onPointerUp, true)
+            window.removeEventListener('pointercancel', this.onPointerUp, true)
+            this.view.dom.removeEventListener('pointerdown', this.onDownText, true)
+            this.view.dom.removeEventListener('keydown', this.release, true)
+            ocHoldViewport(this.view, false)
+            this.view = null
+        }
+    })
+}
+
+// A height-map correction can scroll the viewport after drawSelection placed its cursor,
+// leaving it a row off, so re-check the cursor once layout settles (unscaled editors only).
+function cursorDrawFix() {
+    return ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.view = view
+            this.raf = 0
+        }
+        update(u) {
+            this.view = u.view
+            if (!u.docChanged && !u.selectionSet) return
+            this.schedule()
+        }
+        schedule() {
+            if (this.raf) return
+            var self = this
+            // CodeMirror measures in a rAF queued by the transaction, so the correction has to
+            // wait for the next frame to see the settled layout.
+            this.raf = requestAnimationFrame(function() {
+                self.raf = requestAnimationFrame(function() {
+                    self.raf = 0
+                    self.apply()
+                })
+            })
+        }
+        apply() {
+            var view = this.view
+            if (!view || view.destroyed || !view.hasFocus || view.scaleX !== 1 || view.scaleY !== 1 || view.textDirection !== 0) return
+            var head = view.state.selection.main.head
+            if (head < view.viewport.from || head > view.viewport.to) return
+            var cursor = view.dom.querySelector('.cm-cursor-primary')
+            var coords = cursor && view.coordsAtPos(head, 1)
+            if (!coords) return
+            var scroller = view.scrollDOM, rect = scroller.getBoundingClientRect()
+            var top = coords.top - (rect.top - scroller.scrollTop)
+            var left = coords.left - (rect.left - scroller.scrollLeft)
+            if (Math.abs(top - parseFloat(cursor.style.top)) > 1) {
+                cursor.style.top = top + 'px'
+                cursor.style.left = left + 'px'
+            }
+        }
+        destroy() {
+            cancelAnimationFrame(this.raf)
+        }
+    })
+}
+
+// Indent guides: the ::before spans the whole row so they stay continuous across blank and
+// wrapped rows. CM6 changed .cm-line padding from 2px to 6px left in ~6.29, hence the 6px offset.
 const ocImBaseTheme = EditorView.baseTheme({
     '.cm-line': { position: 'relative' },
     '.cm-oc-im::before': {
@@ -771,7 +1041,9 @@ const ocImBaseTheme = EditorView.baseTheme({
         top: 0,
         left: '6px',
         right: 0,
-        height: 'var(--oc-lh, 100%)',
+        // 1px of overlap plus full row height keeps the guides a continuous solid line
+        // even when rows are wrapped or the row height lands on a fractional pixel.
+        height: 'calc(100% + 1px)',
         background: 'var(--oc-im)',
         pointerEvents: 'none',
         zIndex: '-1',
@@ -805,14 +1077,24 @@ function indentMarkerExtension({ highlightActiveBlock = true, hideFirstIndent = 
                 this.stepPx = null
                 this.measurePending = false
                 this.cacheStep = 0
-                this.cacheLh = 0
                 this.styleCache = new Map()
+                this.levels = null
+                this.masks = null
+                this.scanned = 0
+                this.scanIw = 0
+                this.scanTs = 0
+                this.prevLvl = 0
+                this.prevOpen = 0
+                this.prevValid = false
+                this.blankStart = -1
+                this.blankOpen = 0
                 this.decorations = this.build(view)
                 this.scheduleMeasure(view)
             }
 
             update(u) {
                 this.view = u.view
+                if (u.docChanged) this.resetScan()
                 var needsRebuild = u.docChanged || u.viewportChanged ||
                     (highlightActiveBlock && u.selectionSet)
                 if (!needsRebuild) {
@@ -825,7 +1107,6 @@ function indentMarkerExtension({ highlightActiveBlock = true, hideFirstIndent = 
                 // decorations must cover the committed viewport in this update cycle;
                 // only the glyph metrics follow the layout, so they are kept between scroll frames
                 var remeasure = u.geometryChanged || this.stepPx === null
-                if (remeasure) this.stepPx = null
                 this.decorations = this.build(u.view)
                 if (remeasure) this.scheduleMeasure(u.view)
             }
@@ -840,59 +1121,109 @@ function indentMarkerExtension({ highlightActiveBlock = true, hideFirstIndent = 
                 return {
                     read: function(view) {
                         var state = view.state, iw = getIndentUnit(state), ts = state.tabSize, doc = state.doc
-                        var fl = doc.lineAt(view.viewport.from).number
                         var ll = doc.lineAt(view.viewport.to).number
-
-                        var hasIndent = false
-                        for (var n = fl; n <= ll; n++) {
-                            if (ocImIndent(doc.line(n).text, ts) >= iw) { hasIndent = true; break }
+                        for (var n = doc.lineAt(view.viewport.from).number; n <= ll; n++) {
+                            var text = doc.line(n).text
+                            if (ocImIndent(text, ts) < iw) continue
+                            var c0 = view.coordsAtPos(doc.line(n).from)
+                            var c1 = view.coordsAtPos(doc.line(n).from + iw)
+                            if (c0 && c1) return Math.round((c1.left - c0.left) * 100) / 100
                         }
-
-                        var stepPx = 0, lineHeight = 0
-
-                        if (hasIndent) {
-                            for (var n = fl; n <= ll; n++) {
-                                var t = doc.line(n).text
-                                if (t.trim() === '') continue
-                                if (ocImIndent(t, ts) >= iw) {
-                                    var c0 = view.coordsAtPos(doc.line(n).from)
-                                    var c1 = view.coordsAtPos(doc.line(n).from + iw)
-                                    if (c0 && c1) { stepPx = Math.round((c1.left - c0.left) * 100) / 100; break }
-                                }
-                            }
-                        }
-
-                        if (fl < doc.lines) {
-                            var c0 = view.coordsAtPos(doc.line(fl).from)
-                            var c1 = view.coordsAtPos(doc.line(fl + 1).from)
-                            if (c0 && c1) lineHeight = Math.round(c1.top - c0.top)
-                        }
-
-                        return lineHeight > 0
-                            ? { stepPx: stepPx > 0 ? stepPx : -1, lineHeight: lineHeight }
-                            : (stepPx > 0 ? stepPx : -1)
+                        return 0
                     },
                     write: function(result) {
-                        var stepPx, lineHeight
-                        if (typeof result === 'number') {
-                            stepPx = result; lineHeight = 0
-                        } else if (result) {
-                            stepPx = result.stepPx; lineHeight = result.lineHeight || 0
-                        } else {
-                            stepPx = -1; lineHeight = 0
-                        }
-                        if (typeof stepPx === 'number') {
-                            self.stepPx = stepPx > 0 ? stepPx : -1
-                            self.lineHeight = lineHeight
-                            self.measurePending = true
-                            var v = self.view
-                            // Defer dispatch past the current update cycle
-                            queueMicrotask(function() {
-                                if (v && self.measurePending) v.dispatch({})
-                            })
-                        }
+                        // A viewport without indented lines must not discard a good measurement,
+                        // and an unchanged one must not trigger another synchronous build.
+                        if (result <= 0 && self.stepPx !== null) result = self.stepPx
+                        if (result === self.stepPx) return
+                        self.stepPx = result
+                        self.measurePending = true
+                        var v = self.view
+                        // Defer dispatch past the current update cycle
+                        queueMicrotask(function() {
+                            if (v && self.measurePending) v.dispatch({})
+                        })
                     }
                 }
+            }
+
+            // Guide masks only depend on everything above a line, so they are computed once per
+            // document and extended as the viewport moves; a window replay loses outer guides.
+            resetScan() {
+                this.scanned = 0
+                this.prevLvl = 0
+                this.prevOpen = 0
+                this.prevValid = false
+                this.blankStart = -1
+            }
+
+            ensureLines(doc, iw, ts, upto) {
+                var lines = doc.lines
+                if (upto > lines) upto = lines
+                if (!this.masks || this.masks.length < lines) {
+                    var cap = Math.max(1024, lines, this.masks ? this.masks.length * 2 : 0)
+                    var masks = new Uint32Array(cap), levels = new Uint8Array(cap)
+                    if (this.masks) { masks.set(this.masks); levels.set(this.levels) }
+                    this.masks = masks
+                    this.levels = levels
+                }
+                if (this.scanIw !== iw || this.scanTs !== ts) {
+                    this.scanIw = iw
+                    this.scanTs = ts
+                    this.resetScan()
+                }
+                if (this.scanned >= upto) return
+                var masks = this.masks, levels = this.levels
+                for (var n = this.scanned + 1; n <= upto; n++) {
+                    var text = doc.line(n).text
+                    var ind = 0
+                    while (ind < text.length) {
+                        var ch = text.charCodeAt(ind)
+                        if (ch !== 32 && ch !== 9) break
+                        ind++
+                    }
+                    if (ind === text.length) {
+                        if (this.blankStart < 0) { this.blankStart = n; this.blankOpen = this.prevOpen }
+                        continue
+                    }
+                    var lvl = Math.min(30, Math.floor(ind / iw))
+                    this.fillBlanks(lvl, n - 1)
+                    // a deeper line keeps the shallower line's guide open, then closes the rest
+                    if (this.prevValid && lvl > this.prevLvl) this.prevOpen |= 1 << this.prevLvl
+                    this.prevOpen &= (1 << lvl) - 1
+                    levels[n] = lvl
+                    masks[n] = this.prevOpen
+                    this.prevLvl = lvl
+                    this.prevValid = true
+                }
+                this.scanned = upto
+                if (this.blankStart >= 0) this.fillBlanks(this.peekLevel(doc, upto + 1, iw), upto)
+            }
+
+            peekLevel(doc, from, iw) {
+                var last = Math.min(doc.lines, from + 50)
+                for (var n = from; n <= last; n++) {
+                    var text = doc.line(n).text
+                    var ind = 0
+                    while (ind < text.length) {
+                        var ch = text.charCodeAt(ind)
+                        if (ch !== 32 && ch !== 9) break
+                        ind++
+                    }
+                    if (ind < text.length) return Math.min(30, Math.floor(ind / iw))
+                }
+                return 0
+            }
+
+            fillBlanks(nextLvl, end) {
+                if (this.blankStart < 0) return
+                var m = Math.min(this.prevLvl, nextLvl)
+                var mask = this.blankOpen & ((1 << m) - 1)
+                for (var n = this.blankStart; n <= end; n++) {
+                    this.levels[n] = m
+                    this.masks[n] = mask
+                }
+                this.blankStart = -1
             }
 
             build(view) {
@@ -903,81 +1234,34 @@ function indentMarkerExtension({ highlightActiveBlock = true, hideFirstIndent = 
                 var doc = state.doc
                 var fl = doc.lineAt(view.viewport.from).number
                 var ll = doc.lineAt(view.viewport.to).number
-                var bl = Math.max(1, fl - buffer), el = Math.min(doc.lines, ll + buffer)
+                this.ensureLines(doc, iw, ts, Math.min(doc.lines, ll + buffer))
 
-                var cnt = el - bl + 1
-                var lvls = new Int32Array(cnt)
-                var bk = new Uint8Array(cnt)
-                var nextNB = new Int32Array(cnt)
-                for (var i = 0; i < cnt; i++) {
-                    var text = doc.line(bl + i).text
-                    var ind = 0
-                    var blank = true
-                    for (var c = 0; c < text.length; c++) {
-                        var ch = text.charCodeAt(c)
-                        if (ch === 32) ind++
-                        else if (ch === 9) ind += ts
-                        else { blank = false; break }
-                    }
-                    bk[i] = blank ? 1 : 0
-                    lvls[i] = blank ? 0 : Math.floor(ind / iw)
-                }
-                var prevLvl = 0
-                for (var i = 0; i < cnt; i++) {
-                    if (bk[i]) lvls[i] = prevLvl
-                    else prevLvl = lvls[i]
-                }
-                var nextLvl = 0
-                for (var i = cnt - 1; i >= 0; i--) {
-                    if (bk[i]) lvls[i] = Math.min(lvls[i], nextLvl)
-                    else nextLvl = lvls[i]
-                }
-                var lastNB = -1
-                for (var i = cnt - 1; i >= 0; i--) {
-                    nextNB[i] = lastNB
-                    if (!bk[i]) lastNB = i
-                }
-
+                var levels = this.levels, masks = this.masks
                 var maxLvl = 0
                 for (var n = fl; n <= ll; n++) {
-                    var lv = lvls[n - bl]
+                    var lv = levels[n]
                     if (lv > maxLvl) maxLvl = lv
                 }
                 if (maxLvl <= sa) return Decoration.none
 
                 var keep = Math.min(maxLvl, 30)
+                var limit = (1 << keep) - 1
 
                 var activeLvl = -1
                 if (highlightActiveBlock) {
                     var cn = doc.lineAt(state.selection.main.head).number
-                    if (cn >= fl && cn <= ll && lvls[cn - bl] > sa) {
-                        // replay the scope state up to the cursor line, only its guide column matters
-                        var sc = new Uint8Array(maxLvl)
-                        for (var i = 0; i <= cn - bl; i++) {
-                            var lv = lvls[i], isB = bk[i] === 1
-                            if (!isB) {
-                                for (var k = lv; k < maxLvl; k++) sc[k] = 0
-                            }
-                            if (bl + i === cn) {
-                                for (var k = Math.min(lv, keep) - 1; k >= sa; k--) {
-                                    if (sc[k]) { activeLvl = k; break }
-                                }
-                            }
-                            if (!isB) {
-                                var nbi = nextNB[i]
-                                if (nbi >= 0 && lvls[nbi] > lv && lv < maxLvl) sc[lv] = 1
-                            }
-                        }
+                    if (cn >= fl && cn <= ll && levels[cn] > sa) {
+                        var cm = masks[cn] & limit
+                        if (cm) activeLvl = 31 - Math.clz32(cm)
+                        if (activeLvl < sa) activeLvl = -1
                     }
                 }
 
                 var stepPx = this.stepPx
                 if (stepPx === null || stepPx <= 0)
                     stepPx = iw * (view.defaultCharacterWidth || 8)
-                var lh = this.lineHeight
-                if (this.cacheStep !== stepPx || this.cacheLh !== lh) {
+                if (this.cacheStep !== stepPx) {
                     this.cacheStep = stepPx
-                    this.cacheLh = lh
                     this.styleCache.clear()
                 }
 
@@ -985,31 +1269,14 @@ function indentMarkerExtension({ highlightActiveBlock = true, hideFirstIndent = 
                 for (var k = 0; k < keep; k++) pos[k] = Math.round(k * stepPx)
 
                 var builder = new RangeSetBuilder()
-                var scopeOpen = new Uint8Array(maxLvl)
-                for (var n = bl; n <= el; n++) {
-                    var i2 = n - bl
-                    var lv2 = lvls[i2], isB2 = bk[i2] === 1
-                    if (!isB2) {
-                        for (var k = lv2; k < maxLvl; k++) scopeOpen[k] = 0
-                    }
-                    if (n >= fl && n <= ll) {
-                        var mask = 0
-                        for (var k = sa; k < lv2 && k < keep; k++) {
-                            if (scopeOpen[k]) mask |= (1 << k)
-                        }
-                        if (mask) {
-                            var style = this.styleFor(mask, activeLvl, pos)
-                            var from = doc.line(n).from
-                            builder.add(from, from, Decoration.line({
-                                class: 'cm-oc-im',
-                                attributes: { style: style }
-                            }))
-                        }
-                    }
-                    if (!isB2) {
-                        var nbi2 = nextNB[i2]
-                        if (nbi2 >= 0 && lvls[nbi2] > lv2 && lv2 < maxLvl) scopeOpen[lv2] = 1
-                    }
+                for (var n = fl; n <= ll; n++) {
+                    var mask = masks[n] & limit
+                    if (!mask) continue
+                    var from = doc.line(n).from
+                    builder.add(from, from, Decoration.line({
+                        class: 'cm-oc-im',
+                        attributes: { style: this.styleFor(mask, activeLvl, pos) }
+                    }))
                 }
                 return builder.finish()
             }
@@ -1026,7 +1293,6 @@ function indentMarkerExtension({ highlightActiveBlock = true, hideFirstIndent = 
                     parts.push('linear-gradient(' + cv + ',' + cv + ') ' + pos[k] + 'px 0/' + thickness + 'px 100% no-repeat')
                 }
                 s = '--oc-im:' + parts.join(',')
-                if (this.lineHeight > 0) s += ';--oc-lh:' + this.lineHeight + 'px'
                 if (this.styleCache.size > 1024) this.styleCache.clear()
                 this.styleCache.set(key, s)
                 return s
@@ -1042,15 +1308,10 @@ function searchScrollFix() {
             this.view = view
             this.rafId = null
             this.timers = []
-            this.head = -1
-            this.panel = null
-            this.panelObserver = null
         }
         update(update) {
             this.view = update.view
-            this.syncPanel(update.view)
             if (!searchPanelOpen(update.state)) {
-                this.head = -1
                 this.clearTimers()
                 return
             }
@@ -1059,33 +1320,13 @@ function searchScrollFix() {
                 var tr = update.transactions[i]
                 if (tr.isUserEvent && tr.isUserEvent('select.search')) nav = true
             }
-            if (!update.selectionSet && !nav) return
-            var head = update.state.selection.main.head
-            if (!nav && head === this.head) return
-            this.head = head
-            this.schedule(nav)
-        }
-        // MergeView editors are auto-height and do not scroll; keep the panel floating
-        // over the outer scroller so it neither scrolls away nor shifts diff alignment.
-        syncPanel(view) {
-            if (!view.dom.closest('.cm-mergeView')) return
-            var panel = view.dom.querySelector('.cm-panels-top')
-            if (panel === this.panel) return
-            if (this.panelObserver) {
-                this.panelObserver.disconnect()
-                this.panelObserver = null
+            // Only search navigation may move the viewport. Correcting every selection change
+            // re-centres the caret during clicks, drags and deletions, scrolling the text away.
+            if (!nav) {
+                if (update.selectionSet) this.clearTimers()
+                return
             }
-            this.panel = panel
-            if (!panel) return
-            var apply = function() {
-                var h = panel.offsetHeight
-                panel.style.marginBottom = h ? (-h + 'px') : ''
-            }
-            apply()
-            if (typeof ResizeObserver === 'function') {
-                this.panelObserver = new ResizeObserver(apply)
-                this.panelObserver.observe(panel)
-            }
+            this.schedule()
         }
         clearTimers() {
             if (this.rafId !== null) {
@@ -1096,7 +1337,7 @@ function searchScrollFix() {
             this.timers = []
         }
         // the target line is only measured after the first scroll, so navigation verifies again later
-        schedule(retry) {
+        schedule() {
             this.clearTimers()
             var self = this
             var run = function() { self.correct() }
@@ -1104,7 +1345,6 @@ function searchScrollFix() {
                 self.rafId = requestAnimationFrame(function() {
                     self.rafId = null
                     run()
-                    if (!retry) return
                     self.timers.push(setTimeout(run, 120))
                     self.timers.push(setTimeout(run, 400))
                 })
@@ -1114,38 +1354,28 @@ function searchScrollFix() {
             var view = this.view
             if (!view || !searchPanelOpen(view.state)) return
             var head = view.state.selection.main.head
-            var merge = view.dom.closest('.cm-mergeView')
-            var scroller = merge || view.scrollDOM
+            var scroller = view.scrollDOM
             var box = scroller.getBoundingClientRect()
             var top = box.top
             var panel = view.dom.querySelector('.cm-panels-top')
-            if (merge && panel) {
+            if (panel) {
                 var pr = panel.getBoundingClientRect()
                 if (pr.height) top = Math.max(top, pr.bottom)
             }
             var match = view.dom.querySelector('.cm-searchMatch-selected')
-            var rect = null
-            if (match) rect = match.getBoundingClientRect()
-            else if (merge) {
-                var block = view.lineBlockAt(head)
-                var blockTop = view.dom.getBoundingClientRect().top + block.top
-                rect = { top: blockTop, bottom: blockTop + block.height }
+            if (match) {
+                var rect = match.getBoundingClientRect()
+                if (rect.top >= top - 2 && rect.bottom <= box.bottom + 2) return
+                scroller.scrollTop += (rect.top + rect.bottom) / 2 - (top + box.bottom) / 2
+                return
             }
-            // a missing mark means the target is outside the viewport, whatever the estimate says
-            if (rect && rect.top >= top - 2 && rect.bottom <= box.bottom + 2) return
-            if (merge) {
-                if (rect) merge.scrollTop += (rect.top + rect.bottom) / 2 - (top + box.bottom) / 2
-            } else {
-                view.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'center' }) })
-                // scroll targets are applied in the measure pass, which an unfocused editor never runs
-                view.requestMeasure()
-            }
+            // no mark means the target is outside the viewport, whatever the estimate says
+            view.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'center' }) })
+            // scroll targets are applied in the measure pass, which an unfocused editor never runs
+            view.requestMeasure()
         }
         destroy() {
             this.clearTimers()
-            if (this.panelObserver) this.panelObserver.disconnect()
-            this.panelObserver = null
-            this.panel = null
             this.view = null
         }
     })
@@ -1195,24 +1425,91 @@ const mergeDefaultConfig = {
     collapseUnchanged: false,
 }
 
-// ============================================================
-// Merge scrollbar mirror — clones .cm-scroller scrollbar rules from
-// the active CM6 theme onto .cm-mergeView and #debug-rendered so
-// that all scrollbars share the same theme-aware appearance.
-// Also injects .cm-merge-revert button colours.
-// ============================================================
+// The panes scroll on their own, so their offsets are mirrored to keep the diff aligned.
+function mergeScrollSync(mv) {
+    if (!mv || !mv.a || !mv.b) return
+    var a = mv.a.scrollDOM, b = mv.b.scrollDOM, lock = false
+    function link(from, to) {
+        from.addEventListener('scroll', function() {
+            if (lock) return
+            lock = true
+            to.scrollTop = from.scrollTop
+            to.scrollLeft = from.scrollLeft
+            lock = false
+        })
+    }
+    link(a, b)
+    link(b, a)
+}
+
+// CodeMirror only measures an editor once it is on screen, so an editor created further down the
+// page keeps the 14px fallback and re-lays out the whole document the moment it scrolls into view.
+// Briefly showing it off-screen but inside the viewport lets that first measurement happen early.
+function primeLayout(host, views, tries) {
+    if (!host) return
+    var rect = host.getBoundingClientRect()
+    if (!rect.width || !rect.height) {
+        // The merge panes have no size until their first layout pass completes
+        if ((tries || 0) < 5) setTimeout(function() { primeLayout(host, views, (tries || 0) + 1) }, 60)
+        return
+    }
+    var prevTransform = host.style.transform
+    var prevOpacity = host.style.opacity
+    var prevEvents = host.style.pointerEvents
+    // transform keeps the element in flow, unlike a fixed position which would collapse the row
+    host.style.transform = 'translateY(' + Math.round(-rect.top) + 'px)'
+    host.style.opacity = '0'
+    host.style.pointerEvents = 'none'
+    var ask = function() {
+        for (var i = 0; i < views.length; i++) if (views[i] && !views[i].destroyed) views[i].requestMeasure()
+    }
+    ask()
+    setTimeout(function() {
+        host.style.transform = prevTransform
+        host.style.opacity = prevOpacity
+        host.style.pointerEvents = prevEvents
+        ask()
+    }, 60)
+}
+
+function primeEditorLayout(view) {
+    if (!view) return
+    requestAnimationFrame(function() {
+        if (view.destroyed || view.inView) return
+        primeLayout(view.dom, [view], 0)
+    })
+}
+
+function primeMergeLayout(mv) {
+    if (!mv || !mv.a || !mv.b) return
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            if (mv.a.destroyed || (mv.a.inView && mv.b.inView)) return
+            primeLayout(mv.dom, [mv.a, mv.b], 0)
+        })
+    })
+}
+
+// Mirrors the active theme's .cm-scroller scrollbar rules onto .cm-mergeView and #debug-rendered,
+// and injects the .cm-merge-revert button colours, so every scrollbar matches the theme.
+var ocMergeMirrorMarker = '/*oc-merge-mirror*/';
 function mirrorThemeScrollbar() {
     var styles = document.querySelectorAll('style');
     var themeStyle = null;
     var themeText = null;
 
     for (var i = 0; i < styles.length; i++) {
-        var text = styles[i].textContent || '';
-        if (text.indexOf('.cm-scroller::-webkit-scrollbar') === -1) continue;
+        var fullText = styles[i].textContent || '';
+        var markerAt = fullText.indexOf(ocMergeMirrorMarker);
+        // Only scan the theme sheet's own rules; our appended mirror block would otherwise
+        // be cloned again on every theme switch.
+        var baseText = markerAt === -1 ? fullText : fullText.substring(0, markerAt);
+        if (baseText.indexOf('.cm-scroller::-webkit-scrollbar') === -1) continue;
         themeStyle = styles[i];
-        themeText = text;
+        themeText = baseText;
         break;
     }
+    if (!themeText) return;
 
     var editorEl = document.querySelector('.cm-editor');
     var contentEl = editorEl ? editorEl.querySelector('.cm-content') : null;
@@ -1222,16 +1519,15 @@ function mirrorThemeScrollbar() {
     var r, g, b;
     if (rgb && rgb.length >= 3) { r = rgb[0]; g = rgb[1]; b = rgb[2]; }
 
+    var thumbColor, thumbHover;
     if (r) {
-        var thumbColor = 'rgba(' + r + ',' + g + ',' + b + ',0.60)';
-        var thumbHover = 'rgba(' + r + ',' + g + ',' + b + ',0.70)';
+        thumbColor = 'rgba(' + r + ',' + g + ',' + b + ',0.60)';
+        thumbHover = 'rgba(' + r + ',' + g + ',' + b + ',0.70)';
     } else {
         var ocIsDark = isDarkMode();
-        var thumbColor = ocIsDark ? 'rgba(255,255,255,0.60)' : 'rgba(0,0,0,0.60)';
-        var thumbHover  = ocIsDark ? 'rgba(255,255,255,0.70)' : 'rgba(0,0,0,0.70)';
+        thumbColor = ocIsDark ? 'rgba(255,255,255,0.60)' : 'rgba(0,0,0,0.60)';
+        thumbHover  = ocIsDark ? 'rgba(255,255,255,0.70)' : 'rgba(0,0,0,0.70)';
     }
-
-    if (!themeText) return;
 
     var parts = [], m;
     var reWebkit = /([^{}]*)\.cm-scroller(::-webkit-scrollbar[^{]*)\{([^}]*)\}/gi;
@@ -1262,12 +1558,6 @@ function mirrorThemeScrollbar() {
         '.cm-merge-revert button:hover{color:' + (txt || '#1f2328') + ';background:' + (r ? 'rgba(' + r + ',' + g + ',' + b + ',0.12)' : 'rgba(175,184,193,0.2)') + '}'
     );
 
-    var marker = '/*oc-merge-mirror*/';
-    var idx = themeStyle.textContent.indexOf(marker);
-    if (idx !== -1) {
-        themeStyle.textContent = themeStyle.textContent.substring(0, idx);
-    }
-
     var thumbVal = thumbColor + ' !important';
     var hoverVal = thumbHover + ' !important';
     parts.push(
@@ -1280,12 +1570,10 @@ function mirrorThemeScrollbar() {
         '#debug-rendered::-webkit-scrollbar-thumb:hover,' +
         '#debug-rendered pre::-webkit-scrollbar-thumb:hover{background:' + hoverVal + ';background-color:' + hoverVal + '}'
     );
-    themeStyle.textContent += marker + parts.join('');
+    themeStyle.textContent = themeText + ocMergeMirrorMarker + parts.join('');
 }
 
-// ============================================================
-// Theme compartment — allows dynamic light/dark switching
-// ============================================================
+// themeCompartment lets a page switch light/dark without rebuilding the editor.
 const themeCompartment = new Compartment
 
 function themeExtension(isDark) {
@@ -1328,19 +1616,10 @@ function toggleFullscreen(dom) {
     }
 }
 
-// ============================================================
-// Theme helpers — read data-darkmode set by common.js
-// ============================================================
-
+// Reads data-darkmode set by common.js; scrollbar mirroring uses it when no editor color exists.
 function isDarkMode() {
     return document.documentElement.getAttribute('data-darkmode') === 'true';
 }
-
-// ============================================================
-// Markdown rendering (for debug log preview)
-// ============================================================
-
-
 
 export {
     EditorView, EditorState, Compartment,
@@ -1360,7 +1639,8 @@ export {
     MergeView,
     logLanguage, logHighlightStyle,
     baseExtensions, parseAheadExtension, placeholderExtension, indentMarkerExtension,
-    topSearchExtension, mergeDefaultConfig, mirrorThemeScrollbar,
+    topSearchExtension, scrollHoldFix, scrollHoldFix as scrollbarDragFix, mergeDefaultConfig, mirrorThemeScrollbar, mergeScrollSync,
+    primeEditorLayout, primeMergeLayout,
     themeExtension, dispatchTheme,
     switchHljsTheme, ensureMarkdown, renderMarkdown,
     getActiveEditor, toggleFullscreen

@@ -6,21 +6,46 @@ local DISP = require "luci.dispatcher"
 local fs = require "luci.openclash"
 local uci = require("luci.model.uci").cursor()
 local profiles = require "luci.openclash_profiles"
-local function default_config_set(f)
-	local cf = fs.uci_get_config("config", "config_path")
+local function default_config_path(f)
+	local cf = uci:get("openclash", "config", "config_path")
 	if cf == "/etc/openclash/config/"..f or not cf or cf == "" or not fs.isfile(cf) then
-		local fis = fs.glob("/etc/openclash/config/*")[1]
-		if fis ~= nil then
-			local fcf = fs.basename(fis)
-			if fcf then
-				uci:set("openclash", "config", "config_path", "/etc/openclash/config/"..fcf)
-				uci:commit("openclash")
+		local fis
+		for _, name in ipairs(fs.listdir("/etc/openclash/config/")) do
+			if fs.IsYamlExt(name) and fs.isfile("/etc/openclash/config/" .. name) then
+				fis = name
+				break
 			end
-		else
-			uci:set("openclash", "config", "config_path", "/etc/openclash/config/config.yaml")
-			uci:commit("openclash")
 		end
+		return "/etc/openclash/config/" .. (fis or "config.yaml")
 	end
+end
+
+local function remove_config(name)
+	local dir = "/etc/openclash/config/"
+	local path = dir .. name
+	local profile = profiles.find(path, fs, uci)
+	if not profile or profiles.running_name(NXFS, SYS) == name then return false end
+	local staged
+	if profile.exists then
+		staged = fs.upload_path(dir)
+		if not staged then return false end
+		if not os.rename(path, staged) then fs.unlink(staged); return false end
+	end
+	local saved = fs.commit_config_change(uci, function()
+		local replacement = default_config_path(name)
+		if replacement and not uci:set("openclash", "config", "config_path", replacement) then return false end
+		return fs.config_refs(path, nil, uci)
+	end)
+	if not saved then
+		if staged then os.rename(staged, path) end
+		return false
+	end
+	if staged then fs.unlink(staged) end
+	local history = not profile.preserve_subscription and fs.detached_config_history(name)
+	if history then fs.unlink(history) end
+	fs.unlink("/etc/openclash/" .. name)
+	SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
+	return true
 end
 
 local e = profiles.list(fs, uci)
@@ -65,7 +90,7 @@ btnapply.render = function(self, section, scope)
 	scope.has_running = scope.is_running and NXFS.access("/etc/openclash/" .. e[section].name)
 	scope.config_script = not self.script_rendered
 	scope.has_file = e[section].exists
-	scope.has_subscription = e[section].remote
+	scope.has_subscription = e[section].remote and not e[section].ambiguous
 	scope.source_editable = e[section].editable
 	scope.unified_config = true
 	self.script_rendered = true
@@ -79,9 +104,9 @@ btnapply.write = function(self, t)
 	if (action == "rename" or action == "remove") and running_name == e[t].name then return end
 	if not e[t].exists and action ~= "edit" and action ~= "remove" then return end
 
-	if action == "switch" and fs.IsYamlExt(e[t].name) then
-		uci:set("openclash", "config", "config_path", "/etc/openclash/config/" .. e[t].name)
-		uci:commit("openclash")
+	if action == "switch" then
+		local saved, message = fs.save_config_selection(uci, "/etc/openclash/config/" .. e[t].name)
+		if not saved then return self:add_error(t, "invalid", message) end
 		HTTP.redirect(DISP.build_url("admin", "services", "openclash", "config"))
 	elseif action == "edit" then
 		local file_path = "/etc/openclash/config/" .. fs.basename(e[t].name)
@@ -90,11 +115,14 @@ btnapply.write = function(self, t)
 		local file_path = "/etc/openclash/config/" .. fs.basename(e[t].name)
 		HTTP.redirect(DISP.build_url("admin", "services", "openclash", "servers") .. "?file=" .. HTTP.urlencode(file_path))
 	elseif action == "copy" then
+		local copy_stem, copy_ext = e[t].name:match("^(.*)(%.[^./]+)$")
+		if not copy_stem then copy_stem, copy_ext = e[t].name, ".yaml" end
 		local num = 1
 		while true do
 			num = num + 1
-			if not fs.isfile("/etc/openclash/config/"..fs.filename(e[t].name).."("..num..")"..".yaml") then
-				fs.copy("/etc/openclash/config/"..e[t].name, "/etc/openclash/config/"..fs.filename(e[t].name).."("..num..")"..".yaml")
+			local copy_name = copy_stem .. "(" .. num .. ")" .. copy_ext
+			if not fs.isfile("/etc/openclash/config/" .. copy_name) then
+				fs.copy("/etc/openclash/config/" .. e[t].name, "/etc/openclash/config/" .. copy_name)
 				break
 			end
 		end
@@ -104,7 +132,7 @@ btnapply.write = function(self, t)
 		sPath = "/etc/openclash/config/"..e[t].name
 		sFile = NXFS.basename(sPath)
 		if fs.isdirectory(sPath) then
-			fd = io.popen('tar -C "%s" -cz .' % {sPath}, "r")
+			fd = io.popen('tar -C %s -cz .' % {UTIL.shellquote(sPath)}, "r")
 			sFile = sFile .. ".tar.gz"
 		else
 			fd = nixio.open(sPath, "r")
@@ -124,7 +152,7 @@ btnapply.write = function(self, t)
 		sPath = "/etc/openclash/"..e[t].name
 		sFile = NXFS.basename(sPath)
 		if fs.isdirectory(sPath) then
-			fd = io.popen('tar -C "%s" -cz .' % {sPath}, "r")
+			fd = io.popen('tar -C %s -cz .' % {UTIL.shellquote(sPath)}, "r")
 			sFile = sFile .. ".tar.gz"
 		else
 			fd = nixio.open(sPath, "r")
@@ -141,13 +169,10 @@ btnapply.write = function(self, t)
 		HTTP.close()
 	elseif action == "remove" then
 		local file_name = fs.basename(e[t].name)
-		fs.config_refs(file_name, nil, e[t].preserve_subscription)
-		SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
-		if not e[t].preserve_subscription then fs.unlink("/etc/openclash/history/"..fs.filename(e[t].name)..".db") end
-		fs.unlink("/etc/openclash/"..file_name)
-		local a=fs.unlink("/etc/openclash/config/"..file_name)
-		default_config_set(fs.basename(e[t].name))
-		if a then table.remove(e,t) end
+		if not fs.with_config_lock(function() return remove_config(file_name) end) then
+			return self:add_error(t, "invalid", translate("Failed to save"))
+		end
+		table.remove(e,t)
 		HTTP.redirect(DISP.build_url("admin", "services", "openclash","config"))
 	end
 end

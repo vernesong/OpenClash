@@ -56,21 +56,27 @@ local records = {
 local changed = {}
 local ref_cursor = {
     foreach=function(_, _, kind, fn) for _, item in ipairs(records[kind] or {}) do fn(item) end end,
-    set=function(_, _, sid, key, value) changed[sid] = value end,
-    delete=function(_, _, sid) changed[sid] = 'deleted' end,
+    set=function(_, _, sid, key, value) changed[sid] = value; return true end,
+    delete=function(_, _, sid) changed[sid] = 'deleted'; return true end,
     commit=function() end
 }
 local fn = assert(loadstring(helper .. "\nreturn config_refs"))
-setfenv(fn, setmetatable({uci=ref_cursor, basename=function(p) return p:match('([^/]+)$') end,
-    filename=function(p) return p:gsub('%.[^.]+$', '') end, isfile=function() return false end}, {__index=_G}))
+setfenv(fn, setmetatable({
+    basename=function(p) return p:match('([^/]+)$') end,
+    age_config_name=function(p) return p:gsub('%.[^.]+$', '') end,
+    get_age_keys=function() return {section="secret", name="same"} end,
+    dir=function() return {} end,
+    isfile=function() return false end,
+}, {__index=_G}))
 local refs = fn()
-refs('same.yml', nil, true)
+assert(refs('same.yml', nil, ref_cursor))
 eq(changed.sub, nil, 'extension variant preserves subscription')
 eq(changed.info, nil, 'extension variant preserves subscription metadata')
 eq(changed.secret, nil, 'extension variant preserves shared secret')
 eq(changed.group, 'deleted', 'extension variant still removes file-specific group references')
 eq(changed.provider, 'deleted'); eq(changed.proxy, 'deleted')
 changed = {}
-refs('same.yml', 'renamed.yml', false)
+records.config_subscribe = {}
+assert(refs('same.yml', 'renamed.yml', ref_cursor))
 eq(changed.group, 'renamed.yml', 'ordinary local renames retain reference maintenance')
 print('PASS shared subscription metadata and local reference maintenance')

@@ -4,12 +4,12 @@ local rowcnt = 1
 local uci = self.map.uci or require("luci.model.uci").cursor()
 local fs = require "luci.openclash"
 
-function rowstyle()
+local function rowstyle()
     rowcnt = rowcnt + 1
     return (rowcnt % 2) + 1
 end
 
-function width(o)
+local function width(o)
     if o.width then
         if type(o.width) == 'number' then
             return ' style="width:%dpx"' % o.width
@@ -19,18 +19,15 @@ function width(o)
     return ''
 end
 
-local a={}
-local e={}
+local e = {}
 if self.sectiontype == "dns_servers" then
     table.insert(e, {name="nameserver", title="nameserver"})
     table.insert(e, {name="fallback", title="fallback"})
     table.insert(e, {name="default", title="default-nameserver"})
 else
-    for t,o in ipairs(fs.glob("/etc/openclash/config/*"))do
-        a=fs.stat(o)
-        if a then
-            e[t]={}
-            e[t].name=fs.basename(o)
+    for _,name in ipairs(fs.listdir("/etc/openclash/config/")) do
+        if fs.stat("/etc/openclash/config/" .. name) then
+            e[#e + 1] = {name=name}
         end
     end
 
@@ -301,7 +298,6 @@ end
     }
 </style>
 
-<!-- tblsection -->
 <fieldset class="cbi-section oc" id="cbi-<%=self.config%>-<%=self.sectiontype%>">
     <%- if self.title and #self.title > 0 then -%>
         <h3><%=self.title%></h3>
@@ -421,7 +417,7 @@ end
                         end
                         if should_render then
                             isempty = false
-                            scope = { valueheader = "cbi/cell_valueheader", valuefooter = "cbi/cell_valuefooter" }
+                            local scope = { valueheader = "cbi/cell_valueheader", valuefooter = "cbi/cell_valuefooter" }
                     -%>
                             <tr class="oc-tbl-row<% if self.extedit or self.rowcolors then %> cbi-rowstyle-<%=rowstyle()%><% end %>" id="cbi-<%=self.config%>-<%=section%>">
                             <%- if not self.anonymous then -%>
@@ -440,8 +436,8 @@ end
                             -%>
                             <%- if self.sortable then -%>
                                 <td class="oc-cell">
-                                    <input class="cbi-button cbi-button-up" type="button" value="<%:∧%>"  onclick="return cbi_row_swap(this, true, 'cbi.sts.<%=self.config%>.<%=self.sectiontype%>')" alt="<%:Move up%>" title="<%:Move up%>" />
-                                    <input class="cbi-button cbi-button-down" type="button" value="<%:∨%>"  onclick="return cbi_row_swap(this, false, 'cbi.sts.<%=self.config%>.<%=self.sectiontype%>')" alt="<%:Move down%>" title="<%:Move down%>" />
+                                    <input class="cbi-button cbi-button-up" type="button" value="<%:∧%>"  onclick="return ocRowSwap(this, true, 'cbi.sts.<%=self.config%>.<%=self.sectiontype%>')" alt="<%:Move up%>" title="<%:Move up%>" />
+                                    <input class="cbi-button cbi-button-down" type="button" value="<%:∨%>"  onclick="return ocRowSwap(this, false, 'cbi.sts.<%=self.config%>.<%=self.sectiontype%>')" alt="<%:Move down%>" title="<%:Move down%>" />
                                 </td>
                             <%- end -%>
 
@@ -510,7 +506,6 @@ end
         <%- end -%>
     </div>
 </fieldset>
-<!-- /tblsection -->
 
 <script type="text/javascript">//<![CDATA[
     window.addEventListener('load', onload<%=sectiontype%>, false);

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 . /lib/functions.sh
 . /usr/share/openclash/log.sh
 . /usr/share/openclash/uci.sh
@@ -10,10 +10,9 @@ set_lock() {
 
 del_lock() {
    flock -u 887 2>/dev/null
-   rm -rf "/tmp/lock/openclash_groups_set.lock"
 }
 
-set_lock
+set_lock || exit 1
 GROUP_FILE="/tmp/yaml_groups.yaml"
 CFG_FILE="/etc/config/openclash"
 CONFIG_FILE=$(uci_get_config "config_path")
@@ -51,11 +50,11 @@ export RUBY_GC_HEAP_GROWTH_FACTOR RUBY_GC_HEAP_GROWTH_MAX_SLOTS RUBY_GC_MALLOC_L
 ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
    require 'uci';
    begin
-      UCI.write_groups('$GROUP_FILE', '${CONFIG_NAME}');
+      UCI.write_groups(ARGV[0], ARGV[1]);
    rescue ::Exception => e
-      YAML.LOG_ERROR('Resolve Groups Failed,【${CONFIG_NAME} - ' + e.message + '】');
+      YAML.LOG_ERROR('Resolve Groups Failed,【' + ARGV[1] + ' - ' + e.message + '】');
    end;
-" 2>/dev/null >> $LOG_FILE
+" "$GROUP_FILE" "$CONFIG_NAME" 2>/dev/null >> $LOG_FILE
 
 sed -i "s/#delete_//g" "$CONFIG_FILE" 2>/dev/null
 

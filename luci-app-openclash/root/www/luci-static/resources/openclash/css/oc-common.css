@@ -12,6 +12,441 @@
     --oc-ico-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 5.5 10.5 10.5 M10.5 5.5 5.5 10.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 
+/* ==========================================================================
+ * Design tokens shared by every stylesheet (exact values extracted from rules)
+ * ========================================================================== */
+:root {
+    /* Colors */
+    --oc-color-000000: #000000;
+    --oc-color-0057ff: #0057ff;
+    --oc-color-0064ff: #0064ff;
+    --oc-color-0098db: #0098db;
+    --oc-color-00a1d6: #00a1d6;
+    --oc-color-047857: #047857;
+    --oc-color-059669: #059669;
+    --oc-color-0f1b24: #0f1b24;
+    --oc-color-10b981: #10b981;
+    --oc-color-113ccf: #113ccf;
+    --oc-color-16a34a: #16a34a;
+    --oc-color-1b1f23: #1b1f23;
+    --oc-color-1b2838: #1b2838;
+    --oc-color-1db954: #1db954;
+    --oc-color-1e293b: #1e293b;
+    --oc-color-1f2937: #1f2937;
+    --oc-color-2196f3: #2196f3;
+    --oc-color-2563eb: #2563eb;
+    --oc-color-2932e1: #2932e1;
+    --oc-color-334155: #334155;
+    --oc-color-34d399: #34d399;
+    --oc-color-374151: #374151;
+    --oc-color-3b82f6: #3b82f6;
+    --oc-color-4285f4: #4285f4;
+    --oc-color-475569: #475569;
+    --oc-color-4a90d9: #4a90d9;
+    --oc-color-4b5563: #4b5563;
+    --oc-color-4c6fff: #4c6fff;
+    --oc-color-4e6ef2: #4e6ef2;
+    --oc-color-60a5fa: #60a5fa;
+    --oc-color-64748b: #64748b;
+    --oc-color-666666: #666666;
+    --oc-color-66c0f4: #66c0f4;
+    --oc-color-6b7280: #6b7280;
+    --oc-color-7b2bf9: #7b2bf9;
+    --oc-color-8e75b2: #8e75b2;
+    --oc-color-92400e: #92400e;
+    --oc-color-94a3b8: #94a3b8;
+    --oc-color-b1b1b1: #b1b1b1;
+    --oc-color-b45309: #b45309;
+    --oc-color-bfdbfe: #bfdbfe;
+    --oc-color-cbd5e1: #cbd5e1;
+    --oc-color-d1d5db: #d1d5db;
+    --oc-color-d43c33: #d43c33;
+    --oc-color-d946ef: #d946ef;
+    --oc-color-d97706: #d97706;
+    --oc-color-d97757: #d97757;
+    --oc-color-dbeafe: #dbeafe;
+    --oc-color-dc2626: #dc2626;
+    --oc-color-e0e0e0: #e0e0e0;
+    --oc-color-e2e8f0: #e2e8f0;
+    --oc-color-e50914: #e50914;
+    --oc-color-e5e7eb: #e5e7eb;
+    --oc-color-e60012: #e60012;
+    --oc-color-ef4444: #ef4444;
+    --oc-color-eff6ff: #eff6ff;
+    --oc-color-f05050: #f05050;
+    --oc-color-f1f5f9: #f1f5f9;
+    --oc-color-f3f4f6: #f3f4f6;
+    --oc-color-f59e0b: #f59e0b;
+    --oc-color-f5f5f5: #f5f5f5;
+    --oc-color-f8f9fa: #f8f9fa;
+    --oc-color-f8fafc: #f8fafc;
+    --oc-color-f8ff26: #f8ff26;
+    --oc-color-f9fafb: #f9fafb;
+    --oc-color-fbbf24: #fbbf24;
+    --oc-color-ff0000: #ff0000;
+    --oc-color-ff4444: #ff4444;
+    --oc-color-ff7070: #ff7070;
+    --oc-color-ff9900: #ff9900;
+    --oc-color-ffffff: #ffffff;
+    --oc-color-ffffff33: #ffffff33;
+    --oc-color-rgba-0-0-0-0: rgba(0,0,0,0);
+    --oc-color-rgba-0-0-0-0-02: rgba(0,0,0,0.02);
+    --oc-color-rgba-0-0-0-0-025: rgba(0,0,0,0.025);
+    --oc-color-rgba-0-0-0-0-03: rgba(0,0,0,0.03);
+    --oc-color-rgba-0-0-0-0-05: rgba(0,0,0,0.05);
+    --oc-color-rgba-0-0-0-0-06: rgba(0,0,0,0.06);
+    --oc-color-rgba-0-0-0-0-08: rgba(0,0,0,0.08);
+    --oc-color-rgba-0-0-0-0-1: rgba(0,0,0,0.1);
+    --oc-color-rgba-0-0-0-0-12: rgba(0,0,0,0.12);
+    --oc-color-rgba-0-0-0-0-14: rgba(0,0,0,0.14);
+    --oc-color-rgba-0-0-0-0-22: rgba(0,0,0,0.22);
+    --oc-color-rgba-0-0-0-0-28: rgba(0,0,0,0.28);
+    --oc-color-rgba-0-0-0-0-3: rgba(0,0,0,0.3);
+    --oc-color-rgba-0-0-0-0-5: rgba(0,0,0,0.5);
+    --oc-color-rgba-100-116-139-0-16: rgba(100,116,139,0.16);
+    --oc-color-rgba-100-116-139-0-45: rgba(100,116,139,0.45);
+    --oc-color-rgba-100-116-139-0-6: rgba(100,116,139,0.6);
+    --oc-color-rgba-102-126-234-0-25: rgba(102,126,234,0.25);
+    --oc-color-rgba-129-140-248-0-6: rgba(129,140,248,0.6);
+    --oc-color-rgba-148-163-184-0-14: rgba(148,163,184,0.14);
+    --oc-color-rgba-148-163-184-0-18: rgba(148,163,184,0.18);
+    --oc-color-rgba-148-163-184-0-22: rgba(148,163,184,0.22);
+    --oc-color-rgba-15-23-42-0-3: rgba(15,23,42,0.3);
+    --oc-color-rgba-15-23-42-0-34: rgba(15,23,42,0.34);
+    --oc-color-rgba-15-23-42-0-5: rgba(15,23,42,0.5);
+    --oc-color-rgba-16-185-129-0-16: rgba(16,185,129,0.16);
+    --oc-color-rgba-16-185-129-0-65: rgba(16,185,129,0.65);
+    --oc-color-rgba-179-0-255-0-05: rgba(179,0,255,0.05);
+    --oc-color-rgba-179-0-255-0-12: rgba(179,0,255,0.12);
+    --oc-color-rgba-179-0-255-0-25: rgba(179,0,255,0.25);
+    --oc-color-rgba-179-0-255-0-38: rgba(179,0,255,0.38);
+    --oc-color-rgba-2-6-23-0-66: rgba(2,6,23,0.66);
+    --oc-color-rgba-217-119-6-0-25: rgba(217,119,6,0.25);
+    --oc-color-rgba-220-38-38-0-1: rgba(220,38,38,0.1);
+    --oc-color-rgba-220-38-38-0-5: rgba(220,38,38,0.5);
+    --oc-color-rgba-24-24-27-0-94: rgba(24,24,27,0.94);
+    --oc-color-rgba-245-158-11-0-04: rgba(245,158,11,0.04);
+    --oc-color-rgba-245-158-11-0-08: rgba(245,158,11,0.08);
+    --oc-color-rgba-245-158-11-0-1: rgba(245,158,11,0.1);
+    --oc-color-rgba-245-158-11-0-10: rgba(245,158,11,0.10);
+    --oc-color-rgba-245-158-11-0-12: rgba(245,158,11,0.12);
+    --oc-color-rgba-245-158-11-0-14: rgba(245,158,11,0.14);
+    --oc-color-rgba-245-158-11-0-2: rgba(245,158,11,0.2);
+    --oc-color-rgba-245-158-11-0-20: rgba(245,158,11,0.20);
+    --oc-color-rgba-245-158-11-0-22: rgba(245,158,11,0.22);
+    --oc-color-rgba-245-158-11-0-28: rgba(245,158,11,0.28);
+    --oc-color-rgba-245-158-11-0-4: rgba(245,158,11,0.4);
+    --oc-color-rgba-245-158-11-0-55: rgba(245,158,11,0.55);
+    --oc-color-rgba-249-250-251-1: rgba(249,250,251,1);
+    --oc-color-rgba-251-191-36-0-22: rgba(251,191,36,0.22);
+    --oc-color-rgba-255-110-110-0-22: rgba(255,110,110,0.22);
+    --oc-color-rgba-255-255-255-0-03: rgba(255,255,255,0.03);
+    --oc-color-rgba-255-255-255-0-07: rgba(255,255,255,0.07);
+    --oc-color-rgba-255-255-255-0-08: rgba(255,255,255,0.08);
+    --oc-color-rgba-255-255-255-0-15: rgba(255,255,255,0.15);
+    --oc-color-rgba-255-255-255-0-16: rgba(255,255,255,0.16);
+    --oc-color-rgba-255-255-255-0-3: rgba(255,255,255,0.3);
+    --oc-color-rgba-255-255-255-0-4: rgba(255,255,255,0.4);
+    --oc-color-rgba-255-255-255-0-6: rgba(255,255,255,0.6);
+    --oc-color-rgba-255-255-255-0-8: rgba(255,255,255,0.8);
+    --oc-color-rgba-255-255-255-0-9: rgba(255,255,255,0.9);
+    --oc-color-rgba-255-255-255-0-92: rgba(255,255,255,0.92);
+    --oc-color-rgba-255-255-255-1: rgba(255,255,255,1);
+    --oc-color-rgba-5-150-105-0-04: rgba(5,150,105,0.04);
+    --oc-color-rgba-5-150-105-0-1: rgba(5,150,105,0.1);
+    --oc-color-rgba-5-150-105-0-10: rgba(5,150,105,0.10);
+    --oc-color-rgba-5-150-105-0-20: rgba(5,150,105,0.20);
+    --oc-color-rgba-5-150-105-0-30: rgba(5,150,105,0.30);
+    --oc-color-rgba-52-211-153-0-2: rgba(52,211,153,0.2);
+    --oc-color-rgba-52-211-153-0-6: rgba(52,211,153,0.6);
+    --oc-color-rgba-55-65-81-0-25: rgba(55,65,81,0.25);
+    --oc-color-rgba-59-130-246-0-06: rgba(59,130,246,0.06);
+    --oc-color-rgba-59-130-246-0-1: rgba(59,130,246,0.1);
+    --oc-color-rgba-59-130-246-0-15: rgba(59,130,246,0.15);
+    --oc-color-rgba-59-130-246-0-30: rgba(59,130,246,0.30);
+    --oc-color-rgba-59-130-246-0-48: rgba(59,130,246,0.48);
+    --oc-color-rgba-59-130-246-0-50: rgba(59,130,246,0.50);
+    --oc-color-rgba-99-102-241-0-5: rgba(99,102,241,0.5);
+    /* Lengths and durations */
+    --oc-ms-0: 0ms;
+    --oc-ms-0-01: 0.01ms;
+    --oc-ms-60: 60ms;
+    --oc-ms-130: 130ms;
+    --oc-ms-160: 160ms;
+    --oc-ms-180: 180ms;
+    --oc-ms-220: 220ms;
+    --oc-ms-230: 230ms;
+    --oc-ms-400: 400ms;
+    --oc-ms-500: 500ms;
+    --oc-s-0: 0s;
+    --oc-s-0-1: 0.1s;
+    --oc-s-0-12: 0.12s;
+    --oc-s-0-15: 0.15s;
+    --oc-s-0-18: 0.18s;
+    --oc-s-0-2: 0.2s;
+    --oc-s-0-22: 0.22s;
+    --oc-s-0-24: 0.24s;
+    --oc-s-0-25: 0.25s;
+    --oc-s-0-3: 0.3s;
+    --oc-s-0-32: 0.32s;
+    --oc-s-0-35: 0.35s;
+    --oc-s-0-4: 0.4s;
+    --oc-s-0-45: 0.45s;
+    --oc-s-0-5: 0.5s;
+    --oc-s-0-55: 0.55s;
+    --oc-s-0-6: 0.6s;
+    --oc-s-0-65: 0.65s;
+    --oc-s-0-7: 0.7s;
+    --oc-s-1: 1s;
+    --oc-s-1-1: 1.1s;
+    --oc-s-1-2: 1.2s;
+    --oc-s-1-4: 1.4s;
+    --oc-s-1-6: 1.6s;
+    --oc-s-1-8: 1.8s;
+    --oc-s-2: 2s;
+    --oc-s-3: 3s;
+    --oc-s-4: 4s;
+    --oc-s-36: 36s;
+    --oc-s-44: 44s;
+    --oc-s-5000: 5000s;
+    --oc-px-neg-30: -30px;
+    --oc-px-neg-8: -8px;
+    --oc-px-neg-7: -7px;
+    --oc-px-neg-6: -6px;
+    --oc-px-neg-5: -5px;
+    --oc-px-neg-4: -4px;
+    --oc-px-neg-3: -3px;
+    --oc-px-neg-2: -2px;
+    --oc-px-neg-1: -1px;
+    --oc-px-0: 0px;
+    --oc-px-0-2: 0.2px;
+    --oc-px-0-3: 0.3px;
+    --oc-px-1: 1px;
+    --oc-px-2: 2px;
+    --oc-px-2-5: 2.5px;
+    --oc-px-3: 3px;
+    --oc-px-3-5: 3.5px;
+    --oc-px-4: 4px;
+    --oc-px-5: 5px;
+    --oc-px-6: 6px;
+    --oc-px-6-2: 6.2px;
+    --oc-px-7: 7px;
+    --oc-px-8: 8px;
+    --oc-px-8-5: 8.5px;
+    --oc-px-9: 9px;
+    --oc-px-10: 10px;
+    --oc-px-10-5: 10.5px;
+    --oc-px-11: 11px;
+    --oc-px-11-5: 11.5px;
+    --oc-px-12: 12px;
+    --oc-px-12-5: 12.5px;
+    --oc-px-12-6: 12.6px;
+    --oc-px-13: 13px;
+    --oc-px-13-5: 13.5px;
+    --oc-px-14: 14px;
+    --oc-px-14-5: 14.5px;
+    --oc-px-15: 15px;
+    --oc-px-15-4: 15.4px;
+    --oc-px-16: 16px;
+    --oc-px-17: 17px;
+    --oc-px-17-5: 17.5px;
+    --oc-px-18: 18px;
+    --oc-px-19: 19px;
+    --oc-px-20: 20px;
+    --oc-px-21: 21px;
+    --oc-px-22: 22px;
+    --oc-px-24: 24px;
+    --oc-px-25: 25px;
+    --oc-px-26: 26px;
+    --oc-px-28: 28px;
+    --oc-px-30: 30px;
+    --oc-px-32: 32px;
+    --oc-px-34: 34px;
+    --oc-px-35: 35px;
+    --oc-px-36: 36px;
+    --oc-px-38: 38px;
+    --oc-px-40: 40px;
+    --oc-px-42: 42px;
+    --oc-px-44: 44px;
+    --oc-px-45: 45px;
+    --oc-px-46: 46px;
+    --oc-px-47: 47px;
+    --oc-px-48: 48px;
+    --oc-px-50: 50px;
+    --oc-px-52: 52px;
+    --oc-px-56: 56px;
+    --oc-px-60: 60px;
+    --oc-px-62: 62px;
+    --oc-px-64: 64px;
+    --oc-px-66: 66px;
+    --oc-px-70: 70px;
+    --oc-px-72: 72px;
+    --oc-px-76: 76px;
+    --oc-px-78: 78px;
+    --oc-px-80: 80px;
+    --oc-px-84: 84px;
+    --oc-px-86: 86px;
+    --oc-px-88: 88px;
+    --oc-px-90: 90px;
+    --oc-px-92: 92px;
+    --oc-px-96: 96px;
+    --oc-px-100: 100px;
+    --oc-px-104: 104px;
+    --oc-px-106: 106px;
+    --oc-px-110: 110px;
+    --oc-px-118: 118px;
+    --oc-px-120: 120px;
+    --oc-px-132: 132px;
+    --oc-px-140: 140px;
+    --oc-px-150: 150px;
+    --oc-px-160: 160px;
+    --oc-px-164: 164px;
+    --oc-px-168: 168px;
+    --oc-px-180: 180px;
+    --oc-px-184: 184px;
+    --oc-px-200: 200px;
+    --oc-px-208: 208px;
+    --oc-px-220: 220px;
+    --oc-px-225: 225px;
+    --oc-px-232: 232px;
+    --oc-px-240: 240px;
+    --oc-px-250: 250px;
+    --oc-px-260: 260px;
+    --oc-px-280: 280px;
+    --oc-px-288: 288px;
+    --oc-px-294: 294px;
+    --oc-px-300: 300px;
+    --oc-px-318: 318px;
+    --oc-px-320: 320px;
+    --oc-px-340: 340px;
+    --oc-px-350: 350px;
+    --oc-px-360: 360px;
+    --oc-px-380: 380px;
+    --oc-px-390: 390px;
+    --oc-px-400: 400px;
+    --oc-px-420: 420px;
+    --oc-px-440: 440px;
+    --oc-px-460: 460px;
+    --oc-px-480: 480px;
+    --oc-px-500: 500px;
+    --oc-px-508: 508px;
+    --oc-px-520: 520px;
+    --oc-px-530: 530px;
+    --oc-px-540: 540px;
+    --oc-px-550: 550px;
+    --oc-px-600: 600px;
+    --oc-px-700: 700px;
+    --oc-px-720: 720px;
+    --oc-px-800: 800px;
+    --oc-px-820: 820px;
+    --oc-px-900: 900px;
+    --oc-px-920: 920px;
+    --oc-px-999: 999px;
+    --oc-px-1200: 1200px;
+    --oc-px-9999: 9999px;
+    --oc-em-neg-0-333: -0.333em;
+    --oc-em-0-02: 0.02em;
+    --oc-em-0-04: 0.04em;
+    --oc-em-0-156: 0.156em;
+    --oc-em-0-2: 0.2em;
+    --oc-em-0-25: 0.25em;
+    --oc-em-0-35: 0.35em;
+    --oc-em-0-42: 0.42em;
+    --oc-em-0-48: 0.48em;
+    --oc-em-0-5: 0.5em;
+    --oc-em-0-68: 0.68em;
+    --oc-em-0-75: 0.75em;
+    --oc-em-0-78: 0.78em;
+    --oc-em-0-8: 0.8em;
+    --oc-em-0-82: 0.82em;
+    --oc-em-0-85: 0.85em;
+    --oc-em-0-88: 0.88em;
+    --oc-em-0-9: 0.9em;
+    --oc-em-0-92: 0.92em;
+    --oc-em-0-95: 0.95em;
+    --oc-em-0-98: 0.98em;
+    --oc-em-1: 1em;
+    --oc-em-1-05: 1.05em;
+    --oc-em-1-1: 1.1em;
+    --oc-em-1-15: 1.15em;
+    --oc-em-1-2: 1.2em;
+    --oc-em-1-3: 1.3em;
+    --oc-em-1-35: 1.35em;
+    --oc-em-1-4: 1.4em;
+    --oc-em-1-5: 1.5em;
+    --oc-em-1-8: 1.8em;
+    --oc-em-4: 4em;
+    --oc-em-5-6: 5.6em;
+    --oc-rem-neg-0-2: -0.2rem;
+    --oc-rem-0-2: 0.2rem;
+    --oc-rem-0-5: 0.5rem;
+    --oc-rem-0-7: 0.7rem;
+    --oc-rem-0-8: 0.8rem;
+    --oc-rem-0-95: 0.95rem;
+    --oc-rem-1: 1rem;
+    --oc-rem-1-3: 1.3rem;
+    --oc-rem-1-4: 1.4rem;
+    --oc-rem-1-5: 1.5rem;
+    --oc-rem-1-8: 1.8rem;
+    --oc-rem-2-5: 2.5rem;
+    --oc-vw-0-57: 0.57vw;
+    --oc-vw-2-2: 2.2vw;
+    --oc-vw-30: 30vw;
+    --oc-vw-40: 40vw;
+    --oc-vw-46: 46vw;
+    --oc-vw-70: 70vw;
+    --oc-vw-90: 90vw;
+    --oc-vw-92: 92vw;
+    --oc-vw-94: 94vw;
+    --oc-vw-95: 95vw;
+    --oc-vw-98: 98vw;
+    --oc-vw-100: 100vw;
+    --oc-vh-34: 34vh;
+    --oc-vh-38: 38vh;
+    --oc-vh-40: 40vh;
+    --oc-vh-42: 42vh;
+    --oc-vh-52: 52vh;
+    --oc-vh-70: 70vh;
+    --oc-vh-80: 80vh;
+    --oc-vh-85: 85vh;
+    --oc-vh-90: 90vh;
+    --oc-vh-95: 95vh;
+    --oc-vh-100: 100vh;
+    /* Z-index layers */
+    --oc-z-neg-1: -1;
+    --oc-z-0: 0;
+    --oc-z-1: 1;
+    --oc-z-2: 2;
+    --oc-z-3: 3;
+    --oc-z-4: 4;
+    --oc-z-5: 5;
+    --oc-z-6: 6;
+    --oc-z-10: 10;
+    --oc-z-30: 30;
+    --oc-z-900: 900;
+    --oc-z-1000: 1000;
+    --oc-z-9999: 9999;
+    --oc-z-10000: 10000;
+    --oc-z-10001: 10001;
+    --oc-z-10003: 10003;
+    --oc-z-10010: 10010;
+    --oc-z-20000: 20000;
+    --oc-z-20001: 20001;
+    --oc-z-20002: 20002;
+    --oc-z-20055: 20055;
+    --oc-z-20060: 20060;
+    --oc-z-20070: 20070;
+    --oc-z-20071: 20071;
+    --oc-z-20080: 20080;
+    --oc-z-20090: 20090;
+    --oc-z-20095: 20095;
+    --oc-z-999999: 999999;
+    --oc-z-1000000: 1000000;
+    --oc-z-1000001: 1000001;
+}
+
+
+
 .oc .oc-icon-check,
 .oc .oc-icon-cross,
 .oc .addr-proxy.on::before,
@@ -116,7 +551,6 @@
 
     /* ── Announcement ── */
     --announcement-end: #1d4ed8;
-    --announcement-icon-bg: rgba(255, 255, 255, 0.1);
 
     /* ── Overlay & Editor ── */
     --overlay-bg: rgba(0, 0, 0, 0.5);
@@ -125,11 +559,14 @@
     /* ── Shadows · Radii · Transitions ── */
     --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    --radius-xs: 4px;
     --radius-sm: 6px;
     --radius-md: 6px;
     --radius-lg: 8px;
-    --transition-fast: 0.15s ease;
-    --transition-normal: 0.3s ease;
+    --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+    --transition-fast: 160ms var(--ease-standard);
+    --transition-normal: 220ms var(--ease-standard);
+    --transition-ui: color 160ms var(--ease-standard), background-color 160ms var(--ease-standard), border-color 160ms var(--ease-standard), box-shadow 160ms var(--ease-standard), opacity 160ms var(--ease-standard), transform 160ms var(--ease-standard);
 
     /* ── Layout & Spacing ── */
     --control-height: 32px;
@@ -150,8 +587,8 @@
 
     /* ── Row Heights (status page) ── */
     --row-1-height: 160px;
-    --row-2-height: 140px;
-    --row-3-height: 140px;
+    --row-2-height: 112px;
+    --row-3-height: 112px;
     --row-4-height: 280px;
 
     /* ── Stripe ── */
@@ -287,7 +724,6 @@ html[data-darkmode="true"] .oc {
 
     /* ── Announcement ── */
     --announcement-end: #3555bf;
-    --announcement-icon-bg: rgba(255, 255, 255, 0.1);
 
     /* ── Overlay & Editor ── */
     --overlay-bg: rgba(0, 0, 0, 0.5);
@@ -781,16 +1217,16 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
  * outside .oc, so it carries .oc itself and uses fixed positioning. ── */
 .oc.oc-theme-panel {
     position: fixed;
-    top: 64px;
-    left: 16px;
-    z-index: 20070;
-    width: 288px;
-    max-width: calc(100vw - 16px);
-    padding: 12px;
-    border: 1px solid var(--border-light);
+    top: var(--oc-px-64);
+    left: var(--oc-px-16);
+    z-index: var(--oc-z-20070);
+    width: var(--oc-px-288);
+    max-width: calc(var(--oc-vw-100) - var(--oc-px-16));
+    padding: var(--oc-px-12);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-lg);
     background: var(--bg-white);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+    box-shadow: 0 var(--oc-px-12) var(--oc-px-32) var(--oc-color-rgba-0-0-0-0-22);
     color: var(--text-primary);
 }
 
@@ -798,11 +1234,11 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 10px;
+    margin-bottom: var(--oc-px-10);
 }
 
 .oc-theme-panel .tp-title {
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 600;
     color: var(--text-title);
 }
@@ -811,9 +1247,9 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
-    margin: 10px 0 6px;
-    font-size: 11px;
+    gap: var(--oc-px-8);
+    margin: var(--oc-px-10) 0 var(--oc-px-6);
+    font-size: var(--oc-px-11);
     color: var(--text-secondary);
 }
 
@@ -824,20 +1260,20 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 .oc-theme-panel .tp-seg {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 3px;
-    border-radius: 8px;
+    gap: var(--oc-px-4);
+    padding: var(--oc-px-3);
+    border-radius: var(--oc-px-8);
     background: var(--bg-gray);
 }
 
 .oc-theme-panel .tp-seg .tp-opt {
     position: relative;
-    height: 26px;
+    height: var(--oc-px-26);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--oc-px-6);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     font-family: inherit;
     cursor: pointer;
     transition: background-color var(--transition-fast), color var(--transition-fast);
@@ -855,11 +1291,11 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 .oc-theme-panel .tp-seg .tp-opt + .tp-opt::before {
     content: '';
     position: absolute;
-    left: -2px;
+    left: var(--oc-px-neg-2);
     top: 50%;
     transform: translateY(-50%);
-    width: 1px;
-    height: 14px;
+    width: var(--oc-px-1);
+    height: var(--oc-px-14);
     background: var(--border-light);
 }
 
@@ -871,17 +1307,17 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 .oc-theme-panel .tp-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
+    gap: var(--oc-px-4);
 }
 
 .oc-theme-panel .tp-theme {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    padding: 7px 2px 6px;
-    border: 1px solid transparent;
-    border-radius: 8px;
+    gap: var(--oc-px-4);
+    padding: var(--oc-px-8) var(--oc-px-2);
+    border: var(--oc-px-1) solid transparent;
+    border-radius: var(--oc-px-8);
     background: none;
     font-family: inherit;
     cursor: pointer;
@@ -898,11 +1334,11 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 
 .oc-theme-panel .tp-sw {
     display: flex;
-    width: 24px;
-    height: 24px;
+    width: var(--oc-px-24);
+    height: var(--oc-px-24);
     border-radius: 50%;
     overflow: hidden;
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+    box-shadow: inset 0 0 0 var(--oc-px-1) var(--oc-color-rgba-0-0-0-0-14);
 }
 
 .oc-theme-panel .tp-sw i {
@@ -910,7 +1346,7 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 }
 
 .oc-theme-panel .tp-name {
-    font-size: 10px;
+    font-size: var(--oc-px-10);
     line-height: 1.25;
     color: var(--text-secondary);
     text-align: center;
@@ -924,10 +1360,10 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
     position: relative;
     display: flex;
     align-items: center;
-    margin-top: 6px;
-    padding: 5px 6px;
-    border: 1px solid transparent;
-    border-radius: 8px;
+    margin-top: var(--oc-px-6);
+    padding: var(--oc-px-4) var(--oc-px-6);
+    border: var(--oc-px-1) solid transparent;
+    border-radius: var(--oc-px-8);
     transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
@@ -943,7 +1379,7 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 .oc-theme-panel .tp-custom-main {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--oc-px-8);
     flex: 1;
     min-width: 0;
     cursor: pointer;
@@ -951,20 +1387,20 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 
 .oc-theme-panel .tp-custom .tp-hex {
     margin-left: auto;
-    font-size: 10px;
+    font-size: var(--oc-px-10);
     color: var(--text-secondary);
     opacity: 0.75;
 }
 
 .oc-theme-panel .tp-custom .tp-custom-apply {
-    height: 22px;
-    padding: 0 9px;
-    margin-left: 6px;
+    height: var(--oc-px-22);
+    padding: 0 var(--oc-px-8);
+    margin-left: var(--oc-px-6);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--oc-px-6);
     background: var(--primary-color);
     color: var(--text-on-primary);
-    font-size: 11px;
+    font-size: var(--oc-px-11);
     font-family: inherit;
     cursor: pointer;
     flex-shrink: 0;
@@ -977,8 +1413,8 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 
 .oc-theme-panel .tp-custom input[type="color"] {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    width: var(--oc-px-1);
+    height: var(--oc-px-1);
     opacity: 0;
     border: 0;
     padding: 0;
@@ -988,21 +1424,17 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 
 .oc-theme-panel .tp-opt:focus-visible,
 .oc-theme-panel .tp-theme:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 1px;
+    outline: var(--oc-px-2) solid var(--primary-color);
+    outline-offset: var(--oc-px-1);
 }
 
 .oc-flex-center { display: flex; align-items: center; }
 
 .oc-flex-1 { flex: 1; }
 
-.oc-ml-2 { margin-left: 8px; }
+.oc-ml-2 { margin-left: var(--oc-px-8); }
 
-.oc-mb-5 { margin-bottom: 20px; }
-
-.oc-mt-5 { margin-top: 20px; }
-
-.oc-svg-inline { vertical-align: middle; margin-right: 4px; flex-shrink: 0; }
+.oc-svg-inline { vertical-align: middle; margin-right: var(--oc-px-4); flex-shrink: 0; }
 
 .oc-w100 { width: 100%; }
 
@@ -1015,28 +1447,28 @@ html[data-darkmode="true"][data-oc-theme="smoky"] .oc {
 
 /* Inline emphasis used by the CBI models (replacing style=color:green/red); some of
  * those pages sit outside .oc, hence the literal dark overrides */
-.oc-txt-good { color: var(--success-color, #059669); }
-.oc-txt-bad { color: var(--error-color, #dc2626); }
+.oc-txt-good { color: var(--success-color, var(--oc-color-059669)); }
+.oc-txt-bad { color: var(--error-color, var(--oc-color-dc2626)); }
 
-html[data-darkmode="true"] .oc-txt-good { color: #34d399; }
+html[data-darkmode="true"] .oc-txt-good { color: var(--oc-color-34d399); }
 
-html[data-darkmode="true"] .oc-txt-bad { color: #ff7070; }
+html[data-darkmode="true"] .oc-txt-bad { color: var(--oc-color-ff7070); }
 
 /* ── Upload page bar (responsive 1/2/3 rows) ── */
 .oc .upload-bar {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: var(--oc-px-8);
     flex-wrap: wrap;
     width: auto;
-    max-width: 800px;
+    max-width: var(--oc-px-800);
     margin: 0 auto 0 auto;
     line-height: normal;
     overflow-x: visible;
     border-radius: 0;
     position: relative;
-    padding-bottom: 12px;
+    padding-bottom: var(--oc-px-12);
 }
 
 .oc .upload-bar::after {
@@ -1046,7 +1478,7 @@ html[data-darkmode="true"] .oc-txt-bad { color: #ff7070; }
     left: 50%;
     transform: translateX(-50%);
     width: 50%;
-    height: 1px;
+    height: var(--oc-px-1);
     background-color: var(--border-light);
 }
 
@@ -1066,14 +1498,14 @@ html[data-darkmode="true"] .oc-txt-bad { color: #ff7070; }
 }
 
 .oc .upload-bar .form-file {
-    flex: 1 1 260px;
-    min-width: 180px;
+    flex: 1 1 var(--oc-px-260);
+    min-width: var(--oc-px-180);
 }
 
 /* ── Upload note / result ── */
 .oc .upload-note {
-    max-width: 720px;
-    margin: 0px auto 0 auto;
+    max-width: var(--oc-px-720);
+    margin: var(--oc-px-0) auto 0 auto;
     text-align: center;
     line-height: 1.5;
 }
@@ -1081,8 +1513,8 @@ html[data-darkmode="true"] .oc-txt-bad { color: #ff7070; }
 .oc .upload-note-default,
 .oc .upload-result {
     display: inline-block;
-    padding: 8px 0;
-    font-size: 12px;
+    padding: var(--oc-px-8) 0;
+    font-size: var(--oc-px-12);
     color: var(--text-secondary);
 }
 
@@ -1093,31 +1525,31 @@ html[data-darkmode="true"] .oc-txt-bad { color: #ff7070; }
 /* ── File input (matches form-input / form-select height) ── */
 .oc .form-file {
     flex: 1;
-    min-width: 200px;
-    height: 40px;
+    min-width: var(--oc-px-200);
+    height: var(--oc-px-40);
     padding: 0;
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--bg-white);
     color: var(--text-secondary);
-    font-size: 14px;
-    transition: all var(--transition-fast);
+    font-size: var(--oc-px-14);
+    transition: var(--transition-ui);
     cursor: pointer;
 }
 
 .oc .form-file::file-selector-button {
     height: 100%;
-    padding: 0 14px;
-    margin-right: 12px;
+    padding: 0 var(--oc-px-16);
+    margin-right: var(--oc-px-12);
     border: none;
-    border-right: 1px solid var(--border-light);
+    border-right: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm) 0 0 var(--radius-sm);
     background: var(--primary-color);
     color: var(--text-on-primary);
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 500;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
 }
 
 .oc .form-file::file-selector-button:hover {
@@ -1127,7 +1559,7 @@ html[data-darkmode="true"] .oc-txt-bad { color: #ff7070; }
 .oc .form-file:focus {
     outline: none;
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
 /* dark mode */
@@ -1173,12 +1605,12 @@ html[data-darkmode="true"] .oc svg {
     width: var(--icon-btn-size);
     height: var(--icon-btn-size);
     min-width: var(--icon-btn-size);
-    border: 1px solid var(--border-color);
+    border: var(--oc-px-1) solid var(--border-color);
     border-radius: var(--radius-sm);
     background: var(--bg-white);
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
     padding: 0;
     font-size: 0;
     overflow: hidden;
@@ -1188,13 +1620,13 @@ html[data-darkmode="true"] .oc svg {
     background: var(--bg-light) !important;
     border-color: var(--primary-color) !important;
     color: var(--primary-color) !important;
-    transform: translateY(-1px) !important;
+    transform: translateY(var(--oc-px-neg-1)) !important;
     box-shadow: var(--shadow-sm) !important;
 }
 
 .oc .icon-btn svg {
-    width: 14px !important;
-    height: 14px !important;
+    width: var(--oc-px-14) !important;
+    height: var(--oc-px-14) !important;
     flex-shrink: 0 !important;
 }
 
@@ -1205,8 +1637,11 @@ html[data-darkmode="true"] .oc svg {
     text-decoration: none;
     opacity: 0.7;
     transition: opacity var(--transition-fast);
-    margin-bottom: 2px;
+    margin-bottom: var(--oc-px-2);
     border-radius: var(--radius-sm);
+    /* help marks are tapped for their title on touch screens, where only pointer-like
+     * cursors make the tap reach a delegated click listener */
+    cursor: help;
 }
 
 .oc .help-link:hover {
@@ -1215,12 +1650,12 @@ html[data-darkmode="true"] .oc svg {
 }
 
 .oc .help-link svg {
-    width: 12px;
-    height: 12px;
+    width: var(--oc-px-12);
+    height: var(--oc-px-12);
 }
 
 .oc .config-file-name {
-    font-size: 20px;
+    font-size: var(--oc-px-20);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -1233,8 +1668,8 @@ html[data-darkmode="true"] .oc svg {
     display: flex;
     background: var(--bg-gray);
     border-radius: var(--radius-md);
-    padding: 4px;
-    gap: 4px;
+    padding: var(--oc-px-4);
+    gap: var(--oc-px-4);
 }
 
 .oc .mode-tab {
@@ -1242,17 +1677,17 @@ html[data-darkmode="true"] .oc svg {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 12px 16px;
+    gap: var(--oc-px-6);
+    padding: var(--oc-px-12) var(--oc-px-16);
     border: none !important;
-    border-radius: calc(var(--radius-md) - 2px);
+    border-radius: calc(var(--radius-md) - var(--oc-px-2));
     background: transparent;
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     font-weight: 500;
     line-height: normal;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
 }
 
 .oc .mode-tab:hover {
@@ -1268,8 +1703,8 @@ html[data-darkmode="true"] .oc svg {
 
 .oc .mode-tab svg {
     display: block;
-    width: 14px;
-    height: 14px;
+    width: var(--oc-px-14);
+    height: var(--oc-px-14);
     flex-shrink: 0;
 }
 
@@ -1281,12 +1716,12 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-group {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--oc-px-8);
     position: relative;
 }
 
 .oc .form-group label {
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     font-weight: 500;
     color: var(--text-primary);
 }
@@ -1299,29 +1734,29 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-select-wrapper::after {
     content: '';
     position: absolute;
-    right: 12px;
+    right: var(--oc-px-12);
     top: 50%;
     transform: translateY(-50%);
     width: 0;
     height: 0;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 4px solid var(--text-secondary);
+    border-left: var(--oc-px-4) solid transparent;
+    border-right: var(--oc-px-4) solid transparent;
+    border-top: var(--oc-px-4) solid var(--text-secondary);
     pointer-events: none;
 }
 
 .oc .form-input,
 .oc .form-select {
     width: 100%;
-    height: 40px;
-    padding: 10px 12px;
+    height: var(--oc-px-40);
+    padding: var(--oc-px-10) var(--oc-px-12);
     min-width: 0;
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--bg-white) !important;
     color: var(--text-primary);
-    font-size: 14px;
-    transition: all var(--transition-fast);
+    font-size: var(--oc-px-14);
+    transition: var(--transition-ui);
     -webkit-appearance: none;
     -moz-appearance: none;
     appearance: none;
@@ -1331,7 +1766,7 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-select:focus {
     outline: none;
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
 .oc .form-input::placeholder {
@@ -1341,46 +1776,66 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-select {
     cursor: pointer;
     box-sizing: border-box;
-    padding: 0 12px;
-    line-height: 38px;
+    padding: 0 var(--oc-px-12);
+    line-height: var(--oc-px-38);
 }
 
 .oc .form-textarea {
     width: 100%;
-    min-height: 150px;
-    padding: 10px 12px;
-    border: 1px solid var(--border-light);
+    min-height: var(--oc-px-150);
+    padding: var(--oc-px-10) var(--oc-px-12);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--bg-white);
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     font-family: inherit;
     resize: vertical;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
 }
 
 .oc .form-textarea:focus {
     outline: none;
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
+}
+
+.oc .form-input:disabled,
+.oc .form-select:disabled,
+.oc .form-textarea:disabled {
+    background: var(--bg-gray) !important;
+    border-color: var(--border-light);
+    color: var(--text-secondary);
+    -webkit-text-fill-color: var(--text-secondary);
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.oc .form-textarea:disabled {
+    resize: none;
+}
+
+.oc .form-input:disabled::placeholder,
+.oc .form-textarea:disabled::placeholder {
+    color: var(--text-secondary);
 }
 
 .oc .oc-usage-help-float {
     position: fixed;
-    bottom: 24px;
-    right: 24px;
-    width: 48px;
-    height: 48px;
+    bottom: var(--oc-px-24);
+    right: var(--oc-px-24);
+    width: var(--oc-px-48);
+    height: var(--oc-px-48);
     border-radius: 50%;
-    background: var(--primary-color, #3b82f6);
+    background: var(--primary-color, var(--oc-color-3b82f6));
     color: var(--text-on-primary);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    z-index: 9999;
-    box-shadow: 0 4px 12px var(--primary-a40);
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    z-index: var(--oc-z-9999);
+    box-shadow: 0 var(--oc-px-4) var(--oc-px-12) var(--primary-a40);
+    transition: transform var(--oc-ms-160) var(--ease-standard), box-shadow var(--oc-ms-160) var(--ease-standard);
     border: none;
     outline: none;
     will-change: transform;
@@ -1400,8 +1855,8 @@ html[data-darkmode="true"] .oc svg {
 
 .oc .form-row {
     display: flex;
-    gap: 16px;
-    padding-top: 5px;
+    gap: var(--oc-px-16);
+    padding-top: var(--oc-px-4);
 }
 
 .oc .form-half {
@@ -1411,11 +1866,11 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-checkbox {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--oc-px-8);
     cursor: pointer;
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     color: var(--text-primary);
-    margin-bottom: 5px;
+    margin-bottom: var(--oc-px-5);
 }
 
 .oc .form-checkbox input[type="checkbox"] {
@@ -1423,13 +1878,13 @@ html[data-darkmode="true"] .oc svg {
 }
 
 .oc .checkmark {
-    width: 16px;
-    height: 16px;
-    border: 2px solid var(--border-light);
-    border-radius: 3px;
+    width: var(--oc-px-16);
+    height: var(--oc-px-16);
+    border: var(--oc-px-2) solid var(--border-light);
+    border-radius: var(--oc-px-3);
     background: var(--bg-white);
     position: relative;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
     flex-shrink: 0;
 }
 
@@ -1441,12 +1896,12 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-checkbox input[type="checkbox"]:checked + .checkmark::after {
     content: '';
     position: absolute;
-    left: 3px;
+    left: var(--oc-px-3);
     top: 0;
-    width: 4px;
-    height: 8px;
+    width: var(--oc-px-4);
+    height: var(--oc-px-8);
     border: solid var(--text-on-primary);
-    border-width: 0 2px 2px 0;
+    border-width: 0 var(--oc-px-2) var(--oc-px-2) 0;
     transform: rotate(45deg);
 }
 
@@ -1457,10 +1912,10 @@ html[data-darkmode="true"] .oc svg {
 }
 
 .oc .form-help {
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     color: var(--text-secondary);
     margin-top: 0;
-    margin-bottom: 10px;
+    margin-bottom: var(--oc-px-10);
     line-height: 1.4;
     display: flex;
     align-items: flex-start;
@@ -1470,10 +1925,10 @@ html[data-darkmode="true"] .oc svg {
 .oc .form-help::before {
     content: '';
     display: inline-block;
-    width: 12px;
-    height: 12px;
+    width: var(--oc-px-12);
+    height: var(--oc-px-12);
     flex-shrink: 0;
-    margin-top: 2px;
+    margin-top: var(--oc-px-2);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='10'%3E%3C/circle%3E%3Cpath d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'%3E%3C/path%3E%3Cline x1='12' y1='17' x2='12.01' y2='17'%3E%3C/line%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: center;
@@ -1481,18 +1936,38 @@ html[data-darkmode="true"] .oc svg {
     opacity: 0.7;
 }
 
+.oc .form-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--section-gap);
+    margin-bottom: var(--oc-px-12);
+    padding: var(--oc-px-10) var(--oc-px-20);
+    border-radius: var(--radius-sm);
+    background: var(--primary-a10);
+    color: var(--primary-color);
+    font-size: var(--oc-px-14);
+    line-height: 1.5;
+    text-align: center;
+}
+
+.oc .form-banner svg {
+    flex-shrink: 0;
+    display: block;
+}
+
 /* required mark of the form labels: same tokens as .guide-tag.req in oc-guide.css,
    keep the two in sync so the popups and the form labels show the same pill */
 .oc label .guide-tag {
     display: inline-block;
-    margin-left: 5px;
-    padding: 0 6px;
-    border: 1px solid currentColor;
-    border-radius: 999px;
-    font-size: 10.5px;
+    margin-left: var(--oc-px-5);
+    padding: 0 var(--oc-px-6);
+    border: var(--oc-px-1) solid currentColor;
+    border-radius: var(--radius-xs);
+    font-size: var(--oc-px-10-5);
     font-weight: 600;
-    line-height: 15px;
-    vertical-align: 1px;
+    line-height: var(--oc-px-15);
+    vertical-align: var(--oc-px-1);
     white-space: nowrap;
 }
 
@@ -1502,22 +1977,22 @@ html[data-darkmode="true"] .oc svg {
 }
 
 .oc label .guide-tag.opt {
-    background: rgba(100, 116, 139, 0.16);
-    color: #475569;
+    background: var(--oc-color-rgba-100-116-139-0-16);
+    color: var(--oc-color-475569);
 }
 
 .oc .subconverter-version-status {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--oc-px-8);
     max-width: 100%;
-    margin: 8px 0;
-    padding: 8px 12px;
-    border: 1px solid var(--border-light);
-    border-radius: 8px;
+    margin: var(--oc-px-8) 0;
+    padding: var(--oc-px-8) var(--oc-px-12);
+    border: var(--oc-px-1) solid var(--border-light);
+    border-radius: var(--oc-px-8);
     background: var(--bg-light);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     line-height: 1.6;
     box-sizing: border-box;
     word-break: break-word;
@@ -1542,7 +2017,7 @@ html[data-darkmode="true"] .oc svg {
 }
 
 .oc .subconverter-version-status + .oc-warn-strip {
-    margin-top: 4px;
+    margin-top: var(--oc-px-4);
 }
 
 .oc .subconverter-version-status:has(+ .oc-warn-strip) {
@@ -1564,8 +2039,8 @@ html[data-darkmode="true"] .oc svg {
 .oc .subconverter-version-status[data-state="unrecognized"],
 .oc .subconverter-version-status[data-state="empty"] {
     border-color: var(--tip-color);
-    background: rgba(245, 158, 11, 0.08);
-    color: #92400e;
+    background: var(--oc-color-rgba-245-158-11-0-08);
+    color: var(--oc-color-92400e);
 }
 
 .oc .subconverter-version-status[data-state="error"] {
@@ -1576,12 +2051,12 @@ html[data-darkmode="true"] .oc svg {
 
 html[data-darkmode="true"] .oc .subconverter-version-status[data-state="unrecognized"],
 html[data-darkmode="true"] .oc .subconverter-version-status[data-state="empty"] {
-    background: rgba(245, 158, 11, 0.14);
-    color: #fbbf24;
+    background: var(--oc-color-rgba-245-158-11-0-14);
+    color: var(--oc-color-fbbf24);
 }
 
 [data-page^="admin-services-openclash-config-subscribe-edit"] #cbi-openclash > .cbi-section:not(.cbi-tblsection) > .cbi-section-node[id^="cbi-openclash-"] {
-    padding-top: 14px;
+    padding-top: var(--oc-px-14);
 }
 
 [data-page^="admin-services-openclash-config-subscribe-edit"] #cbi-openclash > .cbi-section:not(.cbi-tblsection) textarea.cbi-input-textarea {
@@ -1599,7 +2074,7 @@ html[data-darkmode="true"] .oc .filename-input-container input {
 html[data-darkmode="true"] .oc .form-input:focus,
 html[data-darkmode="true"] .oc .form-select:focus {
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
 html[data-darkmode="true"] .oc .form-input::placeholder {
@@ -1614,11 +2089,20 @@ html[data-darkmode="true"] .oc .form-textarea {
 
 html[data-darkmode="true"] .oc .form-textarea:focus {
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
 html[data-darkmode="true"] .oc .form-textarea::placeholder {
     color: var(--text-secondary);
+}
+
+html[data-darkmode="true"] .oc .form-input:disabled,
+html[data-darkmode="true"] .oc .form-select:disabled,
+html[data-darkmode="true"] .oc .form-textarea:disabled {
+    background-color: var(--bg-gray) !important;
+    border-color: var(--border-light);
+    color: var(--text-secondary);
+    -webkit-text-fill-color: var(--text-secondary);
 }
 
 html[data-darkmode="true"] .oc label .guide-tag.req {
@@ -1627,7 +2111,7 @@ html[data-darkmode="true"] .oc label .guide-tag.req {
 }
 
 html[data-darkmode="true"] .oc label .guide-tag.opt {
-    background: rgba(148, 163, 184, 0.22);
+    background: var(--oc-color-rgba-148-163-184-0-22);
     color: var(--text-secondary);
 }
 
@@ -1650,8 +2134,8 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border-light);
+    padding: var(--oc-px-16) var(--oc-px-20);
+    border-bottom: var(--oc-px-1) solid var(--border-light);
     background: var(--bg-gray);
     flex-shrink: 0;
     cursor: move;
@@ -1661,8 +2145,8 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 }
 
 .oc .config-editor-title {
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--oc-px-16);
+    font-weight: 500;
     color: var(--text-primary);
     display: flex;
     align-items: center;
@@ -1672,7 +2156,7 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     text-overflow: ellipsis;
     white-space: nowrap;
     flex: 1 1 auto;
-    padding-right: 10px;
+    padding-right: var(--oc-px-10);
 }
 
 .oc .config-editor-title #editTitle,
@@ -1684,19 +2168,19 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 
 .oc .config-editor-title .config-file-name {
     color: var(--primary-color);
-    font-weight: 700;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     display: inline-block;
     vertical-align: bottom;
-    padding: 3px 14px;
+    padding: var(--oc-px-3) var(--oc-px-16);
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    max-width: 40vw;
+    max-width: var(--oc-vw-40);
     background: var(--primary-a30);
-    border-radius: 12px;
+    border-radius: var(--oc-px-12);
     line-height: 1.4;
 }
 
@@ -1722,7 +2206,7 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     position: absolute;
     top: 0; left: 0; right: 0; bottom: 0;
     background: var(--bg-white);
-    z-index: 2;
+    z-index: var(--oc-z-2);
 }
 
 /* the edit modal ships with the client page while its sheet (oc-config-edit.css) is
@@ -1741,23 +2225,23 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     gap: var(--section-gap);
     background: var(--bg-white);
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--oc-px-14);
 }
 
 .oc .config-editor-loading .loading-spinner {
-    width: 22px;
-    height: 22px;
-    border-width: 3px;
+    width: var(--oc-px-22);
+    height: var(--oc-px-22);
+    border-width: var(--oc-px-3);
 }
 
 .oc .oc-editor-fallback {
-    margin: 6px 0;
-    padding: 8px 10px;
-    border: 1px solid var(--warning-a10);
+    margin: var(--oc-px-6) 0;
+    padding: var(--oc-px-8) var(--oc-px-10);
+    border: var(--oc-px-1) solid var(--warning-a10);
     border-radius: var(--radius-sm);
     background: var(--warning-a10);
     color: var(--warning-color);
-    font-size: 12px;
+    font-size: var(--oc-px-12);
 }
 
 .oc .oc-scroll-lock {
@@ -1767,12 +2251,12 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 .oc .loading-spinner {
     display: inline-block;
     flex-shrink: 0;
-    width: 1em;
-    height: 1em;
-    border: 2px solid var(--primary-color);
+    width: var(--oc-em-1);
+    height: var(--oc-em-1);
+    border: var(--oc-px-2) solid var(--primary-color);
     border-right-color: transparent;
     border-radius: 50%;
-    animation: spin 1s linear infinite;
+    animation: spin var(--oc-s-1) linear infinite;
 }
 
 .oc .oc-spinner-row {
@@ -1789,8 +2273,8 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 4px 12px;
-    padding: 8px 16px;
+    gap: var(--oc-px-4) var(--oc-px-12);
+    padding: var(--oc-px-8) var(--oc-px-16);
     background: var(--bg-gray);
     flex-shrink: 0;
     position: relative;
@@ -1798,16 +2282,16 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 
 .oc .oc-merge-footer {
     border-radius: var(--radius-sm);
-    margin: 8px 0;
+    margin: var(--oc-px-8) 0;
 }
 
 /* LuCI's .cbi-section-descr title styling breaks the merge header row: the overrides live here */
 .oc .oc-merge-section-descr {
     display: flex !important;
     align-items: center;
-    gap: 6px;
-    padding: 10px 10px;
-    min-height: 50px;
+    gap: var(--oc-px-6);
+    padding: var(--oc-px-10) var(--oc-px-10);
+    min-height: var(--oc-px-50);
     cursor: default;
     user-select: text;
     margin-bottom: unset;
@@ -1817,11 +2301,11 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     position: relative;
     background: var(--bg-gray);
     border-radius: var(--radius-md);
-    padding: 12px;
+    padding: var(--oc-px-12);
 }
 
 .oc .config-editor-status {
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     color: var(--text-secondary);
     flex: 1 1 0;
     min-width: 0;
@@ -1830,7 +2314,7 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 }
 
 .oc .config-editor-help {
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     color: var(--text-secondary);
     opacity: 0.8;
     flex: 1 1 0;
@@ -1849,7 +2333,7 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
     flex: 1 1 0;
     min-width: 0;
     width: 0;
-    padding: 12px 0;
+    padding: var(--oc-px-12) 0;
     box-sizing: border-box;
 }
 
@@ -1876,18 +2360,18 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 
 /* ---- CBI section description ---- */
 .oc .cbi-section-descr {
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     color: var(--text-secondary);
     background: var(--bg-gray);
-    padding: 2px 4px;
-    margin: 8px 0;
+    padding: var(--oc-px-2) var(--oc-px-4);
+    margin: var(--oc-px-8) 0;
     border-radius: var(--radius-sm);
     line-height: 1.5;
 }
 
 .oc .cbi-section-card {
     background: var(--bg-white);
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-lg);
     padding: var(--card-outer-padding);
     box-shadow: var(--shadow-sm);
@@ -1901,14 +2385,14 @@ html[data-darkmode="true"] .oc #config-mode-tabs .mode-tab.active {
 }
 
 .tool_label:hover {
-    border-color: rgba(0, 0, 0, 0) !important;
+    border-color: var(--oc-color-rgba-0-0-0-0) !important;
     background-color: unset !important;
     color: unset !important;
     cursor: unset !important;
 }
 
 .tool_label::after {
-    border-color: rgba(0, 0, 0, 0) !important;
+    border-color: var(--oc-color-rgba-0-0-0-0) !important;
     background-color: unset !important;
     color: unset !important;
     cursor: unset !important;
@@ -1938,13 +2422,13 @@ ul {
 }
 
 .oc .config-editor-title {
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--oc-px-16);
+    font-weight: 500;
     color: var(--text-primary);
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    gap: 8px;
+    gap: var(--oc-px-8);
     text-align: left;
     flex: 1;
 }
@@ -1956,23 +2440,18 @@ ul {
     text-decoration: none;
     opacity: .7;
     transition: opacity var(--transition-fast);
-    margin-bottom: 2px;
+    margin-bottom: var(--oc-px-2);
     border-radius: var(--radius-sm);
-}
-
-.oc .help-link:hover {
-    opacity: 1;
-    background: var(--primary-a10);
 }
 
 .oc .select-popup-footer {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     align-items: stretch;
-    gap: 10px;
-    margin-top: 16px;
+    gap: var(--oc-px-10);
+    margin-top: var(--oc-px-16);
     padding: var(--card-outer-padding);
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-md);
     background: var(--bg-gray);
     box-shadow: var(--shadow-sm);
@@ -1985,25 +2464,25 @@ ul {
 }
 
 .oc .select-popup-footer.log-footer .footer-btn {
-    flex: 1 1 140px;
-    max-width: 220px;
+    flex: 1 1 var(--oc-px-140);
+    max-width: var(--oc-px-220);
 }
 
 .oc .footer-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: var(--oc-px-6);
     width: 100%;
-    padding: 10px 14px;
-    border: 1px solid var(--primary-color);
+    padding: var(--oc-px-10) var(--oc-px-16);
+    border: var(--oc-px-1) solid var(--primary-color);
     border-radius: var(--radius-sm);
     background: var(--primary-color);
     color: var(--text-on-primary);
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 500;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
     white-space: nowrap;
     box-sizing: border-box;
     line-height: normal;
@@ -2014,8 +2493,8 @@ ul {
 }
 
 .oc .footer-btn svg {
-    width: 1.1em;
-    height: 1.1em;
+    width: var(--oc-em-1-1);
+    height: var(--oc-em-1-1);
     flex-shrink: 0;
     display: block;
 }
@@ -2048,14 +2527,14 @@ ul {
  * ========================================================================== */
 @media (max-width: 768px) {
     /* floating action buttons - status/merge/log pages */
-    .oc .oc-usage-help-float { width: 44px; height: 44px; }
+    .oc .oc-usage-help-float { width: var(--oc-px-44); height: var(--oc-px-44); }
     .oc .oc-float-stack .oc-usage-help-float svg,
-        .oc #oc-merge-toggle-btn.oc-usage-help-float svg { width: 22px; height: 22px; }
-    .oc .config-file-name { max-width: 100%; font-size: 18px; }
+        .oc #oc-merge-toggle-btn.oc-usage-help-float svg { width: var(--oc-px-22); height: var(--oc-px-22); }
+    .oc .config-file-name { max-width: 100%; font-size: var(--oc-px-18); }
     /* config_upload.htm */
-    .oc .form-help { font-size: 11px; margin-bottom: 10px; gap: 5px; }
-    .oc .form-help::before { width: 11px; height: 11px; margin-top: 1px; }
-    .oc .config-editor-actions { gap: 5px; }
+    .oc .form-help { font-size: var(--oc-px-11); margin-bottom: var(--oc-px-10); gap: var(--oc-px-6); }
+    .oc .form-help::before { width: var(--oc-px-11); height: var(--oc-px-11); margin-top: var(--oc-px-1); }
+    .oc .config-editor-actions { gap: var(--oc-px-6); }
     .oc .config-editor-title #editTitle {
             flex: 0 1 auto;
             min-width: 0;
@@ -2074,45 +2553,45 @@ ul {
         }
     /* myip.htm */
     .oc { --card-item-min-height: 80px; --card-title-size: 14px; --card-title-size-sm: 12px; }
-    .oc .select-popup-footer { grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 10px; }
+    .oc .select-popup-footer { grid-template-columns: repeat(2, 1fr); gap: var(--oc-px-6); padding: var(--oc-px-10); }
     .oc .select-popup-footer .select-class {
-            height: 32px;
-            min-height: 32px;
-            padding: 5px 28px 5px 10px;
-            line-height: 20px;
+            height: var(--oc-px-32);
+            min-height: var(--oc-px-32);
+            padding: var(--oc-px-5) var(--oc-px-28) var(--oc-px-5) var(--oc-px-10);
+            line-height: var(--oc-px-20);
         }
-    .oc .footer-btn { font-size: 12px; padding: 6px 10px; height: 32px; }
+    .oc .footer-btn { font-size: var(--oc-px-12); padding: var(--oc-px-6) var(--oc-px-10); height: var(--oc-px-32); }
 }
 
 @media (max-width: 480px) {
     /* floating action buttons - status/merge/log pages */
-    .oc .oc-usage-help-float { width: 40px; height: 40px; }
+    .oc .oc-usage-help-float { width: var(--oc-px-40); height: var(--oc-px-40); }
     .oc .oc-float-stack .oc-usage-help-float svg,
-        .oc #oc-merge-toggle-btn.oc-usage-help-float svg { width: 20px; height: 20px; }
-    .oc .icon-btn svg { width: 12px !important; height: 12px !important; }
-    .oc .config-file-name { font-size: 15px; }
+        .oc #oc-merge-toggle-btn.oc-usage-help-float svg { width: var(--oc-px-20); height: var(--oc-px-20); }
+    .oc .icon-btn svg { width: var(--oc-px-12) !important; height: var(--oc-px-12) !important; }
+    .oc .config-file-name { font-size: var(--oc-px-15); }
     /* config_upload.htm */
-    .oc .form-help { font-size: 10px; margin-bottom: 8px; gap: 4px; }
-    .oc .form-help::before { width: 10px; height: 10px; margin-top: 1px; }
-    .oc .mode-tab { padding: 10px 12px; font-size: 13px; }
-    .oc .mode-tab svg { width: 12px; height: 12px; }
+    .oc .form-help { font-size: var(--oc-px-10); margin-bottom: var(--oc-px-8); gap: var(--oc-px-4); }
+    .oc .form-help::before { width: var(--oc-px-10); height: var(--oc-px-10); margin-top: var(--oc-px-1); }
+    .oc .mode-tab { padding: var(--oc-px-10) var(--oc-px-12); font-size: var(--oc-px-13); }
+    .oc .mode-tab svg { width: var(--oc-px-12); height: var(--oc-px-12); }
     /* myip.htm */
     .oc { --card-outer-padding: 8px; --section-gap: 10px; --card-grid-gap: 6px; --card-item-min-height: 70px; --card-title-size: 13px; --icon-btn-size: 24px; --control-row-height: 28px; }
-    .oc .select-popup-footer { grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 8px; }
+    .oc .select-popup-footer { grid-template-columns: repeat(2, 1fr); gap: var(--oc-px-4); padding: var(--oc-px-8); }
     .oc .select-popup-footer .select-class {
-            height: 30px;
-            min-height: 30px;
-            padding: 4px 24px 4px 8px;
-            line-height: 20px;
+            height: var(--oc-px-30);
+            min-height: var(--oc-px-30);
+            padding: var(--oc-px-4) var(--oc-px-24) var(--oc-px-4) var(--oc-px-8);
+            line-height: var(--oc-px-20);
         }
-    .oc .footer-btn { font-size: 11px; padding: 5px 8px; gap: 4px; height: 30px; }
+    .oc .footer-btn { font-size: var(--oc-px-11); padding: var(--oc-px-5) var(--oc-px-8); gap: var(--oc-px-4); height: var(--oc-px-30); }
 }
 
 @media (max-width: 320px) {
     /* floating action buttons - status/merge/log pages */
-    .oc .oc-usage-help-float { width: 36px; height: 36px; }
+    .oc .oc-usage-help-float { width: var(--oc-px-36); height: var(--oc-px-36); }
     .oc .oc-float-stack .oc-usage-help-float svg,
-        .oc #oc-merge-toggle-btn.oc-usage-help-float svg { width: 18px; height: 18px; }
+        .oc #oc-merge-toggle-btn.oc-usage-help-float svg { width: var(--oc-px-18); height: var(--oc-px-18); }
 }
 
 /* ==========================================================================
@@ -2126,21 +2605,21 @@ ul {
     display: flex !important;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: var(--oc-px-6);
     width: 100% !important;
-    max-width: 320px;
+    max-width: var(--oc-px-320);
     margin: 0 auto !important;
     /* fixed height: the UA only centres the label while the content box fits the line */
-    height: 35px !important;
-    padding: 0 14px;
-    border: 1px solid var(--primary-color) !important;
+    height: var(--oc-px-35) !important;
+    padding: 0 var(--oc-px-16);
+    border: var(--oc-px-1) solid var(--primary-color) !important;
     border-radius: var(--radius-sm);
     background: var(--primary-color) !important;
     color: var(--text-on-primary);
-    font-size: 13px;
+    font-size: var(--oc-px-13);
     font-weight: 500;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: var(--transition-ui);
     white-space: nowrap;
     box-sizing: border-box;
     line-height: normal;
@@ -2165,11 +2644,11 @@ ul {
 }
 
 @media (max-width: 768px) {
-    .oc.cbi-button.cbi-button { font-size: 12px; padding: 0 10px; height: 32px !important; }
+    .oc.cbi-button.cbi-button { font-size: var(--oc-px-12); padding: 0 var(--oc-px-10); height: var(--oc-px-32) !important; }
 }
 
 @media (max-width: 480px) {
-    .oc.cbi-button.cbi-button { font-size: 11px; padding: 0 8px; gap: 4px; height: 30px !important; }
+    .oc.cbi-button.cbi-button { font-size: var(--oc-px-11); padding: 0 var(--oc-px-8); gap: var(--oc-px-4); height: var(--oc-px-30) !important; }
 }
 
 /* ==========================================================================
@@ -2178,13 +2657,13 @@ ul {
  * ========================================================================== */
 .oc.oc-toast-stack {
     position: fixed;
-    right: 16px;
-    bottom: 86px;
-    z-index: 10000;
+    right: var(--oc-px-16);
+    bottom: var(--oc-px-86);
+    z-index: var(--oc-z-10000);
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 8px;
+    gap: var(--oc-px-8);
     width: auto;
     pointer-events: none;
 }
@@ -2193,21 +2672,21 @@ ul {
     pointer-events: auto;
     display: flex;
     align-items: center;
-    gap: 10px;
-    max-width: 320px;
-    max-height: 140px;
-    padding: 10px 14px;
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-left-width: 3px;
-    border-radius: 10px;
-    background: var(--bg-white, #ffffff);
-    color: var(--text-primary, #374151);
-    font-size: 13px;
+    gap: var(--oc-px-10);
+    max-width: var(--oc-px-320);
+    max-height: var(--oc-px-140);
+    padding: var(--oc-px-10) var(--oc-px-16);
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-left-width: var(--oc-px-3);
+    border-radius: var(--oc-px-10);
+    background: var(--bg-white, var(--oc-color-ffffff));
+    color: var(--text-primary, var(--oc-color-374151));
+    font-size: var(--oc-px-13);
     line-height: 1.45;
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.06);
+    box-shadow: 0 var(--oc-px-6) var(--oc-px-16) var(--oc-color-rgba-0-0-0-0-1), 0 var(--oc-px-2) var(--oc-px-6) var(--oc-color-rgba-0-0-0-0-06);
     cursor: pointer;
     overflow: hidden;
-    animation: oc-toast-in 0.22s cubic-bezier(0.21, 1.02, 0.73, 1);
+    animation: oc-toast-in var(--oc-s-0-22) cubic-bezier(0.21, 1.02, 0.73, 1);
     word-break: break-word;
 }
 
@@ -2216,8 +2695,8 @@ ul {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: var(--oc-px-22);
+    height: var(--oc-px-22);
     border-radius: 50%;
 }
 
@@ -2226,57 +2705,57 @@ ul {
 }
 
 .oc-toast-stack .oc-toast-success .oc-toast-badge {
-    background: var(--success-a10, rgba(5, 150, 105, 0.1));
+    background: var(--success-a10, var(--oc-color-rgba-5-150-105-0-1));
 }
 
 .oc-toast-stack .oc-toast-error .oc-toast-badge {
-    background: var(--error-a10, rgba(220, 38, 38, 0.1));
+    background: var(--error-a10, var(--oc-color-rgba-220-38-38-0-1));
 }
 
 .oc-toast-stack .oc-toast-info .oc-toast-badge {
-    background: var(--primary-a10, rgba(59, 130, 246, 0.1));
+    background: var(--primary-a10, var(--oc-color-rgba-59-130-246-0-1));
 }
 
 .oc-toast-stack .oc-toast-success {
-    border-left-color: var(--success-color, #059669);
+    border-left-color: var(--success-color, var(--oc-color-059669));
 }
 
 .oc-toast-stack .oc-toast-success .oc-toast-icon {
-    color: var(--success-color, #059669);
+    color: var(--success-color, var(--oc-color-059669));
 }
 
 .oc-toast-stack .oc-toast-error {
-    border-left-color: var(--error-color, #dc2626);
+    border-left-color: var(--error-color, var(--oc-color-dc2626));
 }
 
 .oc-toast-stack .oc-toast-error .oc-toast-icon {
-    color: var(--error-color, #dc2626);
+    color: var(--error-color, var(--oc-color-dc2626));
 }
 
 .oc-toast-stack .oc-toast-info {
-    border-left-color: var(--primary-color, #3b82f6);
+    border-left-color: var(--primary-color, var(--oc-color-3b82f6));
 }
 
 .oc-toast-stack .oc-toast-info .oc-toast-icon {
-    color: var(--primary-color, #3b82f6);
+    color: var(--primary-color, var(--oc-color-3b82f6));
 }
 
 .oc-toast-stack .oc-toast.oc-toast-out {
     opacity: 0;
-    transform: translateX(10px) scale(0.98);
+    transform: translateX(var(--oc-px-10)) scale(0.98);
     max-height: 0;
     padding-top: 0;
     padding-bottom: 0;
     border-top-width: 0;
     border-bottom-width: 0;
-    margin-bottom: -8px;
-    transition: opacity 0.18s ease, transform 0.18s ease,
-        max-height 0.18s ease, padding 0.18s ease,
-        border-width 0.18s ease, margin 0.18s ease;
+    margin-bottom: var(--oc-px-neg-8);
+    transition: opacity var(--oc-ms-180) var(--ease-standard), transform var(--oc-ms-180) var(--ease-standard),
+        max-height var(--oc-ms-180) var(--ease-standard), padding var(--oc-ms-180) var(--ease-standard),
+        border-width var(--oc-ms-180) var(--ease-standard), margin var(--oc-ms-180) var(--ease-standard);
 }
 
 @keyframes oc-toast-in {
-    from { opacity: 0; transform: translateY(12px) scale(0.98); }
+    from { opacity: 0; transform: translateY(var(--oc-px-12)) scale(0.98); }
     to { opacity: 1; transform: none; }
 }
 
@@ -2284,12 +2763,12 @@ ul {
     .oc-toast-stack .oc-toast { animation: none; transition: none; }
     /* reduced motion inside our components; spinners, marquees, the oix cover unfold and the developer card hovers stay running */
     .oc *:not(.loading-spinner):not(.announcement-content):not(.oix-announcement-content):not(.additional):not(.more-info):not(.general):not(.developer-avatar-container):not(.developer-avatar):not(.developer-label) {
-        animation-duration: 0.01ms !important;
+        animation-duration: var(--oc-ms-0-01) !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
+        transition-duration: var(--oc-ms-0-01) !important;
     }
     .oc .loading-spinner {
-        animation: spin 1s linear infinite !important;
+        animation: spin var(--oc-s-1) linear infinite !important;
     }
 }
 
@@ -2302,13 +2781,13 @@ ul {
 .oc input[type="submit"]:focus-visible,
 .oc summary:focus-visible,
 .oc [tabindex]:focus-visible {
-    outline: 2px solid var(--primary-color, #3b82f6);
-    outline-offset: 2px;
+    outline: var(--oc-px-2) solid var(--primary-color, var(--oc-color-3b82f6));
+    outline-offset: var(--oc-px-2);
 }
 
 .oc .copy-success,
 .oc .icon-btn.copy-success {
-    color: var(--success-color, #059669) !important;
+    color: var(--success-color, var(--oc-color-059669)) !important;
 }
 
 .oc .stat-num,
@@ -2317,9 +2796,9 @@ ul {
 }
 
 .oc-flush-status {
-    margin-left: 8px;
-    font-size: 13px;
-    color: #059669;
+    margin-left: var(--oc-px-8);
+    font-size: var(--oc-px-13);
+    color: var(--oc-color-059669);
 }
 
 .oc-flush-status:empty {
@@ -2327,94 +2806,90 @@ ul {
 }
 
 .oc-flush-status.err {
-    color: #dc2626;
+    color: var(--oc-color-dc2626);
 }
 
 html[data-darkmode="true"] .oc-flush-status {
-    color: #34d399;
+    color: var(--oc-color-34d399);
 }
 
 html[data-darkmode="true"] .oc-flush-status.err {
-    color: #ff7070;
+    color: var(--oc-color-ff7070);
 }
 
 .oc-status-ok {
-    color: #059669;
+    color: var(--oc-color-059669);
     font-weight: 600;
 }
 
 .oc-status-err {
-    color: #dc2626;
+    color: var(--oc-color-dc2626);
     font-weight: 600;
 }
 
 html[data-darkmode="true"] .oc-status-ok {
-    color: #34d399;
+    color: var(--oc-color-34d399);
 }
 
 html[data-darkmode="true"] .oc-status-err {
-    color: #ff7070;
-}
-
-.oc-text-center {
-    text-align: center;
+    color: var(--oc-color-ff7070);
 }
 
 .oc .footer-btn.active {
-    border-color: var(--tip-color, #f59e0b);
-    color: var(--tip-color, #f59e0b);
+    border-color: var(--tip-color, var(--oc-color-f59e0b));
+    color: var(--tip-color, var(--oc-color-f59e0b));
 }
 
 .oc.oc-prompt-overlay {
     position: fixed;
     inset: 0;
-    z-index: 10001;
+    z-index: var(--oc-z-10001);
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--overlay-bg, rgba(0, 0, 0, 0.5));
+    background: var(--overlay-bg, var(--oc-color-rgba-0-0-0-0-5));
 }
 
 .oc .oc-prompt {
-    width: min(92vw, 380px);
+    width: min(var(--oc-vw-92), var(--oc-px-380));
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px;
-    background: var(--bg-white, #ffffff);
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: var(--radius-lg, 8px);
+    gap: var(--oc-px-12);
+    padding: var(--oc-px-16);
+    background: var(--bg-white, var(--oc-color-ffffff));
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: var(--radius-lg, var(--oc-px-8));
     box-shadow: var(--shadow-md);
 }
 
 .oc .oc-prompt-title {
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     font-weight: 600;
-    color: var(--text-primary, #374151);
+    color: var(--text-primary, var(--oc-color-374151));
 }
 
 .oc .oc-prompt-input {
     width: 100%;
     box-sizing: border-box;
-    height: var(--control-height, 32px);
-    padding: 0 10px;
-    font-size: 14px;
-    border: 1px solid var(--border-color, #b1b1b1);
-    border-radius: var(--radius-sm, 6px);
-    background: var(--bg-white, #ffffff);
-    color: var(--text-primary, #374151);
+    height: var(--control-height, var(--oc-px-32));
+    padding: 0 var(--oc-px-10);
+    font-size: var(--oc-px-14);
+    border: var(--oc-px-1) solid var(--border-color, var(--oc-color-b1b1b1));
+    border-radius: var(--radius-sm, var(--oc-px-6));
+    background: var(--bg-white, var(--oc-color-ffffff));
+    color: var(--text-primary, var(--oc-color-374151));
 }
 
 .oc .oc-prompt-input:focus {
     outline: none;
-    border-color: var(--primary-color, #3b82f6);
-    box-shadow: 0 0 0 2px var(--primary-a10);
+    border-color: var(--primary-color, var(--oc-color-3b82f6));
+    box-shadow: 0 0 0 var(--oc-px-2) var(--primary-a10);
 }
 
 .oc .oc-prompt-error {
-    min-height: 16px;
-    font-size: 12px;
-    color: var(--error-color, #dc2626);
+    min-height: var(--oc-px-16);
+    font-size: var(--oc-px-12);
+    color: var(--error-color, var(--oc-color-dc2626));
 }
 
 .oc .oc-prompt-error:empty {
@@ -2424,70 +2899,70 @@ html[data-darkmode="true"] .oc-status-err {
 .oc .oc-prompt-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--oc-px-8);
 }
 
 .oc .oc-prompt-cancel {
     background: transparent;
-    color: var(--text-secondary, #64748b);
-    border-color: var(--border-color, #b1b1b1);
+    color: var(--text-secondary, var(--oc-color-64748b));
+    border-color: var(--border-color, var(--oc-color-b1b1b1));
 }
 
 .oc .oc-prompt-cancel:hover:not(:disabled) {
-    background: var(--hover-bg, #f3f4f6);
-    color: var(--text-primary, #374151);
+    background: var(--hover-bg, var(--oc-color-f3f4f6));
+    color: var(--text-primary, var(--oc-color-374151));
 }
 
 .oc .upload-result.err {
-    color: var(--error-color, #dc2626);
+    color: var(--error-color, var(--oc-color-dc2626));
 }
 
 .oc .upload-bar.drag-over {
-    outline: 2px dashed var(--primary-color, #3b82f6);
-    outline-offset: 4px;
-    border-radius: var(--radius-sm, 6px);
+    outline: var(--oc-px-2) dashed var(--primary-color, var(--oc-color-3b82f6));
+    outline-offset: var(--oc-px-4);
+    border-radius: var(--radius-sm, var(--oc-px-6));
 }
 
 .oc.cbi-button.oc-switch-mode-btn {
-    max-width: 480px;
+    max-width: var(--oc-px-480);
     white-space: normal;
     line-height: 1.35;
-    padding: 10px 16px;
+    padding: var(--oc-px-10) var(--oc-px-16);
     height: auto !important;
 }
 
 .oc.oc-confirm-overlay {
     position: fixed;
     inset: 0;
-    z-index: 1000000;
+    z-index: var(--oc-z-1000000);
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--overlay-bg, rgba(0, 0, 0, 0.5));
+    background: var(--overlay-bg, var(--oc-color-rgba-0-0-0-0-5));
 }
 
 .oc .oc-confirm {
-    width: min(92vw, 380px);
+    width: min(var(--oc-vw-92), var(--oc-px-380));
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 16px;
-    background: var(--bg-white, #ffffff);
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: var(--radius-lg, 8px);
+    gap: var(--oc-px-8);
+    padding: var(--oc-px-16);
+    background: var(--bg-white, var(--oc-color-ffffff));
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: var(--radius-lg, var(--oc-px-8));
     box-shadow: var(--shadow-md);
 }
 
 .oc .oc-confirm-title {
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     font-weight: 600;
-    color: var(--text-primary, #374151);
+    color: var(--text-primary, var(--oc-color-374151));
 }
 
 .oc .oc-confirm-body {
-    font-size: 12.5px;
+    font-size: var(--oc-px-12-5);
     line-height: 1.6;
-    color: var(--text-secondary, #64748b);
+    color: var(--text-secondary, var(--oc-color-64748b));
     overflow-wrap: break-word;
 }
 
@@ -2498,68 +2973,68 @@ html[data-darkmode="true"] .oc-status-err {
 .oc .oc-confirm-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    margin-top: 4px;
+    gap: var(--oc-px-8);
+    margin-top: var(--oc-px-4);
 }
 
 .oc .oc-confirm-btn {
-    min-width: 76px;
-    height: 30px;
-    padding: 0 12px;
-    font-size: 12px;
-    border: 1px solid var(--border-color, #b1b1b1);
-    border-radius: var(--radius-sm, 6px);
-    background: var(--bg-white, #ffffff);
-    color: var(--text-primary, #374151);
+    min-width: var(--oc-px-76);
+    height: var(--oc-px-30);
+    padding: 0 var(--oc-px-12);
+    font-size: var(--oc-px-12);
+    border: var(--oc-px-1) solid var(--border-color, var(--oc-color-b1b1b1));
+    border-radius: var(--radius-sm, var(--oc-px-6));
+    background: var(--bg-white, var(--oc-color-ffffff));
+    color: var(--text-primary, var(--oc-color-374151));
     cursor: pointer;
 }
 
 .oc .oc-confirm-btn:hover {
-    background: var(--hover-bg, #f3f4f6);
+    background: var(--hover-bg, var(--oc-color-f3f4f6));
 }
 
 .oc .oc-confirm-btn.oc-confirm-primary {
-    background: var(--primary-color, #3b82f6);
-    border-color: var(--primary-color, #3b82f6);
-    color: var(--text-on-primary, #ffffff);
+    background: var(--primary-color, var(--oc-color-3b82f6));
+    border-color: var(--primary-color, var(--oc-color-3b82f6));
+    color: var(--text-on-primary, var(--oc-color-ffffff));
 }
 
 .oc .oc-confirm-btn.oc-confirm-primary:hover {
-    background: var(--primary-color, #3b82f6);
+    background: var(--primary-color, var(--oc-color-3b82f6));
     filter: brightness(1.06);
 }
 
 .oc .oc-confirm-btn.oc-confirm-danger {
     background: transparent;
-    border-color: var(--error-a50, rgba(220, 38, 38, 0.5));
-    color: var(--error-color, #dc2626);
+    border-color: var(--error-a50, var(--oc-color-rgba-220-38-38-0-5));
+    color: var(--error-color, var(--oc-color-dc2626));
 }
 
 .oc .oc-confirm-btn.oc-confirm-danger:hover {
-    background: var(--error-a10, rgba(220, 38, 38, 0.1));
+    background: var(--error-a10, var(--oc-color-rgba-220-38-38-0-1));
 }
 
 /* Skeleton placeholders shown while data loads */
 .oc-sk {
     display: inline-block;
-    width: 56px;
-    height: 12px;
-    border-radius: 4px;
+    width: var(--oc-px-56);
+    height: var(--oc-px-12);
+    border-radius: var(--oc-px-4);
     vertical-align: middle;
-    background: linear-gradient(90deg, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0.12) 37%, rgba(0, 0, 0, 0.06) 63%);
+    background: linear-gradient(90deg, var(--oc-color-rgba-0-0-0-0-06) 25%, var(--oc-color-rgba-0-0-0-0-12) 37%, var(--oc-color-rgba-0-0-0-0-06) 63%);
     background-size: 400% 100%;
-    animation: ocSkShimmer 1.4s ease infinite;
+    animation: ocSkShimmer var(--oc-s-1-4) ease infinite;
 }
 
 .oc-sk-block {
     display: block;
     width: auto;
-    height: 14px;
-    margin: 8px auto;
+    height: var(--oc-px-14);
+    margin: var(--oc-px-8) auto;
 }
 
 html[data-darkmode="true"] .oc-sk {
-    background: linear-gradient(90deg, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0.16) 37%, rgba(255, 255, 255, 0.08) 63%);
+    background: linear-gradient(90deg, var(--oc-color-rgba-255-255-255-0-08) 25%, var(--oc-color-rgba-255-255-255-0-16) 37%, var(--oc-color-rgba-255-255-255-0-08) 63%);
     background-size: 400% 100%;
 }
 
@@ -2576,14 +3051,14 @@ html[data-darkmode="true"] .oc-sk {
 .oc-warn-strip {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    margin: 8px 0;
-    border: 1px solid var(--tip-color, #f59e0b);
-    border-radius: 8px;
-    background: rgba(245, 158, 11, 0.08);
-    color: #92400e;
-    font-size: 12px;
+    gap: var(--oc-px-8);
+    padding: var(--oc-px-8) var(--oc-px-12);
+    margin: var(--oc-px-8) 0;
+    border: var(--oc-px-1) solid var(--tip-color, var(--oc-color-f59e0b));
+    border-radius: var(--oc-px-8);
+    background: var(--oc-color-rgba-245-158-11-0-08);
+    color: var(--oc-color-92400e);
+    font-size: var(--oc-px-12);
     line-height: 1.6;
 }
 
@@ -2591,48 +3066,32 @@ html[data-darkmode="true"] .oc-sk {
     flex: 0 0 auto;
 }
 
-.oc-warn-strip .oc-warn-strip-btn {
-    margin-left: auto;
-    flex: 0 0 auto;
-    padding: 2px 10px;
-    border: 1px solid var(--tip-color, #f59e0b);
-    border-radius: 6px;
-    background: transparent;
-    color: inherit;
-    font-size: 12px;
-    cursor: pointer;
-}
-
-.oc-warn-strip .oc-warn-strip-btn:hover {
-    background: rgba(245, 158, 11, 0.12);
-}
-
 html[data-darkmode="true"] .oc-warn-strip {
-    background: rgba(245, 158, 11, 0.14);
-    color: #fbbf24;
+    background: var(--oc-color-rgba-245-158-11-0-14);
+    color: var(--oc-color-fbbf24);
 }
 
 /* Console output block */
 .oc-oplog {
-    border: 1px solid var(--border-light, #e2e8f0);
-    border-radius: 8px;
+    border: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    border-radius: var(--oc-px-8);
     overflow: hidden;
-    background: var(--bg-white, #ffffff);
+    background: var(--bg-white, var(--oc-color-ffffff));
 }
 
 .oc-oplog-h {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    background: var(--bg-gray, #f3f4f6);
-    border-bottom: 1px solid var(--border-light, #e2e8f0);
-    font-size: 11.5px;
-    color: var(--text-secondary, #64748b);
+    gap: var(--oc-px-8);
+    padding: var(--oc-px-6) var(--oc-px-10);
+    background: var(--bg-gray, var(--oc-color-f3f4f6));
+    border-bottom: var(--oc-px-1) solid var(--border-light, var(--oc-color-e2e8f0));
+    font-size: var(--oc-px-11-5);
+    color: var(--text-secondary, var(--oc-color-64748b));
 }
 
 .oc-oplog-h b {
-    color: var(--text-primary, #374151);
+    color: var(--text-primary, var(--oc-color-374151));
     font-weight: 600;
 }
 
@@ -2640,17 +3099,17 @@ html[data-darkmode="true"] .oc-warn-strip {
     margin-left: auto;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 10.5px;
-    letter-spacing: 0.04em;
+    gap: var(--oc-px-6);
+    font-size: var(--oc-px-10-5);
+    letter-spacing: var(--oc-em-0-04);
 }
 
 .oc-oplog-live i {
-    width: 7px;
-    height: 7px;
+    width: var(--oc-px-7);
+    height: var(--oc-px-7);
     border-radius: 50%;
-    background: var(--success-color, #16a34a);
-    animation: ocLiveBreathe 1.6s ease-in-out infinite;
+    background: var(--success-color, var(--oc-color-16a34a));
+    animation: ocLiveBreathe var(--oc-s-1-6) ease-in-out infinite;
 }
 
 @keyframes ocLiveBreathe {
@@ -2659,13 +3118,13 @@ html[data-darkmode="true"] .oc-warn-strip {
 }
 
 .oc-oplog-body {
-    max-height: 400px;
+    max-height: var(--oc-px-400);
     overflow: auto;
-    padding: 8px 12px;
+    padding: var(--oc-px-8) var(--oc-px-12);
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-    font-size: 11.5px;
+    font-size: var(--oc-px-11-5);
     line-height: 1.75;
-    color: var(--text-secondary, #64748b);
+    color: var(--text-secondary, var(--oc-color-64748b));
     text-align: left;
 }
 
@@ -2701,7 +3160,50 @@ table.cbi-section-table > tbody > tr > td::before {
     display: none !important;
 }
 
+/* Argon gives .cbi-value-field checkboxes a .9rem top margin for form rows; inside
+ * table cells that shifts the control ~5px below the row center, so center it explicitly. */
+.oc table td.cbi-value-field .cbi-input-checkbox,
+.oc table td.cbi-value-field .cbi-input-radio {
+    margin: 0 var(--oc-px-4);
+    vertical-align: middle;
+}
+
 /* the runtime-config column of the config merge table is a hidden data source, not a pane */
 tr.oc-merge-td > td.cbi-value:not(.oc-merge-value) {
     display: none !important;
+}
+
+/* Touch tip, driven by ocTouchTipClick() in common.js: a hover-less screen shows the tapped
+ * control's title here instead of running the action. The node lives on <body>, outside .oc,
+ * so the colours are literal and the outline is not scoped either. */
+.oc-touch-tip {
+    position: fixed;
+    z-index: var(--oc-z-1000001);
+    max-width: var(--oc-px-260);
+    padding: var(--oc-px-6) var(--oc-px-9);
+    font-size: var(--oc-px-11-5);
+    line-height: 1.45;
+    color: var(--oc-color-ffffff);
+    background: var(--oc-color-rgba-24-24-27-0-94);
+    border-radius: var(--oc-px-6);
+    box-shadow: 0 var(--oc-px-6) var(--oc-px-18) var(--oc-color-rgba-0-0-0-0-28);
+    white-space: pre-line;
+    overflow-wrap: break-word;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--oc-s-0-12) ease;
+}
+
+.oc-touch-tip.show {
+    opacity: 1;
+}
+
+.oc-tip-armed {
+    outline: var(--oc-px-2) solid var(--primary-color, var(--oc-color-4a90d9));
+    outline-offset: var(--oc-px-1);
+}
+
+/* the tooltip costs a tap, so the double-tap zoom gesture must not swallow the second one */
+.oc [title] {
+    touch-action: manipulation;
 }

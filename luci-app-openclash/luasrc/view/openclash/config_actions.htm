@@ -30,7 +30,7 @@ for index, action in ipairs(actions) do if not direct(index, action) then overfl
     <% if overflow then %>
     <span class="oc-actions-menu">
         <button type="button" class="btn cbi-button oc-actions-menu-btn" title="<%:Other%>" aria-label="<%:Other%>" aria-haspopup="true" onclick="return configRowMenu(this)">&#8943;</button>
-        <select class="cbi-input-select" tabindex="-1" aria-hidden="true" title="<%:Other%>" data-file="<%=pcdata(config_name)%>" onchange="return configRowAction(this, '<%=action_id%>')">
+        <select class="cbi-input-select" tabindex="-1" aria-hidden="true" title="<%:Other%>" data-file="<%=pcdata(config_name)%>" data-no-restart="1" data-confirm-overwrite="1" data-reload-after-update="1" onchange="return configRowAction(this, '<%=action_id%>')">
             <option value="" selected disabled hidden></option>
             <% for i, action in ipairs(actions) do if not direct(i, action) then %>
             <option value="<%=action[1]%>"><%=translate(action[2])%></option>
@@ -40,63 +40,6 @@ for index, action in ipairs(actions) do if not direct(index, action) then overfl
     <% end %>
 </div>
 <% if config_script then %>
-<script>
-window.configRowSubmit = function(button, id, action) {
-    if (action === 'update') {
-        if (!window.confirm('<%:Updating overwrites local changes. Continue?%>')) return false;
-        var original = button.value;
-        button.disabled = true;
-        button.value = '<%:Updating Config...%>';
-        XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "update_config")%>', {filename:button.dataset.file.replace(/\.ya?ml$/i, ''), no_restart:'1'}, function(response, result) {
-            if (response && response.status === 200 && result && result.status === 'success') {
-                location.reload();
-            } else {
-                button.value = '<%:Update Failed%>';
-                setTimeout(function() { button.value = original; button.disabled = false; }, 2000);
-            }
-        });
-        return false;
-    }
-    if (action === 'remove' && !window.confirm('<%:Remove%>?')) return false;
-    document.getElementById(id).value = action;
-    return true;
-};
-window.configRowAction = function(select, id) {
-    var action = select.value;
-    var file = select.dataset.file;
-    select.value = '';
-    if (!action) return false;
-    if (action === 'update') {
-        return configRowSubmit(select, id, action);
-    }
-    if (action === 'rename') {
-        ocPrompt('<%:Paste the new file name (including the extension) here:%>', file, function(value, setError, close) {
-            if (!value) return;
-            if (!/\.ya?ml$/.test(value)) {
-                setError('<%:Illegal extension!%>');
-                return;
-            }
-            XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "rename_file")%>', {new_file_name: value, file_path: '/etc/openclash/config/', file_name: file}, function(x) {
-                if (x && x.status === 200) { close(); location.reload(); }
-                else setError('<%:Rename Failed%>');
-            });
-        });
-        return false;
-    }
-    if (action === 'remove' && !window.confirm('<%:Remove%> ' + file + '?')) return false;
-    document.getElementById(id).value = action;
-    select.parentNode.parentNode.querySelector('button[type="submit"]').click();
-    return false;
-};
-window.configRowMenu = function(btn) {
-    var select = btn.nextElementSibling;
-    if (!select) return false;
-    if (select.showPicker) {
-        try { select.showPicker(); return false; } catch (e) {}
-    }
-    select.focus();
-    return false;
-};
-</script>
+<script type="text/javascript" src="/cgi-bin/luci/admin/services/openclash/translate_js?f=config_actions&v=@OPENCLASH_VERSION@&l=<%=luci.i18n.context.lang%>"></script>
 <% end %>
 <%+cbi/valuefooter%>

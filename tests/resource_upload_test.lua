@@ -3,17 +3,21 @@ local root = assert(arg[1])
 local native = require "nixio.fs"
 local nixio = require "nixio"
 local source = assert(native.readfile(root .. "/luci-app-openclash/luasrc/controller/openclash.lua"))
-local handler_source = assert(source:match("(function action_upload_config%(%)\n.-)\nfunction action_restore_backup"))
+local handler_source = assert(source:match("(local function receive_config%(.-)\nfunction action_restore_backup"))
 local directory = "/tmp/oc-resource-upload-test"
 native.mkdir(directory)
 local uploaded, parameters, handler, response, status, protected, calls
 local function path(value) return directory .. "/" .. value:gsub("/", "_") end
 local env = setmetatable({
-    nixio = nixio,
+    nixio = setmetatable({
+        fs = {mkdir=function() end},
+        open = function(value, flags) return nixio.open(path(value), flags) end
+    }, {__index=nixio}),
+    luci = {model={uci={cursor=function() return {} end}}},
     HTTP = {
         formvalue = function(key, query)
             if query then return parameters[key] end
-            handler({name="config_file", file=uploaded.name}, uploaded.body, true)
+            if key == "config_file" then handler({name="config_file", file=uploaded.name}, uploaded.body, true) end
         end,
         setfilehandler = function(fn) handler = fn end,
         prepare_content = function() end,
@@ -24,13 +28,35 @@ local env = setmetatable({
     fs = {
         unlink=function(value) return native.unlink(path(value)) end,
         rename=function(a, b) return native.rename(path(a), path(b)) end,
-        filesize=function(value) return tostring(value) end
+        filesize=function(value) return tostring(value) end,
+        age_config_name=function(value) return value:gsub("%.ya?ml$", "") end,
+        get_age_keys=function() return {} end,
+        validate_age_keys=function() end,
+        with_config_lock=function(fn) return fn() end,
+        prepare_config_upload=function(_, stage)
+            if not native.readfile(path(stage)):match("^proxies:") then return "Invalid YAML" end
+        end,
+        stage_upload=function(target)
+            local stage = target .. ".stage"
+            local upload = {size=0}
+            function upload:write(chunk)
+                native.writefile(path(stage), chunk)
+                self.size = #chunk
+            end
+            function upload:finish(parsed, validate, install)
+                local failure = (not parsed or self.size == 0) and "Invalid upload" or validate(stage)
+                if not failure and not install(stage, target) then failure = "Cannot replace file" end
+                if failure then native.unlink(path(stage)) end
+                return failure
+            end
+            return upload
+        end,
     },
-    io = {open=function(value, mode) return io.open(path(value), mode) end},
+    os = {rename=function(a,b) return native.rename(path(a),path(b)) end},
     uci = {},
     is_safe_filename=function(name) return not name:find("[/\\]") and name ~= "." and name ~= ".." end,
     require=function(name)
-        if name == "luci.openclash_profiles" then return {find=function() return protected and {editable=false} or nil end} end
+        if name == "luci.openclash_profiles" then return {find=function() return protected and {automatic=true, remote=true, editable=false} or nil end} end
         return require(name)
     end
 }, {__index=_G})
@@ -58,7 +84,7 @@ assert(run("rule", "sample.lua", "payload").status == "error")
 run("../../tmp", "sample.yaml", "payload")
 assert(status == 400 and calls == 0, "resource targets use a fixed allowlist")
 assert(run("rule", "../sample.mrs", "payload").status == "error")
-local create_source = assert(source:match("(function create_file%(%)\n.-)\nfunction rename_file"))
+local create_source = assert(source:match("(local function create_new_file%(.-)\nfunction rename_file"))
 env.plugin_file_dirs = {['/etc/openclash/config/']=true, ['/etc/openclash/rule_provider/']=true}
 env.HTTP.formvalue = function(key) return parameters[key] end
 env.fs.access = function(value) return native.access(path(value)) end

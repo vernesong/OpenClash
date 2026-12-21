@@ -4,26 +4,18 @@
  * ========================================================================== */
 
 /* ---- Merge editor toolbar (my_editor_div) ---- */
-.oc .oc-merge-editor-bar {
-    display: flex;
-    width: auto;
-    margin: 8px 16px;
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-}
 
 .oc #oc-merge-toggle-btn.oc-usage-help-float {
     position: absolute;
-    bottom: 24px;
-    right: 24px;
-    z-index: 10;
+    bottom: var(--oc-px-24);
+    right: var(--oc-px-24);
+    z-index: var(--oc-z-10);
 }
 
 /* keeps the compare button identical to the overview float buttons */
 .oc #oc-merge-toggle-btn.oc-usage-help-float svg {
-    width: 24px;
-    height: 24px;
+    width: var(--oc-px-24);
+    height: var(--oc-px-24);
 }
 
 /* LuCI's multi-value table leaves its own styles on these cells; the merge editors
@@ -38,22 +30,18 @@
 }
 
 .oc .oc-merge-area {
-    height: 700px;
-}
-
-html[data-darkmode="true"] .oc .oc-merge-editor-bar {
-    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    height: var(--oc-px-700);
 }
 
 .sub_div {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--oc-px-8);
     flex-wrap: nowrap;
-    width: calc(100% - 24px);
+    width: calc(100% - var(--oc-px-24));
     box-sizing: border-box;
-    min-width: 280px;
-    max-width: 350px;
+    min-width: var(--oc-px-280);
+    max-width: var(--oc-px-350);
     margin: 0 auto;
 }
 
@@ -65,12 +53,12 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 .sub_tab {
     display: block;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     margin: 0;
     opacity: 0;
     width: 100%;
     max-width: 100%;
-    min-height: 36px;
+    min-height: var(--oc-px-36);
     overflow: hidden;
     box-sizing: border-box;
 }
@@ -78,24 +66,20 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 .sub_tab_show {
     display: block;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--oc-px-12);
     margin: 0;
-    -webkit-transition: all 1s;
-    -moz-transition: all 1s;
-    -ms-transition: all 1s;
-    -o-transition: all 1s;
-    transition: all 1s;
+    transition: opacity var(--oc-ms-220) var(--ease-standard), width var(--oc-ms-400) var(--ease-standard);
     opacity: 1;
     width: 100%;
     max-width: 100%;
-    min-height: 36px;
+    min-height: var(--oc-px-36);
     overflow: hidden;
     box-sizing: border-box;
 }
 
 .sub_tab_show .oc-sk-block {
-    height: 14px;
-    margin: 0 0 8px;
+    height: var(--oc-px-14);
+    margin: 0 0 var(--oc-px-8);
 }
 
 .sub_tab_show .oc-sk-block:last-child {
@@ -103,7 +87,7 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 }
 
 .sub_tab_show > span {
-    line-height: 36px;
+    line-height: var(--oc-px-36);
 }
 
 .sub_setting {
@@ -122,10 +106,10 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 .oc .sub_setting svg {
     vertical-align: middle;
     display: inline-block;
-    width: 18px;
-    height: 18px;
+    width: var(--oc-px-18);
+    height: var(--oc-px-18);
     color: var(--text-secondary);
-    padding-left: 2px;
+    padding-left: var(--oc-px-2);
 }
 
 .oc .sub_setting:hover svg {
@@ -135,7 +119,7 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 .oc .text_show {
     display: block;
     width: 100%;
-    font-size: clamp(8px, 0.57vw + 6.2px, 12px);
+    font-size: clamp(var(--oc-px-8), var(--oc-vw-0-57) + var(--oc-px-6-2), var(--oc-px-12));
     color: var(--text-primary);
     line-height: 1.2;
     white-space: nowrap;
@@ -152,12 +136,12 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 .oc .sub-info-status {
     display: block;
     width: 100%;
-    font-size: clamp(8px, 0.57vw + 6.2px, 12px);
+    font-size: clamp(var(--oc-px-8), var(--oc-vw-0-57) + var(--oc-px-6-2), var(--oc-px-12));
     line-height: 1.4;
 }
 
 .oc .sub-info-status.err {
-    color: var(--error-color, #dc2626);
+    color: var(--error-color, var(--oc-color-dc2626));
 }
 
 .oc .text_show::-webkit-scrollbar {
@@ -169,13 +153,13 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 }
 
 .oc .progress_bar_bg {
-    border: 1px solid var(--scrollbar-thumb);
+    border: var(--oc-px-1) solid var(--scrollbar-thumb);
     background-color: var(--editor-bg);
     width: 100% !important;
     max-width: 100% !important;
     box-sizing: border-box;
-    border-radius: 6px;
-    height: 36px;
+    border-radius: var(--oc-px-6);
+    height: var(--oc-px-36);
     position: relative;
     display: flex;
     align-items: center;
@@ -183,8 +167,8 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
 }
 
 .oc .progress_bar_fill {
-    height: 34px;
-    border-radius: 6px;
+    height: var(--oc-px-34);
+    border-radius: var(--oc-px-6);
 }
 
 .oc .progress_bar_text {
@@ -194,7 +178,7 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
     transform: translateY(-50%);
     text-align: center;
     width: 100%;
-    padding: 0 4px;
+    padding: 0 var(--oc-px-4);
     box-sizing: border-box;
     line-height: 1.2;
 }
@@ -216,156 +200,17 @@ html[data-darkmode="true"] .oc .oc-merge-editor-bar {
     background-color: var(--pink-pale);
 }
 
-.oc .sub-info-url-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: var(--overlay-bg);
-    z-index: 10000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    backdrop-filter: blur(2px);
-}
-
-.sub-info-url-model {
-    background: var(--bg-white, white);
-    border-radius: var(--radius-lg, 8px);
-    box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,0.15));
-    width: 90vw;
-    max-width: 550px;
-    min-width: 400px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border: 1px solid var(--border-light, #e5e7eb);
-    max-height: 85vh;
-    transition: all var(--transition-fast, 0.2s);
-}
-
-.sub-info-url-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 20px;
-    border-bottom: 1px solid var(--border-light, #e5e7eb);
-    background: var(--bg-gray, #f9fafb);
-    flex-shrink: 0;
-}
-
-.sub-info-url-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text-primary, #1f2937);
-}
-
-.sub-info-url-footer {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    padding: 20px;
-    border-top: 1px solid var(--border-light, #e5e7eb);
-    background: var(--bg-gray, #f9fafb);
-    flex-shrink: 0;
-    gap: 12px;
-}
-
-.sub-info-url-content {
-    padding: 24px;
-    flex: 1;
-    overflow-y: auto;
-}
-
-.sub-info-url-form-group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.sub-info-url-form-group label {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text-primary, #1f2937);
-}
-
-.sub-info-url-form-textarea {
-    width: 100%;
-    min-height: 120px;
-    padding: 10px 12px;
-    border: 1px solid var(--border-light, #e5e7eb);
-    border-radius: var(--radius-sm, 4px);
-    background: var(--bg-white, white);
-    color: var(--text-primary, #1f2937);
-    font-size: 14px;
-    font-family: inherit;
-    resize: vertical;
-    transition: all var(--transition-fast, 0.2s);
-    box-sizing: border-box;
-}
-
-.sub-info-url-form-textarea:focus {
-    outline: none;
-    border-color: var(--primary-color, #3b82f6);
-    box-shadow: 0 0 0 2px var(--primary-a10);
-}
-
-.sub-info-url-form-textarea::placeholder {
-    color: var(--text-secondary, #6b7280);
-}
-
-.sub-info-url-btn {
-    padding: 8px 16px;
-    border: 1px solid var(--border-light, #e5e7eb);
-    border-radius: var(--radius-sm, 4px);
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all var(--transition-fast, 0.2s);
-    white-space: nowrap;
-}
-
-.sub-info-url-cancel-btn {
-    background: var(--bg-white, white);
-    color: var(--text-secondary, #6b7280);
-    border-color: var(--border-light, #e5e7eb);
-}
-
-.sub-info-url-cancel-btn:hover {
-    background: var(--hover-bg, #f3f4f6);
-    color: var(--text-primary, #1f2937);
-}
-
-.sub-info-url-submit-btn {
-    background: var(--primary-color, #3b82f6);
-    color: var(--text-on-primary, #ffffff);
-    border-color: var(--primary-color, #3b82f6);
-}
-
-.sub-info-url-submit-btn:hover:not(:disabled) {
-    background: var(--primary-color, #3b82f6);
-    opacity: 0.9;
-}
-
-.sub-info-url-submit-btn:disabled {
-    background: var(--bg-gray, #f9fafb);
-    color: var(--text-secondary, #6b7280);
-    border-color: var(--border-light, #e5e7eb);
-    cursor: not-allowed;
-}
-
 html[data-darkmode="true"] .oc .sub_setting svg {
-    color: var(--text-primary, #e0e0e0);
+    color: var(--text-primary, var(--oc-color-e0e0e0));
 }
 
 html[data-darkmode="true"] .oc .text_show {
-    color: var(--text-primary, #e0e0e0);
+    color: var(--text-primary, var(--oc-color-e0e0e0));
     line-height: 1.2;
 }
 
 html[data-darkmode="true"] .oc .progress_bar_bg {
-    border: 1px solid var(--scrollbar-thumb-hover);
+    border: var(--oc-px-1) solid var(--scrollbar-thumb-hover);
     background-color: var(--bg-gray);
 }
 
@@ -381,60 +226,9 @@ html[data-darkmode="true"] .oc .progress_bar_low {
     background-color: var(--pink-muted);
 }
 
-html[data-darkmode="true"] .oc .sub-info-url-model {
-    background: var(--bg-white, #1f2937);
-    border-color: var(--border-light, #374151);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-header,
-html[data-darkmode="true"] .oc .sub-info-url-footer {
-    background: var(--bg-gray, #111827);
-    border-color: var(--border-light, #374151);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-title {
-    color: var(--text-primary, #f3f4f6);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-form-group label {
-    color: var(--text-primary, #f3f4f6);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-form-textarea {
-    background: var(--bg-gray, #374151);
-    border-color: var(--border-light, #4b5563);
-    color: var(--text-primary, #f3f4f6);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-form-textarea:focus {
-    border-color: var(--primary-color, #60a5fa);
-    box-shadow: 0 0 0 2px var(--primary-a10);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-form-textarea::placeholder {
-    color: var(--text-secondary, #9ca3af);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-cancel-btn {
-    background: var(--bg-white, #374151);
-    color: var(--text-secondary, #9ca3af);
-    border-color: var(--border-light, #4b5563);
-}
-
-html[data-darkmode="true"] .oc .sub-info-url-cancel-btn:hover {
-    background: var(--hover-bg, #4b5563);
-    color: var(--text-primary, #f3f4f6);
-}
-
-.sub-info-url-submit-btn:disabled {
-    background: var(--bg-gray, #4b5563);
-    color: var(--text-secondary, #9ca3af);
-    border-color: var(--border-light, #374151);
-}
-
 .sub_providers_container {
     display: flex;
-    gap: 4px;
+    gap: var(--oc-px-4);
     flex: 1;
     min-width: 0;
     overflow-x: auto;
@@ -450,17 +244,17 @@ html[data-darkmode="true"] .oc .sub-info-url-cancel-btn:hover {
 }
 
 .sub_providers_container::-webkit-scrollbar {
-    height: 4px;
+    height: var(--oc-px-4);
 }
 
 .sub_providers_container::-webkit-scrollbar-track {
     background: var(--bg-gray);
-    border-radius: 2px;
+    border-radius: var(--oc-px-2);
 }
 
 .sub_providers_container::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
-    border-radius: 2px;
+    border-radius: var(--oc-px-2);
 }
 
 .sub_providers_container::-webkit-scrollbar-thumb:hover {
@@ -473,18 +267,18 @@ html[data-darkmode="true"] .oc .sub-info-url-cancel-btn:hover {
 
 .oc .sub_provider_item {
     flex: 0 0 auto;
-    width: 100px;
+    width: var(--oc-px-100);
     position: relative;
-    min-height: 36px;
+    min-height: var(--oc-px-36);
     background-color: var(--editor-bg);
-    border: 1px solid var(--scrollbar-thumb);
-    border-radius: 6px;
+    border: var(--oc-px-1) solid var(--scrollbar-thumb);
+    border-radius: var(--oc-px-6);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    gap: 2px;
+    gap: var(--oc-px-2);
 }
 
 .sub_provider_fill {
@@ -492,14 +286,14 @@ html[data-darkmode="true"] .oc .sub-info-url-cancel-btn:hover {
     left: 0;
     top: 0;
     bottom: 0;
-    transition: width 0.3s ease;
-    border-radius: 5px;
+    transition: width var(--oc-ms-220) var(--ease-standard);
+    border-radius: var(--oc-px-5);
 }
 
 .oc .sub_provider_name {
     position: relative;
-    z-index: 1;
-    font-size: 12px;
+    z-index: var(--oc-z-1);
+    font-size: var(--oc-px-12);
     color: var(--text-primary);
     font-weight: 500;
     text-align: center;
@@ -507,14 +301,14 @@ html[data-darkmode="true"] .oc .sub-info-url-cancel-btn:hover {
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
-    padding: 0 4px;
+    padding: 0 var(--oc-px-4);
     line-height: 1;
 }
 
 .oc .sub_provider_percent {
     position: relative;
-    z-index: 1;
-    font-size: 12px;
+    z-index: var(--oc-z-1);
+    font-size: var(--oc-px-12);
     color: var(--text-primary);
     font-weight: 400;
     text-align: center;
@@ -522,7 +316,7 @@ html[data-darkmode="true"] .oc .sub-info-url-cancel-btn:hover {
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
-    padding: 0 4px;
+    padding: 0 var(--oc-px-4);
     line-height: 1;
 }
 
@@ -531,12 +325,9 @@ html[data-darkmode="true"] .oc .sub_provider_item {
     border-color: var(--scrollbar-thumb-hover);
 }
 
-html[data-darkmode="true"] .oc .sub_provider_name {
-    color: var(--text-primary, #e0e0e0);
-}
-
+html[data-darkmode="true"] .oc .sub_provider_name,
 html[data-darkmode="true"] .oc .sub_provider_percent {
-    color: var(--text-primary, #e0e0e0);
+    color: var(--text-primary, var(--oc-color-e0e0e0));
 }
 
 /* ==========================================================================
@@ -544,49 +335,49 @@ html[data-darkmode="true"] .oc .sub_provider_percent {
  * ========================================================================== */
 @media (max-width: 1024px) {
     /* sub_info_show.htm tabs */
-    .sub_tab, .sub_tab_show { font-size: 11px; }
-    .progress_bar_bg { min-width: 220px; }
-    .sub_div { gap: 6px; width: calc(100% - 20px); margin: 0 10px; }
+    .sub_tab, .sub_tab_show { font-size: var(--oc-px-11); }
+    .progress_bar_bg { min-width: var(--oc-px-220); }
+    .sub_div { gap: var(--oc-px-6); width: calc(100% - var(--oc-px-20)); margin: 0 var(--oc-px-10); }
     /* sub_info_show.htm providers */
-    .sub_providers_container { gap: 3px; }
-    .sub_provider_item { width: 90px; }
-    .sub_provider_name { font-size: 11px; }
-    .sub_provider_percent { font-size: 11px; }
+    .sub_providers_container { gap: var(--oc-px-3); }
+    .sub_provider_item { width: var(--oc-px-90); }
+    .sub_provider_name { font-size: var(--oc-px-11); }
+    .sub_provider_percent { font-size: var(--oc-px-11); }
 }
 
 @media (max-width: 768px) {
     /* sub_info_show.htm tabs */
-    .sub_tab, .sub_tab_show { font-size: 10px; }
-    .progress_bar_bg { min-width: 200px; }
-    .sub_div { gap: 4px; width: calc(100% - 16px); margin: 0 8px; }
+    .sub_tab, .sub_tab_show { font-size: var(--oc-px-10); }
+    .progress_bar_bg { min-width: var(--oc-px-200); }
+    .sub_div { gap: var(--oc-px-4); width: calc(100% - var(--oc-px-16)); margin: 0 var(--oc-px-8); }
     /* sub_info_show.htm providers */
-    .sub_providers_container { gap: 2px; }
-    .sub_provider_item { width: 80px; min-height: 32px; }
-    .sub_provider_name { font-size: 10px; }
-    .sub_provider_percent { font-size: 10px; }
+    .sub_providers_container { gap: var(--oc-px-2); }
+    .sub_provider_item { width: var(--oc-px-80); min-height: var(--oc-px-32); }
+    .sub_provider_name { font-size: var(--oc-px-10); }
+    .sub_provider_percent { font-size: var(--oc-px-10); }
 }
 
 @media (max-width: 480px) {
-    .oc #oc-merge-toggle-btn.oc-usage-help-float { right: 16px; bottom: 16px; }
+    .oc #oc-merge-toggle-btn.oc-usage-help-float { right: var(--oc-px-16); bottom: var(--oc-px-16); }
     /* sub_info_show.htm tabs */
-    .sub_tab, .sub_tab_show { font-size: 9px; }
-    .progress_bar_bg { min-width: 180px !important; }
-    .sub_div { gap: 2px; width: calc(100% - 12px); margin: 0 6px; }
+    .sub_tab, .sub_tab_show { font-size: var(--oc-px-9); }
+    .progress_bar_bg { min-width: var(--oc-px-180) !important; }
+    .sub_div { gap: var(--oc-px-2); width: calc(100% - var(--oc-px-12)); margin: 0 var(--oc-px-6); }
     /* sub_info_show.htm providers */
-    .sub_provider_item { width: 70px; min-height: 30px; padding: 0 2px; }
-    .sub_provider_name { font-size: 9px; }
-    .sub_provider_percent { font-size: 9px; }
+    .sub_provider_item { width: var(--oc-px-70); min-height: var(--oc-px-30); padding: 0 var(--oc-px-2); }
+    .sub_provider_name { font-size: var(--oc-px-9); }
+    .sub_provider_percent { font-size: var(--oc-px-9); }
 }
 
 @media (max-width: 320px) {
     /* sub_info_show.htm tabs */
-    .sub_tab, .sub_tab_show { font-size: 8px; }
-    .progress_bar_bg { min-width: 160px !important; }
-    .sub_div { width: calc(100% - 8px); margin: 0 4px; }
+    .sub_tab, .sub_tab_show { font-size: var(--oc-px-8); }
+    .progress_bar_bg { min-width: var(--oc-px-160) !important; }
+    .sub_div { width: calc(100% - var(--oc-px-8)); margin: 0 var(--oc-px-4); }
     /* sub_info_show.htm providers */
-    .sub_provider_item { width: 60px; min-height: 28px; }
-    .sub_provider_name { font-size: 8px; }
-    .sub_provider_percent { font-size: 8px; }
+    .sub_provider_item { width: var(--oc-px-60); min-height: var(--oc-px-28); }
+    .sub_provider_name { font-size: var(--oc-px-8); }
+    .sub_provider_percent { font-size: var(--oc-px-8); }
 }
 
 /* ---- Config file list (model/cbi/openclash/config.lua) ---- */
@@ -608,10 +399,10 @@ html[data-darkmode="true"] .oc .sub_provider_percent {
 
 #cbi-config_file_list .oc-actions-menu .cbi-input-select {
     position: absolute;
-    top: -1px;
-    left: -1px;
-    width: calc(100% + 2px) !important;
-    height: calc(100% + 2px);
+    top: var(--oc-px-neg-1);
+    left: var(--oc-px-neg-1);
+    width: calc(100% + var(--oc-px-2)) !important;
+    height: calc(100% + var(--oc-px-2));
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -621,8 +412,8 @@ html[data-darkmode="true"] .oc .sub_provider_percent {
 }
 
 #cbi-config_file_list .oc-actions-menu-btn:focus-visible {
-    outline: 2px solid var(--primary-color, #3b82f6);
-    outline-offset: 2px;
+    outline: var(--oc-px-2) solid var(--primary-color, var(--oc-color-3b82f6));
+    outline-offset: var(--oc-px-2);
 }
 
 /* ---- Config file list: theme responsive rules must not break the table ---- */

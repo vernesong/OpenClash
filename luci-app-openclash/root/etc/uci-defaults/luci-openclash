@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 . /lib/functions.sh
 . /usr/share/openclash/uci.sh
 
@@ -21,6 +21,12 @@ mkdir -p /etc/openclash/rule_provider
 mkdir -p /etc/openclash/core
 mkdir -p /etc/openclash/history
 mkdir -p /usr/share/openclash/backup/overwrite
+
+#created by older builds without this file
+if [ ! -f "/etc/openclash/custom/openclash_custom_system_hosts.list" ]; then
+	mkdir -p /etc/openclash/custom
+	: > "/etc/openclash/custom/openclash_custom_system_hosts.list"
+fi
 
 #move the dynamic sections written by older builds (separate storage directory) into the
 #main configuration, and drop the section types that no longer exist
@@ -89,7 +95,11 @@ if [ -z "$(uci -q get openclash.@authentication[0])" ]; then
 fi
 
 #Set Core Model
-source "/etc/openwrt_release"
+# mihomo armv6/armv7 cores are hard-float and need kernel VFP support (GOARM=7 also needs
+# VFPv3), while bare arch strings such as arm_cortex-a9 (bcm53xx), arm_cortex-a7 (mt7629,
+# en7523) and arm_mpcore (oxnas) are soft-float targets built without CONFIG_VFP, so the
+# float ABI suffix decides, not the CPU model.
+. "/etc/openwrt_release"
 case "${DISTRIB_ARCH}" in
 	aarch64_*)
 		CORE_ARCH="linux-arm64"
@@ -97,10 +107,10 @@ case "${DISTRIB_ARCH}" in
 	armeb_*)
 		CORE_ARCH="0"
 		;;
-	arm_cortex-a5|arm_cortex-a5[^0-9]*|arm_cortex-a7|arm_cortex-a7[^0-9]*|arm_cortex-a8*|arm_cortex-a9*|arm_cortex-a12*|arm_cortex-a15*|arm_cortex-a17*)
+	arm_*_neon*|arm_*_vfpv3*|arm_*_vfpv4*)
 		CORE_ARCH="linux-armv7"
 		;;
-	arm_arm1176jzf-s*|arm_arm1136*|arm_mpcore*)
+	arm_*_vfp*)
 		CORE_ARCH="linux-armv6"
 		;;
 	arm*)
@@ -164,6 +174,7 @@ cp -f "/etc/openclash/custom/openclash_custom_localnetwork_ipv4.list" "/usr/shar
 cp -f "/etc/openclash/custom/openclash_custom_localnetwork_ipv6.list" "/usr/share/openclash/backup/openclash_custom_localnetwork_ipv6.list" >/dev/null 2>&1
 cp -f "/etc/openclash/custom/openclash_custom_chnroute_pass.list" "/usr/share/openclash/backup/openclash_custom_chnroute_pass.list" >/dev/null 2>&1
 cp -f "/etc/openclash/custom/openclash_custom_chnroute6_pass.list" "/usr/share/openclash/backup/openclash_custom_chnroute6_pass.list" >/dev/null 2>&1
+cp -f "/etc/openclash/custom/openclash_custom_system_hosts.list" "/usr/share/openclash/backup/openclash_custom_system_hosts.list" >/dev/null 2>&1
 cp -f "/etc/openclash/custom/openclash_custom_firewall_rules.sh" "/usr/share/openclash/backup/openclash_custom_firewall_rules.sh" >/dev/null 2>&1
 cp -f "/etc/openclash/custom/openclash_custom_overwrite.sh" "/usr/share/openclash/backup/openclash_custom_overwrite.sh" >/dev/null 2>&1
 cp -f "/etc/openclash/china_ip_route.ipset" "/usr/share/openclash/backup/china_ip_route.ipset" >/dev/null 2>&1
@@ -193,12 +204,13 @@ if [ -f "/tmp/openclash.bak" ]; then
 	cp -rf "/tmp/openclash/." "/etc/openclash/" >/dev/null 2>&1
 	#ui
 	if [ -d "/tmp/openclash_ui/" ]; then
-		if [ -d "/tmp/openclash_ui/metacubexd/" ] || [ -d "/tmp/openclash_ui/zashboard/" ] || [ -d "/tmp/openclash_ui/yacd/" ] || [ -d "/tmp/openclash_ui/dashboard/" ]; then
+		if [ -s "/tmp/openclash_ui/metacubexd/index.html" ] || [ -s "/tmp/openclash_ui/zashboard/index.html" ] || [ -s "/tmp/openclash_ui/yacd/index.html" ] || [ -s "/tmp/openclash_ui/dashboard/index.html" ]; then
 			rm -rf "/usr/share/openclash/ui/" >/dev/null 2>&1
 			cp -rf "/tmp/openclash_ui/." "/usr/share/openclash/ui/" >/dev/null 2>&1
 		fi
 		rm -rf "/tmp/openclash_ui/" >/dev/null 2>&1
 	fi
+	rm -rf "/tmp/openclash_yacd" "/tmp/openclash_dashboard" >/dev/null 2>&1
 	#pac
 	if [ -d "/tmp/pac/" ]; then
 		rm -rf "/www/luci-static/resources/openclash/pac/" >/dev/null 2>&1
@@ -224,6 +236,41 @@ if [ -f "/tmp/openclash.bak" ]; then
 	rm -rf "/etc/openclash/custom/openclash_sniffing_domain_filter.yaml" >/dev/null 2>&1
 	rm -rf "/etc/openclash/backup" >/dev/null 2>&1
 fi
+
+# A previous refresh could remove the legacy file without updating its selection.
+old_oix_config="/etc/openclash/config/oixCloud - smart.yaml"
+new_oix_config="/etc/openclash/config/oixCloud.yaml"
+if [ "$(uci -q get openclash.config.config_path)" = "$old_oix_config" ] &&
+	[ ! -e "$old_oix_config" ] && [ -f "$new_oix_config" ] && [ -s "$new_oix_config" ]; then
+	# First-boot defaults can run before rpcd. Migrate the saved module matches with uci.
+	match_oix_path() {
+		case "$1" in
+			"$old_oix_config") has_old=1 ;;
+			"$new_oix_config") has_new=1 ;;
+		esac
+	}
+	repair_oix_overwrite() {
+		local section="$1" paths has_old=0 has_new=0
+		config_get paths "$section" config
+		[ "$paths" != "$old_oix_config" ] || has_old=1
+		config_list_foreach "$section" config match_oix_path
+		[ "$has_old" = 1 ] || return 0
+		if [ "$has_new" = 0 ]; then
+			uci -q add_list "openclash.$section.config=$new_oix_config" || exit 1
+		fi
+		uci -q del_list "openclash.$section.config=$old_oix_config" || exit 1
+	}
+	config_load openclash || exit 1
+	config_foreach repair_oix_overwrite config_overwrite
+	uci -q set openclash.config.config_path="$new_oix_config" && uci -q commit openclash || exit 1
+fi
+
+#Remove empty or broken leftover dashboard directories (e.g. after upgrading from older builds that bundled yacd/dashboard)
+for panel in metacubexd zashboard yacd dashboard; do
+	if [ -d "/usr/share/openclash/ui/$panel" ] && [ ! -s "/usr/share/openclash/ui/$panel/index.html" ]; then
+		rm -rf "/usr/share/openclash/ui/$panel" >/dev/null 2>&1
+	fi
+done
 
 #oixCloud keeps no saved credentials or optional parameters
 uci -q delete openclash.config.oix_email

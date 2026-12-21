@@ -1,7 +1,7 @@
 // ============================================================
 // OpenClash markdown preview renderer — marked + highlight.js
 // Lazy-loaded by CM6.ensureMarkdown(); exposes window.OCMarkdown.
-// Build: npx esbuild tools/codemirror/entry-md-render.js --bundle --format=iife --global-name=OCMarkdown --minify --target=es2019 --outfile=root/www/luci-static/resources/openclash/js/md-render.min.js --legal-comments=none --loader:.css=text
+// Build: node build.mjs (see build.mjs; the raw esbuild command skips the viewport patch)
 // ============================================================
 
 import { marked } from "marked"
@@ -41,7 +41,7 @@ function injectHljsCSS() {
 }
 
 function switchHljsTheme(isDark) {
-    if (!hljsCSSInjected) { injectHljsCSS(); if (!hljsCSSInjected) return }
+    if (!hljsCSSInjected) injectHljsCSS()
     var style = document.getElementById("hljs-theme")
     if (style) style.textContent = isDark ? githubDarkCSS : githubLightCSS
 }
@@ -79,7 +79,48 @@ function renderMarkdown(text) {
     try { return marked.parse(text) } catch(e) { return text }
 }
 
+function isWebURL(href) {
+    try {
+        const url = new URL(href);
+        return (url.protocol === 'https:' || url.protocol === 'http:') && Boolean(url.hostname);
+    } catch {
+        return false;
+    }
+}
+
+const announcementMarkdown = new Marked({
+    breaks: true,
+    gfm: true,
+    renderer: {
+        html({ text }) { return escapeHtml(text); },
+        link(token) {
+            return isWebURL(token.href) ? false : this.parser.parseInline(token.tokens);
+        },
+        image(token) {
+            return isWebURL(token.href) ? false : escapeHtml(token.text);
+        }
+    }
+});
+
+function announcementContent(announcement) {
+    const format = announcement && announcement.content_format;
+    if (format == null || typeof announcement.content !== 'string' || !announcement.content.trim()) return null;
+    const kind = typeof format === 'string' ? format.trim().toLowerCase() : 'text';
+    if (kind === 'html') return null;
+    const template = document.createElement('template');
+    if (kind === 'markdown') {
+        template.innerHTML = announcementMarkdown.parse(announcement.content);
+    } else {
+        const text = document.createElement('div');
+        text.style.whiteSpace = 'pre-wrap';
+        text.textContent = announcement.content;
+        template.content.appendChild(text);
+    }
+    return template.content;
+}
+
 export {
+    announcementContent,
     renderMarkdown,
     switchHljsTheme
 }

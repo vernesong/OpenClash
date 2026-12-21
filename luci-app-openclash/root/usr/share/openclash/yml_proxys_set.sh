@@ -11,14 +11,13 @@ set_lock() {
 
 del_lock() {
    flock -u 886 2>/dev/null
-   rm -rf "/tmp/lock/openclash_proxies_set.lock"
 }
 
 CONFIG_FILE=$(uci_get_config "config_path")
 CONFIG_NAME=$(echo "$CONFIG_FILE" |awk -F '/' '{print $5}' 2>/dev/null)
 UPDATE_CONFIG_FILE=$1
 UPDATE_CONFIG_NAME=$(echo "$UPDATE_CONFIG_FILE" |awk -F '/' '{print $5}' 2>/dev/null)
-set_lock
+set_lock || exit 1
 
 if [ ! -z "$UPDATE_CONFIG_FILE" ]; then
    CONFIG_FILE="$UPDATE_CONFIG_FILE"
@@ -53,8 +52,8 @@ export RUBY_GC_HEAP_GROWTH_FACTOR RUBY_GC_HEAP_GROWTH_MAX_SLOTS RUBY_GC_MALLOC_L
 ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
    require 'uci';
    begin
-      UCI.write_proxies('$CONFIG_FILE', '${CONFIG_NAME}');
+      UCI.write_proxies(ARGV[0], ARGV[1]);
    rescue ::Exception => e
-      YAML.LOG_ERROR('Resolve Proxies Failed,【${CONFIG_NAME} - ' + e.message + '】');
+      YAML.LOG_ERROR('Resolve Proxies Failed,【' + ARGV[1] + ' - ' + e.message + '】');
    end;
-" 2>/dev/null >> $LOG_FILE
+" "$CONFIG_FILE" "$CONFIG_NAME" 2>/dev/null >> $LOG_FILE

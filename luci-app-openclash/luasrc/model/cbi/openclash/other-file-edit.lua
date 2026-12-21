@@ -1,9 +1,8 @@
-local NXFS = require "nixio.fs"
-local SYS = require "luci.sys"
 local HTTP = require "luci.http"
 local fs = require "luci.openclash"
+local NXFS = require "nixio.fs"
 local DISP = require "luci.dispatcher"
-local file_path = fs.get_file_path_from_request()
+local file_path = fs.get_file_path_from_request(true)
 
 if not file_path then
 	HTTP.redirect(DISP.build_url("admin", "services", "openclash", "%s") % arg[1])
@@ -25,27 +24,16 @@ if file_path:lower():match("%.mrs$") then
 	return
 end
 
-local stream_fd
-HTTP.setfilehandler(
-	function(meta, chunk, eof)
-		if not meta or meta.name ~= "oc_editor_content" then
-			return
-		end
+local upload, failure
 
-		if not stream_fd and chunk then
-			stream_fd = nixio.open(file_path, "w")
-		end
-
-		if stream_fd and chunk then
-			stream_fd:write(chunk)
-		end
-
-		if eof and stream_fd then
-			stream_fd:close()
-			stream_fd = nil
-		end
-	end
-)
+HTTP.setfilehandler(function(meta, chunk, eof)
+	if failure or not meta or meta.name ~= "oc_editor_content" then return end
+	if not upload then upload, failure = fs.stage_upload(file_path) end
+	if upload then upload:write(chunk, eof) end
+end)
+local parsed = pcall(HTTP.formvalue, "oc_editor_content")
+if upload then failure = upload:finish(parsed) end
+if not parsed then failure = true end
 
 m = Map("openclash", translate("File Edit"))
 m.pageaction = false
@@ -59,13 +47,20 @@ o.rows = 50
 o.wrap = "off"
 
 function o.write(self, section, value)
-	if value and value ~= "oc-editor-streamed" then
+	if value == "oc-editor-streamed" then
+		if not upload then failure = true end
+	elseif value and not upload and not failure then
 		value = value:gsub("\r\n?", "\n")
-		local old_value = fs.readfile(file_path)
-		if value ~= old_value then
-			fs.writefile(file_path, value)
+		if value == fs.readfile(file_path) then return true end
+		local staged = fs.stage_upload(file_path)
+		if staged then
+			staged:write(value, true)
+			failure = staged:finish(true)
+		else
+			failure = true
 		end
 	end
+	if failure then return self:add_error(section, "invalid", translate("Failed to save")) end
 	return true
 end
 
@@ -82,7 +77,8 @@ a = m:section(Table, t)
 o = a:option(Button, "Commit", " ")
 o.inputtitle = translate("Commit Settings")
 o.inputstyle = "apply"
-o.write = function()
+o.write = function(self, section)
+	if failure then return self:add_error(section, "invalid", translate("Failed to save")) end
 	HTTP.redirect(m.redirect)
 end
 

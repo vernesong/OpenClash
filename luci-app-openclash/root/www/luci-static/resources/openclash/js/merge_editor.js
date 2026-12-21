@@ -1,10 +1,7 @@
 // Extracted from luasrc/view/openclash/config_merge_editor.htm - edit this file, not the template.
 // <%:Message%> markers and <%=...%> islands are compiled server-side by the "openclash/translate_js" controller action.
 
-var ocIcons = {
-    SVG_COMPARE: '<svg width="18" height="18"><use href="#oc-icon-compare"/></svg>',
-    SVG_RESTORE: '<svg width="18" height="18"><use href="#oc-icon-restore"/></svg>'
-};
+var ocIcons = ocEditorIcons(18);
 
 // Uses EditorView.updateListener instead of view.dispatch override.
 // dispatch() can receive TransactionSpec objects which lack docChanged.
@@ -200,15 +197,7 @@ function createSingleMergeEditor(content, readOnly) {
     ocShowLoading(state.target, '<%:Loading...%>');
 
     var isDark = isDarkBackground(document.body);
-    var exts = [CM6.baseExtensions(), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Enter YAML configuration...%>')];
-    var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
-    if (topSearch) exts.push(topSearch);
-    exts.push(CM6.yaml());
-    exts.push(CM6.yamlLinter());
-    exts.push(CM6.lintGutter());
-    exts.push(CM6.autocompletion({ override: [CM6.mihomoCompletion] }));
-    exts.push(CM6.indentUnit.of("  "));
-    exts.push(CM6.indentMarkerExtension());
+    var exts = ocYamlEditorExtensions(isDark);
     var readOnlyComp = new CM6.Compartment();
     exts.push(readOnlyComp.of(readOnly ? CM6.EditorState.readOnly.of(true) : []));
     state.readOnlyCompartment = readOnlyComp;
@@ -233,6 +222,7 @@ function createSingleMergeEditor(content, readOnly) {
         view.dom.style.width = state.wid;
         view.dom.style.height = state.height;
     }
+    if (CM6.primeEditorLayout) CM6.primeEditorLayout(view);
     state.instance = view;
     state.isMerge = false;
 
@@ -257,9 +247,8 @@ function renderMergeView() {
 
     var isDark = isDarkBackground(document.body);
     var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
-      var extA = [CM6.baseExtensions([], { preload: false }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
-      var extB = [CM6.baseExtensions([], { preload: false }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];
-    var mergeDefaults = CM6.mergeDefaultConfig || {};
+      var extA = [CM6.baseExtensions([], { holdRows: 150 }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
+      var extB = [CM6.baseExtensions([], { holdRows: 150 }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];
     if (topSearch) {
         extA.push(topSearch);
         extB.push(topSearch);
@@ -272,16 +261,11 @@ function renderMergeView() {
         }
     }));
 
-    var mv = new CM6.MergeView({
+    var mv = new CM6.MergeView(Object.assign({
         a: { doc: state.useContent || '', extensions: extA },
         b: { doc: state.defContent || '', extensions: extB },
-        parent: state.target,
-        diffConfig: mergeDefaults.diffConfig || { scanLimit: 5000 },
-        gutter: mergeDefaults.gutter !== false,
-        revertControls: mergeDefaults.revertControls || 'b-to-a',
-        highlightChanges: window.ocMergeShowDifferences,
-        collapseUnchanged: mergeDefaults.collapseUnchanged || false
-    });
+        parent: state.target
+    }, ocMergeViewOptions({ highlightChanges: window.ocMergeShowDifferences })));
 
     if (state.wid && state.height) {
         mv.a.dom.style.width = state.wid;
@@ -290,6 +274,8 @@ function renderMergeView() {
         mv.b.dom.style.height = state.height;
     }
 
+    if (CM6.primeMergeLayout) CM6.primeMergeLayout(mv);
+    if (CM6.mergeScrollSync) CM6.mergeScrollSync(mv);
     if (CM6.mirrorThemeScrollbar) CM6.mirrorThemeScrollbar();
 
     var btn = document.getElementById('oc-merge-toggle-btn');

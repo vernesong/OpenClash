@@ -3,10 +3,7 @@
 
 ocRegisterEditorHotkeys();
 
-var ocIcons = {
-    SVG_COMPARE: '<svg width="24" height="24"><use href="#oc-icon-compare"/></svg>',
-    SVG_RESTORE: '<svg width="24" height="24"><use href="#oc-icon-restore"/></svg>'
-};
+var ocIcons = ocEditorIcons(24);
 
 var OC_CUSTOM_OVERWRITE = 'openclash_custom_overwrite.sh';
 
@@ -18,7 +15,10 @@ var ConfigEditor = {
     model: null,
     editorInstance: null,
     currentEditorMode: null,
-    originalContent: '',
+    originalContent: null,
+    sourceDraft: null,
+    loadId: 0,
+    saving: false,
     isModified: false,
     currentZoom: 100,
     currentConfigFile: '',
@@ -170,8 +170,8 @@ var ConfigEditor = {
         if (layoutBtn) {
             layoutBtn.addEventListener('click', function() {
                 if (!self.mergeViewActive) {
+                    if (!self.editorInstance) return;
                     self.showMergeView();
-                    self.currentViewMode = 'original';
                     layoutBtn.title = '<%:Restore%>';
                     layoutBtn.setAttribute('aria-label', '<%:Restore%>');
                     layoutBtn.innerHTML = ocIcons.SVG_RESTORE;
@@ -208,7 +208,10 @@ var ConfigEditor = {
         this.isOverwrite = false;
         this.currentViewMode = 'original';
         this.currentConfigFile = '';
-        this.originalContent = '';
+        this.originalContent = null;
+        this.sourceDraft = null;
+        this.saving = false;
+        this.loadId++;
         this.runtimeContent = '';
         this.isModified = false;
         this.mergeViewActive = false;
@@ -262,7 +265,7 @@ var ConfigEditor = {
             configNameElement.textContent = this.formatDisplayName(configFile);
         }
 
-        this.hideMergeView();
+        this.hideMergeView(true);
         this.updateModeTabs();
         self.loadConfigContent();
     },
@@ -271,7 +274,10 @@ var ConfigEditor = {
         var self = this;
         this.isOverwrite = true;
         this.currentViewMode = 'original';
-        this.originalContent = '';
+        this.originalContent = null;
+        this.sourceDraft = null;
+        this.saving = false;
+        this.loadId++;
         this.runtimeContent = '';
         this.isModified = false;
         this.mergeViewActive = false;
@@ -326,7 +332,7 @@ var ConfigEditor = {
             configNameElement.textContent = this.formatDisplayName(this.currentConfigFile);
         }
 
-        this.hideMergeView();
+        this.hideMergeView(true);
         self.loadConfigContent();
     },
 
@@ -376,11 +382,15 @@ var ConfigEditor = {
         this.lastFocus = null;
 
         this.destroyEditor();
+        this.overwriteTarget = null;
         this.finishOverwriteDrag();
         window.mergeViewInstance = null;
 
         this.isModified = false;
-        this.originalContent = '';
+        this.originalContent = null;
+        this.sourceDraft = null;
+        this.saving = false;
+        this.loadId++;
         if (this.overwriteSidePanel) this.overwriteSidePanel.classList.add('oc-hidden');
         if (!this.isOverwrite) {
             this.currentConfigFile = '';
@@ -449,7 +459,7 @@ var ConfigEditor = {
                 tabRuntime.classList.remove('active');
             }
             if (saveBtn) {
-                saveBtn.disabled = !this.isModified;
+                saveBtn.disabled = !!this.saving || !this.isModified;
             }
             return;
         }
@@ -458,7 +468,7 @@ var ConfigEditor = {
                 tabOriginal.classList.add('active');
                 tabRuntime.classList.remove('active');
                 if (saveBtn) {
-                    saveBtn.disabled = !this.isModified;
+                    saveBtn.disabled = !!this.saving || !this.isModified;
                 }
             } else {
                 tabOriginal.classList.remove('active');
@@ -470,7 +480,26 @@ var ConfigEditor = {
         }
     },
 
+    // Only writable documents can update the draft, including the left side of a comparison.
+    trackSource: function(update) {
+        if (!update.docChanged) return;
+        this.sourceDraft = update.state.doc.toString();
+        this.isModified = this.sourceDraft !== this.originalContent;
+        this.updateSaveButtonState();
+    },
+
     loadConfigContent: function() {
+        var loadId = ++this.loadId;
+        if (this.isOverwrite && this.overwriteTarget !== this.currentConfigFile) {
+            this.overwriteTarget = this.currentConfigFile;
+            if (this.editorInstance) this.destroyEditor();
+            document.getElementById('config-editor-textarea').value = '';
+            this.originalContent = null;
+            this.sourceDraft = null;
+            this.saving = false;
+            this.isModified = false;
+            this.updateSaveButtonState();
+        }
         var self = this;
         var statusText = document.getElementById('config-editor-status-text');
         var textarea = document.getElementById('config-editor-textarea');
@@ -500,6 +529,7 @@ var ConfigEditor = {
         }
 
         function renderEditor(content, mode, readOnly, lint) {
+            if (loadId !== self.loadId) return;
             if (typeof CM6 === 'undefined') {
                 ocRequireCM6(function() { renderEditor(content, mode, readOnly, lint); });
                 return;
@@ -509,11 +539,9 @@ var ConfigEditor = {
             var editorKey = mode + '|' + (readOnly ? 'r' : 'w') + '|' + (lint ? 'l' : 'n');
 
             if (self.editorInstance && self.currentEditorMode === editorKey && !self.mergeViewActive) {
-                self.originalContent = content;
                 self.editorInstance.dispatch({
                     changes: { from: 0, to: self.editorInstance.state.doc.length, insert: content }
                 });
-                self.isModified = false;
                 self.updateSaveButtonState();
                 textarea.classList.add('oc-hidden');
                 ocHideLoading(textarea.parentNode);
@@ -566,12 +594,7 @@ var ConfigEditor = {
             ]));
 
             if (!readOnly) {
-                exts.push(CM6.EditorView.updateListener.of(function(update) {
-                    if (update.docChanged) {
-                        self.isModified = update.state.doc.toString() !== self.originalContent;
-                        self.updateSaveButtonState();
-                    }
-                }));
+                exts.push(CM6.EditorView.updateListener.of(self.trackSource.bind(self)));
             }
 
             var parent = textarea.parentNode;
@@ -584,6 +607,7 @@ var ConfigEditor = {
             });
 
             textarea.classList.add('oc-hidden');
+            if (CM6.primeEditorLayout) CM6.primeEditorLayout(self.editorInstance);
             self.editorInstance.dom.style.height = '100%';
             ocHideLoading(textarea.parentNode);
 
@@ -591,8 +615,8 @@ var ConfigEditor = {
         }
 
         if (!this.isOverwrite) {
-            if (this.currentViewMode === 'original' && this.originalContent) {
-                renderEditor(this.originalContent, "text/yaml", false, true);
+            if (this.currentViewMode === 'original' && this.originalContent !== null) {
+                renderEditor(this.sourceDraft !== null ? this.sourceDraft : this.originalContent, "text/yaml", false, true);
                 statusText.textContent = '<%:Ready%>';
                 self.updateModeTabs();
                 return;
@@ -611,18 +635,22 @@ var ConfigEditor = {
                 return r.text();
             })
             .then(function(content) {
+                if (loadId !== self.loadId) return;
                 if (self.currentViewMode === 'runtime' && !self.isOverwrite) {
                     self.runtimeContent = content;
                     renderEditor(self.runtimeContent, "text/yaml", true, false);
                     statusText.textContent = '<%:Runtime config (read only)%>';
                 } else {
                     self.originalContent = content;
+                    self.sourceDraft = null;
+                    self.isModified = false;
                     renderEditor(self.originalContent, mode, false, !self.isOverwrite);
                     statusText.textContent = '<%:Ready%>';
                 }
                 self.updateModeTabs();
             })
             .catch(function(err) {
+                if (loadId !== self.loadId) return;
                 ocHideLoading(textarea.parentNode);
                 statusText.textContent = '<%:Load failed%>';
             });
@@ -630,7 +658,7 @@ var ConfigEditor = {
 
     showMergeView: function() {
         var self = this;
-        if (this.isOverwrite) return;
+        if (this.isOverwrite || !this.editorInstance) return;
         if (typeof CM6 === 'undefined') {
             ocRequireCM6(function() { self.showMergeView(); });
             return;
@@ -650,53 +678,46 @@ var ConfigEditor = {
         if (statusText) statusText.textContent = '<%:Loading...%>';
         if (editor_help) editor_help.innerHTML = ocEditorHelpHtml(true);
 
-        var getOriginal = function() {
-            return new Promise(function(resolve, reject) {
-                if (self.originalContent) return resolve(self.originalContent);
-                var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + encodeURIComponent(self.currentConfigFile);
-                fetch(url).then(function(r){return r.ok ? r.text() : ''}).then(function(text){
-                    resolve(text || '');
-                }).catch(function(){resolve('')});
+        var loadId = ++this.loadId;
+        var readConfig = function(path, cached) {
+            if (cached !== null && cached !== '') return Promise.resolve(cached);
+            var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + encodeURIComponent(path);
+            return fetch(url).then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.text();
             });
         };
-        var getRuntime = function() {
-            return new Promise(function(resolve, reject) {
-                if (self.runtimeContent) return resolve(self.runtimeContent);
-                var runtimePath = '/etc/openclash/' + encodeURIComponent(self.formatDisplayName(self.currentConfigFile));
-                var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + runtimePath;
-                fetch(url).then(function(r){return r.ok ? r.text() : ''}).then(function(text){
-                    resolve(text || '');
-                }).catch(function(){resolve('')});
-            });
-        };
+        var target = self.currentConfigFile;
+        var runtimePath = '/etc/openclash/' + self.formatDisplayName(target);
 
         this.mergeShowDifferences = true;
 
-        Promise.all([getOriginal(), getRuntime()]).then(function(contents){
-            var original = contents[0] || '';
-            var runtime = contents[1] || '';
+        Promise.all([
+            readConfig(self.currentConfigFile, self.originalContent),
+            readConfig(runtimePath, self.runtimeContent)
+        ]).then(function(contents){
+            if (loadId !== self.loadId) return;
+            if (self.originalContent === null) self.originalContent = contents[0];
+            self.runtimeContent = contents[1];
+            var original = self.sourceDraft !== null ? self.sourceDraft : self.originalContent;
+            var runtime = self.runtimeContent;
+            self.currentViewMode = 'original';
             container.innerHTML = '';
             if (self.editorInstance) self.destroyEditor();
 
             var isDark = isDarkBackground(document.body);
             var themeExt = CM6.themeExtension(isDark);
             var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
-            var extA = [CM6.baseExtensions([], { preload: false }), themeExt, CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
-            var extB = [CM6.baseExtensions([], { preload: false }), themeExt, CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];
-            var mergeDefaults = CM6.mergeDefaultConfig || {};
+            var extA = [CM6.baseExtensions([], { holdRows: 150 }), themeExt, CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
+            var extB = [CM6.baseExtensions([], { holdRows: 150 }), themeExt, CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];
             if (topSearch) {
                 extA.push(topSearch);
                 extB.push(topSearch);
             }
 
-            extA.push(CM6.EditorView.updateListener.of(function(update) {
-                if (update.docChanged) {
-                    self.isModified = update.state.doc.toString() !== self.originalContent;
-                    self.updateSaveButtonState();
-                }
-            }));
+            extA.push(CM6.EditorView.updateListener.of(self.trackSource.bind(self)));
 
-            self.editorInstance = new CM6.MergeView({
+            self.editorInstance = new CM6.MergeView(Object.assign({
                 a: {
                     doc: original,
                     extensions: extA
@@ -705,26 +726,28 @@ var ConfigEditor = {
                     doc: runtime,
                     extensions: extB
                 },
-                parent: container,
-                diffConfig: mergeDefaults.diffConfig || { scanLimit: 5000 },
-                gutter: mergeDefaults.gutter !== false,
-                revertControls: mergeDefaults.revertControls || 'b-to-a',
-                highlightChanges: self.mergeShowDifferences,
-                collapseUnchanged: mergeDefaults.collapseUnchanged || false
-            });
+                parent: container
+            }, ocMergeViewOptions({ highlightChanges: self.mergeShowDifferences })));
 
             self.mergeViewActive = true;
+            self.updateSaveButtonState();
             window.mergeViewInstance = self.editorInstance;
 
+            if (CM6.primeMergeLayout) CM6.primeMergeLayout(self.editorInstance);
+            if (CM6.mergeScrollSync) CM6.mergeScrollSync(self.editorInstance);
             if (CM6.mirrorThemeScrollbar) CM6.mirrorThemeScrollbar();
 
             if (statusText) statusText.textContent = '<%:Compare mode: left(Original Config), right(Runtime Config)%>';
             var layoutBtn = document.getElementById('config-editor-layout');
             if (layoutBtn) layoutBtn.classList.add('active');
+        }, function() {
+            if (loadId !== self.loadId) return;
+            self.hideMergeView(true);
+            if (statusText) statusText.textContent = '<%:Load failed%>';
         });
     },
 
-    hideMergeView: function() {
+    hideMergeView: function(keepEditor) {
         var container = document.getElementById('config-mergeview-container');
         var textarea = document.getElementById('config-editor-textarea');
         var tabs = document.getElementById('config-mode-tabs');
@@ -734,11 +757,11 @@ var ConfigEditor = {
             container.innerHTML = '';
             container.classList.add('oc-hidden');
         }
-        if (textarea) textarea.classList.remove('oc-hidden');
+        if (textarea && !keepEditor) textarea.classList.remove('oc-hidden');
         if (!this.isOverwrite && tabs) tabs.classList.remove('oc-hidden');
         this.mergeViewActive = false;
         window.mergeViewInstance = null;
-        this.loadConfigContent();
+        if (!keepEditor) this.loadConfigContent();
 
         if (layoutBtn) {
             layoutBtn.classList.remove('active');
@@ -751,7 +774,7 @@ var ConfigEditor = {
     },
 
     saveConfigContent: function(onDone) {
-        if (!this.editorInstance || !this.isModified) {
+        if (!this.editorInstance || !this.isModified || this.saving) {
             if (onDone) onDone(false);
             return;
         }
@@ -763,15 +786,7 @@ var ConfigEditor = {
         statusText.textContent = '<%:Saving...%>';
         saveBtn.disabled = true;
 
-        var content;
-        if (this.mergeViewActive && this.editorInstance && this.editorInstance.a) {
-            content = this.editorInstance.a.state.doc.toString();
-        } else if (this.editorInstance.state) {
-            content = this.editorInstance.state.doc.toString();
-        } else {
-            content = '';
-        }
-
+        var content = this.sourceDraft;
         if (!content) {
             saveBtn.disabled = false;
             statusText.textContent = '<%:Config file content is empty%>';
@@ -783,6 +798,7 @@ var ConfigEditor = {
         var formData = new FormData();
         formData.append('content', new Blob([content.replace(/\r\n?/g, '\n')], { type: 'text/plain' }), target.split('/').pop());
 
+        this.saving = formData;
         fetch('/cgi-bin/luci/admin/services/openclash/config_file_save?config_file=' + encodeURIComponent(target), {
             method: 'POST',
             body: formData
@@ -792,14 +808,16 @@ var ConfigEditor = {
             return r.json();
         })
         .then(function(data) {
-            saveBtn.disabled = false;
+            if (self.saving !== formData) return;
+            self.saving = false;
+            self.updateSaveButtonState();
 
             if (data.status === 'success') {
                 self.originalContent = content;
-                self.isModified = false;
+                self.isModified = self.sourceDraft !== content;
                 self.updateSaveButtonState();
                 statusText.textContent = '<%:Saved successfully%>';
-                if (onDone) onDone(true);
+                if (onDone) onDone(!self.isModified);
 
                 setTimeout(function() {
                     if (statusText && statusText.textContent === '<%:Saved successfully%>') {
@@ -818,7 +836,9 @@ var ConfigEditor = {
             }
         })
         .catch(function(err) {
-            saveBtn.disabled = false;
+            if (self.saving !== formData) return;
+            self.saving = false;
+            self.updateSaveButtonState();
             statusText.textContent = '<%:Failed to save config file:%> ' + err.message;
             if (onDone) onDone(false);
         });
@@ -851,17 +871,7 @@ var ConfigEditor = {
         }
 
         try {
-            var blob = new Blob([content], { type: 'text/yaml;charset=utf-8' });
-            var url = window.URL.createObjectURL(blob);
-            var link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            link.style.display = 'none';
-
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            window.URL.revokeObjectURL(url);
+            ocDownloadBlob(new Blob([content], { type: 'text/yaml;charset=utf-8' }), filename);
 
             var statusText = document.getElementById('config-editor-status-text');
             if (statusText) {
@@ -1082,8 +1092,9 @@ var ConfigEditor = {
             var registered = !!self.overwriteSubInfo[name];
             var enable = typeof sub.enable !== 'undefined' ? sub.enable : 0;
             var builtin = sub.official == 1;
-            var tagText = !registered ? '<%:Unset%>' : (builtin ? '<%:Builtin%>' : '');
-            var tagClass = (registered && builtin) ? 'builtin' : '';
+            var dedicated = sub.dedicated == 1;
+            var tagText = !registered ? '<%:Unset%>' : (builtin ? '<%:Builtin%>' : (dedicated ? '<%:Dedicated%>' : ''));
+            var tagClass = registered ? (builtin ? 'builtin' : (dedicated ? 'dedicated' : '')) : '';
 
             var item = document.createElement('div');
             item.className = 'overwrite-item';
@@ -1182,12 +1193,7 @@ var ConfigEditor = {
             itemParts.meta.appendChild(actions);
 
             if (sub.type === 'http') {
-                var refresh = document.createElement('button');
-                refresh.className = 'icon-btn';
-                refresh.type = 'button';
-                refresh.title = '<%:Refresh Subscription%>';
-                refresh.innerHTML = '<svg width="14" height="14"><use href="#oc-icon-update"/></svg>';
-                refresh.onclick = function(e) {
+                var refresh = ocIconButton('update', '<%:Refresh Subscription%>', function(e) {
                     e.stopPropagation();
                     var statusText = document.getElementById('config-editor-status-text');
                     if (statusText) {
@@ -1234,27 +1240,23 @@ var ConfigEditor = {
                     setTimeout(function(){
                         self.loadConfigContent();
                     }, 1000);
-                };
+                });
                 actions.appendChild(refresh);
             }
 
-            var gear = document.createElement('button');
-            gear.className = 'icon-btn';
-            gear.type = 'button';
-            gear.title = '<%:Edit Module Info%>';
-            gear.innerHTML = '<svg width="14" height="14"><use href="#oc-icon-gear"/></svg>';
-            gear.onclick = function(e) {
+            var copyBtn = ocIconButton('copy', '<%:Copy Module%>', function(e) {
+                e.stopPropagation();
+                self.duplicateOverwriteModule(name, copyBtn);
+            });
+            actions.appendChild(copyBtn);
+
+            var gear = ocIconButton('gear', '<%:Edit Module Info%>', function(e) {
                 e.stopPropagation();
                 ConfigEditor.showOverwriteSubmodel(name, sub, file.path);
-            };
+            });
             actions.appendChild(gear);
 
-            var del = document.createElement('button');
-            del.className = 'icon-btn';
-            del.type = 'button';
-            del.title = '<%:Delete%>';
-            del.innerHTML = '<svg width="14" height="14"><use href="#oc-icon-trash"/></svg>';
-            del.onclick = function(e) {
+            var del = ocIconButton('trash', '<%:Delete%>', function(e) {
                 e.stopPropagation();
                 ocConfirm({
                     title: '<%:Delete module%>',
@@ -1293,7 +1295,7 @@ var ConfigEditor = {
                         }
                     });
                 });
-            };
+            });
             actions.appendChild(del);
 
             var touchPrimary = window.matchMedia && window.matchMedia('(hover: none)').matches;
@@ -1384,6 +1386,54 @@ var ConfigEditor = {
             if (order > maxOrder && order < 9999) maxOrder = order;
         });
         return maxOrder + 1;
+    },
+
+    // "_copy", then "_copy2"... so repeated copies never collide with an existing module.
+    getOverwriteCopyName: function(name) {
+        var self = this;
+        var taken = {};
+        this.overwriteFiles.forEach(function(file) {
+            taken[self.getOverwriteFileName(file)] = true;
+        });
+        var extMatch = name.match(/(\.[A-Za-z0-9]+)$/);
+        var ext = extMatch ? extMatch[1] : '';
+        var stem = (ext ? name.slice(0, -ext.length) : name).replace(/_copy\d*$/, '');
+        var candidate = stem + '_copy' + ext;
+        for (var n = 2; taken[candidate]; n++) {
+            candidate = stem + '_copy' + n + ext;
+        }
+        return candidate;
+    },
+
+    duplicateOverwriteModule: function(name, btn) {
+        var self = this;
+        var statusText = document.getElementById('config-editor-status-text');
+        var newName = this.getOverwriteCopyName(name);
+        var formData = new FormData();
+        formData.append('filename', name);
+        formData.append('new_name', newName);
+        if (btn) btn.disabled = true;
+        fetch('/cgi-bin/luci/admin/services/openclash/duplicate_overwrite_module', {
+            method: 'POST',
+            body: formData
+        }).then(function(r) { return r.json(); }).then(function(data) {
+            if (btn) btn.disabled = false;
+            if (data.status !== 'success') {
+                if (statusText) statusText.textContent = '<%:Copy failed%>: ' + (data.message || '');
+                return;
+            }
+            if (btn) ocShowCopySuccess(btn);
+            self.currentConfigFile = '/etc/openclash/overwrite/' + newName;
+            self.loadOverwriteFiles();
+            self.loadConfigContent();
+            var configNameElement = document.getElementById('config-file-name');
+            if (configNameElement) {
+                configNameElement.textContent = self.formatDisplayName(self.currentConfigFile);
+            }
+        }).catch(function() {
+            if (btn) btn.disabled = false;
+            if (statusText) statusText.textContent = '<%:Copy failed%>';
+        });
     },
 
     getOverwriteList: function() {
@@ -1724,12 +1774,7 @@ var ConfigEditor = {
     },
 
     escapeOverwriteHtml: function(value) {
-        return String(value === undefined || value === null ? '' : value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        return ocEscapeHtml(value);
     },
 
     renderOverwriteConfigDropdown: function(configValue, dropdownId) {
@@ -1921,42 +1966,13 @@ var ConfigEditor = {
     },
 
     addOverwriteParamRow: function(container, name, value) {
-        var row = document.createElement('div');
-        row.className = 'form-row overwrite-param-row';
-        row.style.cssText = 'align-items: center; gap: 6px; margin-bottom: 6px;';
-
-        var nameInput = document.createElement('input');
-        nameInput.type = 'text';
-        nameInput.className = 'form-input';
-        nameInput.placeholder = 'Key';
-        nameInput.value = name || '';
-        nameInput.style.cssText = 'flex: 1; height: 32px;';
-
-        var valueInput = document.createElement('input');
-        valueInput.type = 'text';
-        valueInput.className = 'form-input';
-        valueInput.placeholder = 'Value';
-        valueInput.value = value || '';
-        valueInput.style.cssText = 'flex: 1.5; height: 32px;';
-
-        var removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'icon-btn';
-        removeBtn.title = '<%:Remove%>';
-        removeBtn.style.cssText = 'flex-shrink: 0;';
-        removeBtn.innerHTML = '<svg width="14" height="14"><use href="#oc-icon-close"/></svg>';
-        removeBtn.addEventListener('click', function() {
-            row.parentNode.removeChild(row);
-            if (container.children.length === 0) {
-                container.classList.add('oc-hidden');
-            }
+        ocKeyValueRow(container, {
+            rowClass: 'overwrite-param-row',
+            keyPlaceholder: 'Key',
+            valuePlaceholder: 'Value',
+            key: name,
+            value: value
         });
-
-        row.appendChild(nameInput);
-        row.appendChild(valueInput);
-        row.appendChild(removeBtn);
-        container.appendChild(row);
-        container.classList.remove('oc-hidden');
     },
 
     buildOverwriteParamRows: function(container, paramStr) {
@@ -1987,15 +2003,15 @@ var ConfigEditor = {
         return params.join(';');
     },
 
-    // ASCII stays limited to [A-Za-z0-9._- ] so the name is safe in shell, ruby and
-    // cron arguments; non-ASCII (CJK) names are allowed, capped by byte length.
+    // Mirrors is_safe_filename() on the backend: every name the filesystem accepts stays
+    // usable; leading dots are rejected because the module list hides them.
     isValidOverwriteModuleName: function(name) {
         if (!name || name.charAt(0) === '.') return false;
         if (name === OC_CUSTOM_OVERWRITE) return false;
-        if (/^ +$/.test(name)) return false;
-        if (/[^\u0080-\uffff]/.test(name.replace(/[A-Za-z0-9._\- ]/g, ''))) return false;
+        if (name.indexOf('/') !== -1) return false;
+        if (/[\u0000-\u001f\u007f]/.test(name)) return false;
         var bytes = (typeof TextEncoder !== 'undefined') ? new TextEncoder().encode(name).length : name.length;
-        return bytes <= 200;
+        return bytes <= 255;
     },
 
     // Weekday names and a 0/00 minute (or a leading 0 second) are tolerated; ranges,
@@ -2092,6 +2108,29 @@ var ConfigEditor = {
         });
     },
 
+    // Comment skeleton for a blank module: section headers match what overwrite_file() parses
+    // and every example stays commented so the module does nothing until it is filled in.
+    buildOverwriteModuleTemplate: function(name, desc) {
+        var lines = ['#!NAME = ' + name];
+        if (desc) lines.push('#!DESC = ' + desc);
+        return lines.concat([
+            '# OpenClash overwrite module: comment lines and blank lines are ignored',
+            '# [General]   plugin settings written as KEY=VALUE',
+            '# [Overwrite] custom overwrite script lines (ruby_* calls, see openclash_custom_overwrite.sh)',
+            '# [YAML]      YAML block merged into the runtime config',
+            '',
+            '[General]',
+            '#LAN_INTERFACE_NAME=br-lan',
+            '',
+            '[Overwrite]',
+            '',
+            '[YAML]',
+            '#dns:',
+            '#  enable: true',
+            ''
+        ]).join('\n');
+    },
+
     // Two-step wizard: source first, then the module info form.
     setAddWizardStep: function(step) {
         var model = document.getElementById('overwrite-add-model');
@@ -2141,10 +2180,10 @@ var ConfigEditor = {
         var tabSub = model.querySelector('#overwrite-upload-mode-subscribe');
         var subscribe = !!(tabSub && tabSub.classList.contains('active'));
         var urlInput = model.querySelector('#overwrite-subscribe-url');
-        var fileInput = model.querySelector('#overwrite-upload-file-input');
-        var ready = subscribe
-            ? !!(urlInput && ocIsHttpUrl(urlInput.value))
-            : !!(fileInput && (fileInput.files.length > 0 || fileInput.dataset.picked === '1'));
+        var parsedLinks = subscribe && urlInput ? ocParseOverwriteLinks(urlInput.value) : null;
+        // a local module without a file is created from the blank skeleton
+        var ready = !subscribe || !!(parsedLinks && parsedLinks.links.length > 0 && parsedLinks.invalid.length === 0);
+        var invalidLink = subscribe && urlInput && urlInput.value.trim() && parsedLinks && parsedLinks.invalid.length > 0;
         var nameInput = model.querySelector('#overwrite-add-filename');
         var name = nameInput ? nameInput.value.trim() : '';
         var valid = !!name && name !== OC_CUSTOM_OVERWRITE;
@@ -2158,8 +2197,11 @@ var ConfigEditor = {
             if (model.dataset.notice) {
                 statusText.textContent = model.dataset.notice;
                 statusText.classList.add('is-error');
+            } else if (step === 'source' && invalidLink) {
+                statusText.textContent = '<%:Invalid URL format%>';
+                statusText.classList.add('is-error');
             } else if (step === 'source') {
-                statusText.textContent = '<%:Pick a file or paste a link%>';
+                statusText.textContent = subscribe ? '<%:Pick a file or paste a link%>' : '<%:Ready to add module%>';
             } else {
                 statusText.textContent = valid ? '<%:Ready to add module%>' : '<%:Please enter a module name%>';
             }
@@ -2298,15 +2340,18 @@ var ConfigEditor = {
     // Form of the overwrite edit dialog; the add dialog builds its own two step markup.
     renderOverwriteEditForm: function(sub, name) {
         sub = sub || {};
+        var isDedicated = sub.dedicated == 1;
         var subscribeConfigDropdown = this.renderOverwriteConfigDropdown(sub.config || '', 'overwrite-subscribe-config-dropdown');
         var descValue = this.escapeOverwriteHtml(sub.desc || '');
         var nameValue = this.escapeOverwriteHtml(name || '');
+        var urlValue = this.escapeOverwriteHtml(sub.url || '');
 
         return `
             <form id="overwrite-upload-form-subscribe" class="subscribe-form">
+                ${isDedicated ? `<div class="form-banner" role="note"><svg width="16" height="16" aria-hidden="true"><use href="#oc-icon-alert-circle"/></svg><span>${'<%:Dedicated modules are managed by the subscription; name, type and link cannot be modified%>'}</span></div>` : ''}
                 <div class="form-group">
                     <label>${'<%:Module Name%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                    <input type="text" class="form-input" name="filename" id="overwrite-subscribe-filename" value="${nameValue}" placeholder="${'<%:Please enter a module name%>'}">
+                    <input type="text" class="form-input" name="filename" id="overwrite-subscribe-filename" value="${nameValue}" placeholder="${'<%:Please enter a module name%>'}"${isDedicated ? ' disabled' : ''}>
                 </div>
                 <div class="form-group">
                     <label for="overwrite-subscribe-desc-input">${'<%:Description%>'}:<span class="guide-tag opt">${'<%:Optional%>'}</span></label>
@@ -2319,7 +2364,7 @@ var ConfigEditor = {
                 <div class="form-group">
                     <label>${'<%:Type%>'}:</label>
                     <div class="form-select-wrapper">
-                        <select class="form-select" name="type" id="overwrite-subscribe-type">
+                        <select class="form-select" name="type" id="overwrite-subscribe-type"${isDedicated ? ' disabled' : ''}>
                             <option value="file" ${(sub.type === 'file' || !sub.type) ? 'selected' : ''}>file</option>
                             <option value="http" ${sub.type === 'http' ? 'selected' : ''}>http</option>
                         </select>
@@ -2327,7 +2372,8 @@ var ConfigEditor = {
                 </div>
                 <div class="form-group" id="overwrite-subscribe-url-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                    <input type="text" class="form-input" name="url" id="overwrite-subscribe-url" value="${sub.url||''}">
+                    <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4"${isDedicated ? ' disabled' : ''} placeholder="${'<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>'}">${urlValue}</textarea>
+                    <div class="form-help">${'<%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%>'}</div>
                 </div>
                 <div class="form-group" id="overwrite-subscribe-update-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Update Time%>'}:</label>
@@ -2357,7 +2403,7 @@ var ConfigEditor = {
                     <label>${'<%:Environment variable%>'}:</label>
                     <div class="form-help" style="margin-bottom: unset;">${'<%:Set environment variables for the overwrite script%>'}</div>
                     <div id="overwrite-subscribe-param-container" class="oc-hidden"></div>
-                    <button type="button" id="overwrite-subscribe-param-add" class="add-row-btn"><svg><use href="#oc-icon-add"/></svg><span>${'<%:Add Param%>'}</span></button>
+                    ${ocAddRowButtonHtml('overwrite-subscribe-param-add', '<%:Add Param%>')}
                 </div>
                 <div class="upload-progress oc-hidden" id="overwrite-upload-progress">
                     <div class="progress-bar">
@@ -2394,9 +2440,7 @@ var ConfigEditor = {
                     <span>${'<%:Add Overwrite Module%>'}</span>
                 </div>
                 <div class="config-upload-actions">
-                    <button type="button" class="icon-btn" id="overwrite-add-close" title="${'<%:Close%>'}">
-                        <svg width="14" height="14"><use href="#oc-icon-close"/></svg>
-                    </button>
+                    ${ocIconButtonHtml('close', '<%:Close%>', 'id="overwrite-add-close"')}
                 </div>
             </div>
             <div class="config-upload-content">
@@ -2432,7 +2476,8 @@ var ConfigEditor = {
                     <div id="overwrite-source-subscribe" class="oc-hidden">
                         <div class="form-group">
                             <label for="overwrite-subscribe-url">${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
-                            <input type="text" class="form-input" id="overwrite-subscribe-url">
+                            <textarea class="form-textarea" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>'}"></textarea>
+                            <div class="form-help">${'<%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%>'}</div>
                         </div>
                     </div>
                 </div>
@@ -2477,7 +2522,7 @@ var ConfigEditor = {
                         <label>${'<%:Environment variable%>'}:</label>
                         <div class="form-help" style="margin-bottom: unset;">${'<%:Set environment variables for the overwrite script%>'}</div>
                         <div id="overwrite-add-param-container" class="oc-hidden"></div>
-                        <button type="button" id="overwrite-add-param-add" class="add-row-btn"><svg><use href="#oc-icon-add"/></svg><span>${'<%:Add Param%>'}</span></button>
+                        ${ocAddRowButtonHtml('overwrite-add-param-add', '<%:Add Param%>')}
                     </div>
                 </div>
                 <div class="upload-progress oc-hidden" id="overwrite-upload-progress">
@@ -2582,7 +2627,8 @@ var ConfigEditor = {
         // The link is read on demand: Next starts the download instead of typing.
         function startSubscribeDownload() {
             var url = urlInput.value.trim();
-            if (!url || !ocIsHttpUrl(url) || overlay.dataset.busy === '1') return;
+            var parsed = ocParseOverwriteLinks(url);
+            if (!url || parsed.links.length === 0 || parsed.invalid.length > 0 || overlay.dataset.busy === '1') return;
             if (!document.body.contains(ocDiv)) return;
             var seq = ++previewSeq;
             failedUrl = '';
@@ -2591,13 +2637,9 @@ var ConfigEditor = {
             bar.start('<%:Downloading...%>');
             var formData = new FormData();
             formData.append('url', url);
+            var progress = ocProgressBarUpdater(bar, '<%:Downloading...%>');
             ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_module_preview', formData, function(received, total) {
-                if (seq !== previewSeq) return;
-                if (total > 0) {
-                    bar.set('<%:Downloading...%>', received * 100 / total);
-                } else {
-                    bar.bytes('<%:Downloading...%>', received);
-                }
+                if (seq === previewSeq) progress(received, total);
             }).then(function(data) {
                 overlay.dataset.busy = '0';
                 if (seq !== previewSeq || !document.body.contains(ocDiv) || urlInput.value.trim() !== url) {
@@ -2607,8 +2649,9 @@ var ConfigEditor = {
                 }
                 if (!data || data.status !== 'success') {
                     failedUrl = url;
-                    overlay.dataset.notice = '<%:Download failed%>';
-                    bar.fail('<%:Download failed%>');
+                    var failMessage = (data && data.message) ? data.message : '<%:Download failed%>';
+                    overlay.dataset.notice = failMessage;
+                    bar.fail(failMessage);
                     setTimeout(function() { bar.hide(); }, 1500);
                     self.refreshAddWizard();
                     return;
@@ -2621,22 +2664,24 @@ var ConfigEditor = {
         }
 
         urlInput.addEventListener('input', function() {
-            var url = urlInput.value.trim();
-            if ((!nameInput.value.trim() || nameInput.dataset.auto === '1') && ocIsCompleteHttpUrl(url)) {
-                try {
-                    var candidate = url.split('?')[0].split('/').pop();
-                    if (self.isValidOverwriteModuleName(candidate)) {
-                        nameInput.value = candidate;
-                        nameInput.dataset.auto = '1';
-                    }
-                } catch (e) {}
+            var parsedLinks = ocParseOverwriteLinks(urlInput.value);
+            var firstLink = parsedLinks.links[0];
+            if ((!nameInput.value.trim() || nameInput.dataset.auto === '1') && firstLink) {
+                var candidate = ocResolveDedicatedModuleName({
+                    explicit: firstLink.name,
+                    url: firstLink.url
+                });
+                if (candidate && self.isValidOverwriteModuleName(candidate)) {
+                    nameInput.value = candidate;
+                    nameInput.dataset.auto = '1';
+                }
             }
             delete overlay.dataset.notice;
             failedUrl = '';
             self.refreshAddWizard();
         });
         urlInput.addEventListener('keydown', function(e) {
-            if (e.key === 'Enter' && !nextBtn.disabled) {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !nextBtn.disabled) {
                 e.preventDefault();
                 nextBtn.click();
             }
@@ -2679,7 +2724,7 @@ var ConfigEditor = {
                 nameInput.dataset.auto = '1';
             }
             delete overlay.dataset.notice;
-            goToAddInfo();
+            self.refreshAddWizard();
             self.readOverwriteFileHead(file).then(function(text) {
                 self.applyOverwriteMetaBackfill(model, self.parseOverwriteModuleMeta(text));
                 self.refreshAddWizard();
@@ -2723,13 +2768,11 @@ var ConfigEditor = {
                     ocAlert('<%:Please enter subscription URL%>');
                     return;
                 }
-                if (!ocIsHttpUrl(url)) {
-                    ocAlert('<%:Invalid subscription URL format, only single HTTP/HTTPS link is supported%>');
+                var parsedSubmitLinks = ocParseOverwriteLinks(url);
+                if (parsedSubmitLinks.links.length === 0 || parsedSubmitLinks.invalid.length > 0) {
+                    ocAlert('<%:Invalid URL format%>');
                     return;
                 }
-            } else if (!selectedFile) {
-                ocAlert('<%:No Specify Upload File%>');
-                return;
             }
             var selectedConfigPaths = self.getOverwriteConfigSelection(model, 'overwrite-add-config');
             if (!selectedConfigPaths.length) {
@@ -2766,23 +2809,26 @@ var ConfigEditor = {
 
             if (source === 'file') {
                 var formData = new FormData();
-                formData.append('config_file', selectedFile, filename);
+                var uploadBody = selectedFile || new Blob([self.buildOverwriteModuleTemplate(filename, desc)], { type: 'text/plain' });
+                formData.append('config_file', uploadBody, filename);
                 formData.append('order', self.getNextOverwriteOrder());
                 formData.append('enable', '0');
                 formData.append('config', selectedConfigPaths.join('\n'));
                 formData.append('param', param);
                 formData.append('desc', desc);
                 bar.start('<%:Uploading...%>');
-                fetch('/cgi-bin/luci/admin/services/openclash/upload_overwrite', {
-                    method: 'POST',
-                    body: formData
-                }).then(function(r) { return r.json(); }).then(function(data) {
-                    if (data.status === 'success') {
+                ocPostFormWithProgress(
+                    '/cgi-bin/luci/admin/services/openclash/upload_overwrite',
+                    formData,
+                    ocProgressBarUpdater(bar, '<%:Uploading...%>')
+                ).then(function(res) {
+                    var data = res.data;
+                    if (data && data.status === 'success') {
                         bar.done('<%:Upload completed%>');
                         statusText.textContent = '<%:Upload successful%>';
                         openAddedModule();
                     } else {
-                        fail('<%:Upload failed:%> ' + (data.message || ''));
+                        fail('<%:Upload failed:%> ' + ((data && data.message) || ''));
                     }
                 }).catch(function() {
                     fail('<%:Upload failed:%>');
@@ -2804,13 +2850,9 @@ var ConfigEditor = {
             formData.append('update_hour', model.querySelector('#overwrite-add-update-hour').value);
             statusText.textContent = '<%:Downloading subscription content...%>';
             bar.start('<%:Downloading...%>');
-            ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData, function(received, total) {
-                if (total > 0) {
-                    bar.set('<%:Downloading...%>', received * 100 / total);
-                } else {
-                    bar.bytes('<%:Downloading...%>', received);
-                }
-            }).then(function(data) {
+            ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData,
+                ocProgressBarUpdater(bar, '<%:Downloading...%>')
+            ).then(function(data) {
                 if (!data || data.status !== 'success') {
                     bar.fail('<%:Download failed%>');
                     fail('<%:Failed to save subscription info:%> ' + ((data && data.message) || ''));
@@ -2847,9 +2889,7 @@ var ConfigEditor = {
                     <span>${'<%:Overwrite Module Edit%>'}</span>
                 </div>
                 <div class="config-upload-actions">
-                    <button type="button" class="icon-btn" id="overwrite-sub-close" title="${'<%:Close%>'}">
-                        <svg width="14" height="14"><use href="#oc-icon-close"/></svg>
-                    </button>
+                    ${ocIconButtonHtml('close', '<%:Close%>', 'id="overwrite-sub-close"')}
                 </div>
             </div>
             <div class="config-upload-content">
@@ -2926,7 +2966,8 @@ var ConfigEditor = {
             const url = form.querySelector('#overwrite-subscribe-url').value.trim();
             let valid = !!filename && filename !== 'openclash_custom_overwrite.sh';
             if (type === 'http') {
-                valid = valid && ocIsHttpUrl(url);
+                var parsed = ocParseOverwriteLinks(url);
+                valid = valid && parsed.links.length > 0 && parsed.invalid.length === 0;
             }
             submitBtn.disabled = !valid;
         }
@@ -2966,13 +3007,22 @@ var ConfigEditor = {
                     ocAlert('<%:Please enter subscription URL%>');
                     return;
                 }
-                if (!ocIsHttpUrl(url)) {
-                    ocAlert('<%:Invalid subscription URL format, only single HTTP/HTTPS link is supported%>');
+                var parsedEditLinks = ocParseOverwriteLinks(url);
+                if (parsedEditLinks.links.length === 0 || parsedEditLinks.invalid.length > 0) {
+                    ocAlert('<%:Invalid URL format%>');
                     return;
                 }
             }
 
             var formData = new FormData(form);
+            if (sub.dedicated == 1) {
+                formData.delete('filename');
+                formData.append('filename', newName);
+                formData.delete('type');
+                formData.append('type', type);
+                formData.delete('url');
+                formData.append('url', url);
+            }
             if (type !== 'http') {
                 formData.delete('url');
                 formData.delete('update_days');
@@ -3000,15 +3050,15 @@ var ConfigEditor = {
                 form.querySelector('#overwrite-progress-text')
             );
             var statusText = model.querySelector('#overwrite-edit-status-text');
+            var progress = null;
             if (type === 'http') {
                 statusText.textContent = '<%:Downloading subscription content...%>';
                 editBar.start('<%:Downloading...%>');
+                formData.append('stream', '1');
+                progress = ocProgressBarUpdater(editBar, '<%:Downloading...%>');
             }
-            fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
-                method: 'POST',
-                body: formData
-            }).then(r=>r.json()).then(function(data){
-                if (data.status === 'success') {
+            ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData, progress).then(function(data) {
+                if (data && data.status === 'success') {
                     if (type === 'http') {
                         editBar.done('<%:Download completed%>');
                         statusText.textContent = '<%:Subscription saved successfully%>';
@@ -3017,11 +3067,9 @@ var ConfigEditor = {
                     }
                     setTimeout(function() {
                         document.body.removeChild(ocDiv);
-
                         if (newName !== name) {
                             self.currentConfigFile = '/etc/openclash/overwrite/' + newName;
                         }
-
                         self.loadOverwriteFiles();
                         setTimeout(function() {
                             self.loadConfigContent();
@@ -3030,23 +3078,15 @@ var ConfigEditor = {
                                 configNameElement.textContent = self.formatDisplayName(self.currentConfigFile);
                             }
                         }, 300);
-
                     }, 800);
                 } else {
                     if (type === 'http') {
                         editBar.fail('<%:Download failed%>');
                         setTimeout(function() { editBar.hide(); }, 1500);
                     }
-                    statusText.textContent = '<%:Failed to save subscription info:%> ' + (data.message || '');
+                    statusText.textContent = '<%:Failed to save subscription info:%> ' + ((data && data.message) || '');
                     validateEditOverwriteForm();
                 }
-            }).catch(function() {
-                if (type === 'http') {
-                    editBar.fail('<%:Download failed%>');
-                    setTimeout(function() { editBar.hide(); }, 1500);
-                }
-                statusText.textContent = '<%:Failed to save subscription info:%>';
-                validateEditOverwriteForm();
             });
         };
     },
@@ -3054,7 +3094,7 @@ var ConfigEditor = {
     closeEditor: function() {
         var self = this;
         var finish = function() {
-            self.hideMergeView();
+            self.hideMergeView(true);
             self.hide();
 
             if (window.OverwriteSubscribeManager && window.OverwriteSubscribeManager.load) {
@@ -3102,10 +3142,6 @@ var ConfigEditor = {
     zoomOut: function() {
         var newZoom = ocZoomOut(this.currentZoom);
         if (newZoom !== this.currentZoom) this.updateZoom(newZoom);
-    },
-
-    resetZoom: function() {
-        this.updateZoom(ocResetZoom());
     },
 
     isPointOnTextContent: function(el, clientX, clientY) {

@@ -14,6 +14,7 @@ function index()
 	entry({"admin", "services", "openclash", "conn_status"},call("action_conn_status")).leaf=true
 	entry({"admin", "services", "openclash", "status"},call("action_status")).leaf=true
 	entry({"admin", "services", "openclash", "translate_js"},call("action_translate_js")).leaf=true
+	entry({"admin", "services", "openclash", "translate_lmo"},call("action_translate_lmo")).leaf=true
 	entry({"admin", "services", "openclash", "startlog"},call("action_start")).leaf=true
 	entry({"admin", "services", "openclash", "refresh_log"},call("action_refresh_log"))
 	entry({"admin", "services", "openclash", "del_log"},call("action_del_log"))
@@ -79,7 +80,7 @@ function index()
 	entry({"admin", "services", "openclash", "config-edit"},cbi("openclash/config-subscribe-edit"), nil).leaf = true
 	entry({"admin", "services", "openclash", "config-backup"},form("openclash/config-backup"), nil).leaf = true
 	entry({"admin", "services", "openclash", "servers"},cbi("openclash/servers"),nil).leaf = true
-	entry({"admin", "services", "openclash", "other-rules-edit"},cbi("openclash/other-rules-edit"), nil).leaf = true
+	entry({"admin", "services", "openclash", "other-rules-edit"},alias("admin", "services", "openclash", "config-overwrite"), nil).leaf = true
 	entry({"admin", "services", "openclash", "custom-dns-edit"},cbi("openclash/custom-dns-edit"), nil).leaf = true
 	entry({"admin", "services", "openclash", "other-file-edit"},cbi("openclash/other-file-edit"), nil).leaf = true
 	entry({"admin", "services", "openclash", "proxy-providers-file-manage"},form("openclash/proxy-providers-file-manage"), nil).leaf = true
@@ -121,12 +122,15 @@ function index()
 	entry({"admin", "services", "openclash", "overwrite_module_preview"}, call("action_overwrite_module_preview"))
 	entry({"admin", "services", "openclash", "overwrite_file_list"}, call("action_overwrite_file_list"))
 	entry({"admin", "services", "openclash", "delete_overwrite_file"}, call("delete_overwrite_file"))
+	entry({"admin", "services", "openclash", "duplicate_overwrite_module"}, call("duplicate_overwrite_module"))
 	entry({"admin", "services", "openclash", "get_subscribe_data"}, call("action_get_subscribe_data"))
 	entry({"admin", "services", "openclash", "get_subscribe_info_data"}, call("action_get_subscribe_info_data"))
 	entry({"admin", "services", "openclash", "oix_info"}, call("oix_info"))
 	entry({"admin", "services", "openclash", "oix_checkin"}, call("oix_checkin"))
 	entry({"admin", "services", "openclash", "oix_logout"}, call("oix_logout"))
 	entry({"admin", "services", "openclash", "oix_login"}, call("oix_login"))
+	entry({"admin", "services", "openclash", "oix_google_begin"}, call("oix_google_begin"))
+	entry({"admin", "services", "openclash", "oix_web_link"}, call("oix_web_link"))
 	entry({"admin", "services", "openclash", "oix_login_info_save"}, call("oix_login_info_save"))
 	entry({"admin", "services", "openclash", "theme_get"}, call("action_theme_get"))
 	entry({"admin", "services", "openclash", "theme_save"}, call("action_theme_save"))
@@ -151,12 +155,7 @@ else
 	opkg = nil
 end
 
-local core_path_mode = fs.uci_get_config("config", "small_flash_memory")
-if core_path_mode ~= "1" then
-	meta_core_path="/etc/openclash/core/clash_meta"
-else
-	meta_core_path="/tmp/etc/openclash/core/clash_meta"
-end
+meta_core_path = fs.meta_core_path()
 
 local function is_running()
 	return SYS.call("pidof clash >/dev/null") == 0
@@ -448,14 +447,14 @@ local function oplv()
 end
 
 local function opup()
-	return SYS.call("bash /usr/share/openclash/openclash_update.sh >/dev/null 2>&1 &")
+	return SYS.call("/usr/share/openclash/openclash_update.sh >/dev/null 2>&1 &")
 end
 
 local function coreup()
 	uci:set("openclash", "config", "enable", "1")
 	uci:commit("openclash")
 	local type = HTTP.formvalue("core_type")
-	return SYS.call(string.format("/usr/share/openclash/openclash_core.sh '%s' >/dev/null 2>&1 &", type))
+	return SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s >/dev/null 2>&1 &", UTIL.shellquote(type)))
 end
 
 local function save_corever_branch()
@@ -474,12 +473,13 @@ end
 
 function core_download()
 	local download_url = HTTP.formvalue("download_url")
+	local target_version = HTTP.formvalue("version")
 	local core_type = is_oix() and "Oix" or "Meta"
 
 	if download_url and download_url ~= "" then
-		SYS.call(string.format("bash /usr/share/openclash/openclash_core.sh '%s' '%s' >/dev/null 2>&1 &", core_type, download_url))
+		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s %s %s %s >/dev/null 2>&1 &", UTIL.shellquote(core_type), UTIL.shellquote(download_url), UTIL.shellquote(""), UTIL.shellquote(target_version or "")))
 	else
-		SYS.call(string.format("bash /usr/share/openclash/openclash_core.sh '%s' >/dev/null 2>&1 &", core_type))
+		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s >/dev/null 2>&1 &", UTIL.shellquote(core_type)))
 	end
 
 end
@@ -535,8 +535,21 @@ function action_update_config()
 
 	local no_restart = HTTP.formvalue("no_restart")
 	local restart_arg = no_restart == "1" and " norestart" or ""
+	local config_file = HTTP.formvalue("config_file")
+	local target_env = ""
+	if config_file and config_file ~= "" then
+		local base = config_file:match("^/etc/openclash/config/([^/]+)$")
+		if not base or not is_safe_filename(base) then
+			HTTP.write_json({
+				status = "error",
+				message = "Invalid config file path"
+			})
+			return
+		end
+		target_env = "OPENCLASH_TARGET_CONFIG=" .. UTIL.shellquote(config_file) .. " "
+	end
 
-	local update_result = SYS.call(string.format("/usr/share/openclash/openclash.sh '%s'%s >/dev/null 2>&1", filename, restart_arg))
+	local update_result = SYS.call(string.format("%s/usr/share/openclash/openclash.sh %s%s >/dev/null 2>&1", target_env, UTIL.shellquote(filename), restart_arg))
 
 	if update_result == 0 then
 		HTTP.write_json({
@@ -583,33 +596,31 @@ function action_one_key_update()
 
 	if update_type == "plugin" then
 		if download_url and download_url ~= "" then
-			return SYS.call(string.format("bash /usr/share/openclash/openclash_update.sh 'plugin_update' '%s' '%s' >/dev/null 2>&1 &",
-				cdn_url or "", download_url))
+			return SYS.call(string.format("/usr/share/openclash/openclash_update.sh 'plugin_update' %s %s >/dev/null 2>&1 &",
+				UTIL.shellquote(cdn_url or ""), UTIL.shellquote(download_url)))
 		elseif cdn_url and cdn_url ~= "" then
-			return SYS.call(string.format("bash /usr/share/openclash/openclash_update.sh 'plugin_update' '%s' >/dev/null 2>&1 &", cdn_url))
+			return SYS.call(string.format("/usr/share/openclash/openclash_update.sh 'plugin_update' %s >/dev/null 2>&1 &", UTIL.shellquote(cdn_url)))
 		else
-			return SYS.call("bash /usr/share/openclash/openclash_update.sh 'plugin_update' >/dev/null 2>&1 &")
+			return SYS.call("/usr/share/openclash/openclash_update.sh 'plugin_update' >/dev/null 2>&1 &")
 		end
 	end
 
 	if download_url and download_url ~= "" then
 		-- Full download URL: pass as $3 to the update script
-		return SYS.call(string.format("bash /usr/share/openclash/openclash_update.sh 'one_key_update' '%s' '%s' >/dev/null 2>&1 &",
-			cdn_url or "", download_url))
+		return SYS.call(string.format("/usr/share/openclash/openclash_update.sh 'one_key_update' %s %s >/dev/null 2>&1 &",
+			UTIL.shellquote(cdn_url or ""), UTIL.shellquote(download_url)))
 	elseif cdn_url and cdn_url ~= "" then
-		return SYS.call(string.format("bash /usr/share/openclash/openclash_update.sh 'one_key_update' '%s' >/dev/null 2>&1 &", cdn_url))
+		return SYS.call(string.format("/usr/share/openclash/openclash_update.sh 'one_key_update' %s >/dev/null 2>&1 &", UTIL.shellquote(cdn_url)))
 	else
-		return SYS.call("bash /usr/share/openclash/openclash_update.sh 'one_key_update' >/dev/null 2>&1 &")
+		return SYS.call("/usr/share/openclash/openclash_update.sh 'one_key_update' >/dev/null 2>&1 &")
 	end
 end
 
 local function config_name()
-	local e,a={}
-	for t,o in ipairs(fs.glob("/etc/openclash/config/*"))do
-		a=fs.stat(o)
-		if a then
-			e[t]={}
-			e[t].name=fs.basename(o)
+	local e = {}
+	for _, name in ipairs(fs.listdir("/etc/openclash/config/")) do
+		if fs.stat("/etc/openclash/config/" .. name) then
+			e[#e + 1] = { name = name }
 		end
 	end
 	return e
@@ -637,18 +648,12 @@ function action_switch_config()
 		return
 	end
 
-	if not fs.access(config_file) then
+	local saved, message = fs.save_config_selection(uci, config_file, "1")
+	if not saved then
 		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			status = "error",
-			message = "Config file does not exist: " .. config_file
-		})
+		HTTP.write_json({ status = "error", message = message })
 		return
 	end
-
-	uci:set("openclash", "config", "config_path", config_file)
-	uci:set("openclash", "config", "enable", "1")
-	uci:commit("openclash")
 
 	SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1 &")
 
@@ -734,11 +739,21 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 			end
 		end
 
-		info = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H 'User-Agent: %s'%s '%s'", sub_ua, header_args, sub_url))
-		local http_match = string.match(info, "http_code=(%d+)")
-		if not info or not http_match or tonumber(http_match) ~= 200 then
-			info = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H 'User-Agent: Quantumultx'%s '%s'", header_args, sub_url))
+		local candidates = { sub_ua }
+		if sub_ua == nil or sub_ua == "" or sub_ua == "auto" then
+			candidates = fs.sub_ua_candidates()
 		end
+		local fallback_info = ""
+		for _, candidate in ipairs(candidates) do
+			local out = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. candidate), header_args, UTIL.shellquote(sub_url)))
+			fallback_info = out or ""
+			local code = string.match(fallback_info, "http_code=(%d+)")
+			if code and tonumber(code) == 200 and string.lower(fallback_info):find("subscription-userinfo", 1, true) then
+				info = fallback_info
+				break
+			end
+		end
+		info = info or fallback_info
 	end
 
 	local http_match = string.match(info, "http_code=(%d+)")
@@ -839,17 +854,63 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 	return nil
 end
 
-local function parse_url_with_name(raw_url, default_name)
-	local url, name = string.match(raw_url, "^(.-)#name=(.+)$")
+-- subscription links may carry "#name=xxx&ua=xxx" markers after the url
+local function parse_sub_url(raw_url)
+	local url, fragment = string.match(raw_url, "^(.-)#(.+)$")
 	if url then
-		return url, name
-	else
-		return raw_url, default_name
+		local name, ua
+		for key, value in string.gmatch(fragment, "([%w_%-]+)=([^&]*)") do
+			if value ~= "" then
+				if key == "name" then
+					name = value
+				elseif key == "ua" then
+					ua = value
+				end
+			end
+		end
+		if name or ua then
+			return url, name, ua
+		end
 	end
+	return raw_url
 end
 
-function get_sub_url(filename)
-	local sub_url = nil
+-- must match the openclash.sh config_get default and the dialog's first <option>
+local SUB_UA_DEFAULT = "auto"
+
+-- stored URL may carry no #ua marker; the subscription entry knows which UA it downloads with
+local function config_subscribe_ua(filename)
+        local ua
+        uci:foreach("openclash", "config_subscribe",
+                function(s)
+                        if s.name == filename then
+                                ua = s.sub_ua
+                                return false
+                        end
+                end
+        )
+        if ua == nil or ua == "" then ua = SUB_UA_DEFAULT end
+        return ua
+end
+
+-- one line per source; a source without #ua= takes the entry's UA, or the download default
+local function with_config_ua(result, filename)
+        if not result then return result end
+        local fallback = config_subscribe_ua(filename)
+        if not fallback then return result end
+        if result.type == "single" then
+                if result.ua == nil or result.ua == "" then result.ua = fallback end
+        elseif result.providers then
+                for _, provider in ipairs(result.providers) do
+                        if provider.ua == nil or provider.ua == "" then provider.ua = fallback end
+                end
+        end
+        return result
+end
+
+function get_sub_url(filename, config_file)
+	if config_file and fs.age_config_name(config_file) ~= filename then return nil end
+	local sub_url, sub_url_ua = nil, nil
 	local info_tb = {}
 	local providers = {}
 
@@ -865,16 +926,17 @@ function get_sub_url(filename)
 					string.gsub(s.url, '[^\n]+', function(w) info_tb[#info_tb + 1] = w end)
 				end
 				if #info_tb == 1 then
-					local url, name = parse_url_with_name(info_tb[1], filename)
-					if url ~= info_tb[1] then
-						providers[#providers + 1] = {name = name, url = url}
+					local url, name, ua = parse_sub_url(info_tb[1])
+					if name then
+						providers[#providers + 1] = {name = name, url = url, ua = ua}
 					else
 						sub_url = url
+						sub_url_ua = ua
 					end
 				elseif #info_tb > 1 then
 					for _, raw in ipairs(info_tb) do
-						local url, name = parse_url_with_name(raw, filename)
-						providers[#providers + 1] = {name = name, url = url}
+						local url, name, ua = parse_sub_url(raw)
+						providers[#providers + 1] = {name = name or filename, url = url, ua = ua}
 					end
 				end
 				return false
@@ -883,46 +945,58 @@ function get_sub_url(filename)
 	)
 
 	if sub_url then
-		return {type = "single", url = sub_url}
+		return with_config_ua({type = "single", url = sub_url, ua = sub_url_ua}, filename)
 	end
 
 	if #providers > 0 then
-		return {type = "multiple", providers = providers}
+		return with_config_ua({type = "multiple", providers = providers}, filename)
 	end
 
 	-- Priority 2: YAML proxy-providers (use actual config file content first)
-	local config_path = "/etc/openclash/config/" .. fs.basename(filename .. ".yaml")
+	local config_path = "/etc/openclash/config/" .. fs.basename(config_file or filename .. ".yaml")
 
 	if fs.access(config_path) then
 		local ruby_result = SYS.exec(string.format([[
 			ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e '
 			begin
-				config = YAML.load_file("%s")
+				config = YAML.load_file(ARGV[0])
 				providers = []
-				if config && config["proxy-providers"]
+				if config.is_a?(Hash) && config["proxy-providers"].is_a?(Hash)
 					config["proxy-providers"].each do |name, provider|
-						# Only include providers with non-empty URLs
-						if provider && provider["url"] && !provider["url"].to_s.empty?
-							providers << {"name" => name, "url" => provider["url"].to_s}
-						end
+						# The account provider keeps a placeholder address that cannot be requested
+						next unless provider.is_a?(Hash)
+						url = provider["url"].to_s
+						next if url.empty? || url.include?(".invalid/")
+						providers << [name.to_s, url]
 					end
 				end
 				# Manual JSON output (ruby-json is not a dependency)
+				escape = lambda do |value|
+					value.gsub(/[\\"\x00-\x1f]/) do |char|
+						case char
+						when "\\" then "\\\\"
+						when "\"" then "\\\""
+						when "\n" then "\\n"
+						when "\r" then "\\r"
+						when "\t" then "\\t"
+						when "\b" then "\\b"
+						when "\f" then "\\f"
+						else "\\u" + char.ord.to_s(16).rjust(4, "0")
+						end
+					end
+				end
 				result = "["
 				providers.each_with_index do |p, i|
 					result << "," if i > 0
-					# Escape quotes in name and URL
-					name_escaped = p["name"].gsub("\"", "\\\\\"")
-					url_escaped = p["url"].gsub("\"", "\\\\\"")
-					result << "{\"name\":\"#{name_escaped}\",\"url\":\"#{url_escaped}\"}"
+					result << "{\"name\":\"" + escape.call(p[0]) + "\",\"url\":\"" + escape.call(p[1]) + "\"}"
 				end
 				result << "]"
 				puts result
 			rescue => e
 				puts "[]"
 			end
-			' 2>/dev/null || echo '[]'
-		]], config_path)):gsub("\n", "")
+			' %s 2>/dev/null || echo '[]'
+		]], UTIL.shellquote(config_path))):gsub("\n", "")
 
 		if ruby_result and ruby_result ~= "" and ruby_result ~= "[]" then
 			local success, parsed_providers = pcall(function()
@@ -936,17 +1010,19 @@ function get_sub_url(filename)
 	end
 
 	-- Priority 3: config_subscribe table (last fallback)
+	if config_file and fs.age_config_name(config_file) ~= filename then return nil end
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
 			if s.name == filename and s.address and string.find(s.address, "http") then
 				string.gsub(s.address, '[^\n]+', function(w) info_tb[#info_tb + 1] = w end)
 				if #info_tb == 1 then
-					local url, _ = parse_url_with_name(info_tb[1], filename)
+					local url, _, ua = parse_sub_url(info_tb[1])
 					sub_url = url
+					sub_url_ua = ua
 				elseif #info_tb > 1 then
 					for _, raw in ipairs(info_tb) do
-						local url, name = parse_url_with_name(raw, filename)
-						providers[#providers + 1] = {name = name, url = url}
+						local url, name, ua = parse_sub_url(raw)
+						providers[#providers + 1] = {name = name or filename, url = url, ua = ua}
 					end
 				end
 			end
@@ -954,11 +1030,11 @@ function get_sub_url(filename)
 	)
 
 	if sub_url then
-		return {type = "single", url = sub_url}
+		return with_config_ua({type = "single", url = sub_url, ua = sub_url_ua}, filename)
 	end
 
 	if #providers > 0 then
-		return {type = "multiple", providers = providers}
+		return with_config_ua({type = "multiple", providers = providers}, filename)
 	end
 
 	return nil
@@ -966,21 +1042,21 @@ end
 
 function sub_info_get()
 	local sub_ua, sub_headers, filename, sub_info, url_result
+	local managed = false
 	local providers_data = {}
 
 	filename = HTTP.formvalue("filename")
+	local config_file = HTTP.formvalue("config_file")
 	sub_info = ""
-	sub_ua = "Clash"
+	sub_ua = SUB_UA_DEFAULT
 	sub_headers = ""
-
-	-- the config list passes the file name; subscription entries are keyed by the bare config name
-	local base = filename and filename:gsub("%.ya?ml$", "") or filename
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
-			if s.name == filename or s.name == base then
+			if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 				if s.sub_ua then
 					sub_ua = s.sub_ua
 				end
+				managed = s.name == "oixCloud" or s.name == "oixCloud - smart"
 				local raw = uci:get_list("openclash", s['.name'], "sub_headers")
 				if raw then
 					sub_headers = table.concat(raw, "\n")
@@ -990,18 +1066,26 @@ function sub_info_get()
 		end
 	)
 
-	if base and not is_start() then
-		url_result = get_sub_url(base)
+	if managed and fs.uci_get_config("config", "oix_token") and not is_start() then
+		local reply = fs.oix_current_config({token = fs.uci_get_config("config", "oix_token")})
+		url_result = {type = "single"}
+		local info = reply and reply.subscription_info
+			and fetch_sub_info(nil, nil, nil, "subscription-userinfo: " .. reply.subscription_info .. "\nhttp_code=200")
+		if info then
+			providers_data[#providers_data + 1] = info
+		end
+	elseif filename and not is_start() then
+		url_result = get_sub_url(filename, config_file)
 
 		if url_result then
 			if url_result.type == "single" then
-				local info = fetch_sub_info(url_result.url, sub_ua, sub_headers)
+				local info = fetch_sub_info(url_result.url, url_result.ua or sub_ua, sub_headers)
 				if info then
 					providers_data[#providers_data + 1] = info
 				end
 			elseif #url_result.providers <= 1 then
 				for i, provider in ipairs(url_result.providers) do
-					local info = fetch_sub_info(provider.url, sub_ua, sub_headers)
+					local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers)
 					if info then
 						info.provider_name = provider.name
 						providers_data[#providers_data + 1] = info
@@ -1018,16 +1102,27 @@ function sub_info_get()
 					end
 				end
 
-				local function fork_provider_curl(url)
+				local function fork_provider_curl(url, ua)
 					local fdi, fdo = nixio.pipe()
 					if not fdi or not fdo then return nil end
-					local cmd = string.format(
-						'OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: %s"%s "%s" 2>/dev/null); '
-						.. 'CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2); '
-						.. 'if [ -n "$OUT" ] && [ "$CODE" = "200" ]; then echo "$OUT"; '
-						.. 'else curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: Quantumultx"%s "%s" 2>/dev/null; fi',
-						sub_ua, header_args, url, header_args, url
-					)
+					local quoted_url = UTIL.shellquote(url)
+					local candidates = { ua }
+					if ua == nil or ua == "" or ua == "auto" then
+						candidates = fs.sub_ua_candidates()
+					end
+					local ua_list = ""
+					for _, candidate in ipairs(candidates) do
+						ua_list = ua_list .. " " .. UTIL.shellquote(candidate)
+					end
+					local cmd = string.format([[
+OUT=""
+for UA in%s; do
+OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: $UA"%s %s 2>/dev/null)
+CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2)
+if [ -n "$OUT" ] && [ "$CODE" = "200" ] && echo "$OUT" | grep -qi "subscription-userinfo"; then echo "$OUT"; exit 0; fi
+done
+echo "$OUT"
+]], ua_list, header_args, quoted_url)
 					local child = nixio.fork()
 					if child > 0 then
 						fdo:close()
@@ -1048,7 +1143,7 @@ function sub_info_get()
 				local jobs = {}
 
 				for i, provider in ipairs(providers) do
-					local job = fork_provider_curl(provider.url)
+					local job = fork_provider_curl(provider.url, provider.ua or sub_ua)
 					if job then
 						job.idx = i
 						job.name = provider.name
@@ -1089,7 +1184,8 @@ function sub_info_get()
 					end
 					for _, job in ipairs(jobs) do
 						if job.done and job.buf ~= "" then
-							local info = fetch_sub_info(providers[job.idx].url, sub_ua, sub_headers, job.buf)
+							local provider = providers[job.idx]
+							local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers, job.buf)
 							if info then
 								info.provider_name = job.name
 								providers_data[#providers_data + 1] = info
@@ -1100,7 +1196,7 @@ function sub_info_get()
 				-- Fallback: if all forks failed, try serial
 				if #providers_data == 0 then
 					for i, provider in ipairs(providers) do
-						local info = fetch_sub_info(provider.url, sub_ua, sub_headers)
+						local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers)
 						if info then
 							info.provider_name = provider.name
 							providers_data[#providers_data + 1] = info
@@ -1132,7 +1228,8 @@ function action_rule_mode(internal)
 		local daip_val = daip()
 		local cn_port_val = cn_port()
 		if daip_val and cn_port_val then
-			local info = json.parse(core_api_get("/configs"))
+			local configs_raw = core_api_get("/configs")
+			local info = configs_raw and json.parse(configs_raw) or nil
 			if info and info["mode"] then
 				mode = info["mode"]
 			end
@@ -1158,7 +1255,7 @@ function action_switch_rule_mode()
 
 	if is_running() then
 		if not daip or not cn_port then HTTP.status(500, "Switch Failed") return end
-		info = SYS.exec(string.format('curl -sL -m 3 --retry 2 -H "Content-Type: application/json" -H "Authorization: Bearer %s" -XPATCH http://"%s":"%s"/configs -d \'{\"mode\": \"%s\"}\'', dase, daip, cn_port, mode))
+		info = SYS.exec(fs.core_api_command("-m 3 --retry 2", "PATCH", dase, daip, cn_port, "/configs", string.format('{"mode": "%s"}', mode)))
 		if info ~= "" then
 			HTTP.status(500, "Switch Failed")
 		end
@@ -1207,7 +1304,8 @@ function action_log_level()
 		local daip = daip()
 		local cn_port = cn_port()
 		if not daip or not cn_port then return end
-		info = json.parse(core_api_get("/configs"))
+		local configs_raw = core_api_get("/configs")
+		info = configs_raw and json.parse(configs_raw) or nil
 		if info then
 			level = info["log-level"]
 		else
@@ -1230,7 +1328,7 @@ function action_switch_log()
 		local cn_port = cn_port()
 		level = HTTP.formvalue("log_level")
 		if not daip or not cn_port or not level then HTTP.status(500, "Switch Failed") return end
-		info = SYS.exec(string.format('curl -sL -m 3 --retry 2 -H "Content-Type: application/json" -H "Authorization: Bearer %s" -XPATCH http://"%s":"%s"/configs -d \'{\"log-level\": \"%s\"}\'', dase, daip, cn_port, level))
+		info = SYS.exec(fs.core_api_command("-m 3 --retry 2", "PATCH", dase, daip, cn_port, "/configs", string.format('{"log-level": "%s"}', level)))
 		if info ~= "" then
 			HTTP.status(500, "Switch Failed")
 		end
@@ -1330,6 +1428,7 @@ end
 function action_toolbar_show()
 	local pid = proc_find_core_pid()
 	local connection, up_total, down_total = "0", "0", "0"
+	local sample_valid = false
 	local mem, cpu_ticks = 0, 0
 	local load_avg = "0"
 	local cpu_count = proc_cpu_count()
@@ -1339,9 +1438,13 @@ function action_toolbar_show()
 		if not daip or not cn_port then return end
 
 		-- the totals are cumulative, the page turns two samples into the current rate
-		local connections = json.parse(core_api_get("/connections"))
-		if connections and connections.connections then
-			connection = #(connections.connections)
+		local connections_raw = core_api_get("/connections")
+		local connections = connections_raw and json.parse(connections_raw) or nil
+		if type(connections) == "table" and type(connections.uploadTotal) == "number"
+			and type(connections.downloadTotal) == "number" and connections.uploadTotal >= 0
+			and connections.downloadTotal >= 0 then
+			connection = type(connections.connections) == "table" and #connections.connections or 0
+			sample_valid = true
 			up_total = connections.uploadTotal
 			down_total = connections.downloadTotal
 		end
@@ -1358,6 +1461,7 @@ function action_toolbar_show()
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
+		sample_valid = sample_valid,
 		connections = connection,
 		up_total = up_total,
 		down_total = down_total,
@@ -1390,21 +1494,33 @@ function action_one_key_update_check()
 	})
 end
 
+local function is_dashboard_installed(path)
+	if not fs.isdirectory(path) then
+		return false
+	end
+	local index_path = path .. "/index.html"
+	if not fs.isfile(index_path) then
+		return false
+	end
+	local size = fs.stat(index_path, "size")
+	return type(size) == "number" and size > 0
+end
+
 function action_dashboard_type()
 	local dashboard_type = fs.uci_get_config("config", "dashboard_type") or "Official"
 	local yacd_type = fs.uci_get_config("config", "yacd_type") or "Official"
 	local default_dashboard = fs.uci_get_config("config", "default_dashboard") or ""
-	if not fs.isdirectory("/usr/share/openclash/ui/" .. default_dashboard) then
+	if default_dashboard == "" or not is_dashboard_installed("/usr/share/openclash/ui/" .. default_dashboard) then
 		default_dashboard = ""
 	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
 		dashboard_type = dashboard_type,
 		yacd_type = yacd_type,
-		yacd = fs.isdirectory("/usr/share/openclash/ui/yacd"),
-		dashboard = fs.isdirectory("/usr/share/openclash/ui/dashboard"),
-		metacubexd = fs.isdirectory("/usr/share/openclash/ui/metacubexd"),
-		zashboard = fs.isdirectory("/usr/share/openclash/ui/zashboard"),
+		yacd = is_dashboard_installed("/usr/share/openclash/ui/yacd"),
+		dashboard = is_dashboard_installed("/usr/share/openclash/ui/dashboard"),
+		metacubexd = is_dashboard_installed("/usr/share/openclash/ui/metacubexd"),
+		zashboard = is_dashboard_installed("/usr/share/openclash/ui/zashboard"),
 		default_dashboard = default_dashboard;
 	})
 end
@@ -1415,7 +1531,7 @@ function action_default_dashboard()
 		HTTP.status(500, "Set Failed")
 		return
 	end
-	if not fs.isdirectory("/usr/share/openclash/ui/" .. string.lower(default_dashboard)) then
+	if not is_dashboard_installed("/usr/share/openclash/ui/" .. string.lower(default_dashboard)) then
 		HTTP.status(500, "Set Failed")
 		return
 	end
@@ -1430,7 +1546,7 @@ end
 function action_switch_dashboard()
 	local switch_name = HTTP.formvalue("name")
 	local switch_type = HTTP.formvalue("type")
-	local state = SYS.call(string.format('/usr/share/openclash/openclash_download_dashboard.sh "%s" "%s" >/dev/null 2>&1', switch_name, switch_type))
+	local state = SYS.call(string.format('/usr/share/openclash/openclash_download_dashboard.sh %s %s >/dev/null 2>&1', UTIL.shellquote(switch_name), UTIL.shellquote(switch_type)))
 	if switch_name == "Dashboard" and tonumber(state) == 0 then
 		if switch_type == "Official" then
 			uci:set("openclash", "config", "dashboard_type", "Official")
@@ -1456,7 +1572,8 @@ end
 
 function action_delete_dashboard()
 	local delete_name = HTTP.formvalue("name")
-	local delete_path = string.format("/usr/share/openclash/ui/%s", string.lower(delete_name))
+	local delete_path = type(delete_name) == "string"
+		and string.format("/usr/share/openclash/ui/%s", string.lower(delete_name)) or nil
 
 	local panels = {
 		"/usr/share/openclash/ui/dashboard",
@@ -1464,14 +1581,30 @@ function action_delete_dashboard()
 		"/usr/share/openclash/ui/metacubexd",
 		"/usr/share/openclash/ui/zashboard"
 	}
+	local known = false
+	for _, path in ipairs(panels) do
+		if path == delete_path then
+			known = true
+			break
+		end
+	end
+	if not known then
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({
+			delete_state = 0,
+			error = "Unknown dashboard"
+		})
+		return
+	end
+
 	local existing_panels = 0
 	for _, path in ipairs(panels) do
-		if fs.isdirectory(path) then
+		if is_dashboard_installed(path) then
 			existing_panels = existing_panels + 1
 		end
 	end
 
-	if existing_panels <= 1 then
+	if is_dashboard_installed(delete_path) and existing_panels <= 1 then
 		HTTP.prepare_content("application/json")
 		HTTP.write_json({
 			delete_state = 0,
@@ -1480,7 +1613,7 @@ function action_delete_dashboard()
 		return
 	end
 
-	local state = SYS.call(string.format("rm -rf '%s' >/dev/null 2>&1", delete_path)) == 0 and 1 or 0
+	local state = SYS.call(string.format("rm -rf %s >/dev/null 2>&1", UTIL.shellquote(delete_path))) == 0 and 1 or 0
 	if tonumber(state) == 1 then
 		if delete_name == "Dashboard" then
 			uci:set("openclash", "config", "dashboard_type", "Official")
@@ -1557,6 +1690,34 @@ function action_translate_js()
 	require("luci.template").render_string(src)
 end
 
+-- Serves the plugin's compiled phrase catalog so the browser can translate log lines
+-- itself. The .lmo layout (values, then a 16-byte index entry per phrase, then the index
+-- start) is the one read by tools/po2lmo/src/template_lmo.c; the client hashes a phrase
+-- with the same sfh_hash to find its entry. Immutably cached per language and version,
+-- like the rendered js bundles.
+function action_translate_lmo()
+	local lang = (HTTP.formvalue("l") or ""):lower()
+	local i18n = require("luci.i18n")
+	local dir = i18n.i18ndir or "/usr/lib/lua/luci/i18n/"
+	local path
+	for _, candidate in ipairs({ lang, lang:match("^(%a%a)") }) do
+		if candidate and candidate:match("^[%a]+%-?[%a]*$") then
+			path = dir .. "openclash." .. candidate .. ".lmo"
+			if fs.access(path) then
+				break
+			end
+			path = nil
+		end
+	end
+	if not path then
+		HTTP.status(404, "Not Found")
+		return
+	end
+	HTTP.prepare_content("application/octet-stream")
+	HTTP.header("Cache-Control", "private, max-age=31536000, immutable")
+	HTTP.write(fs.readfile(path) or "")
+end
+
 function action_status()
 	local status_data = action_conn_status(true)
 	local rule_data = action_rule_mode(true)
@@ -1566,6 +1727,7 @@ function action_status()
 	local result = {
 		-- status fields
 		clash = status_data.clash,
+		running = is_running(),
 		daip = status_data.daip,
 		dase = status_data.dase,
 		db_foward_port = status_data.db_foward_port,
@@ -1574,10 +1736,10 @@ function action_status()
 		dashboard_custom_url = dashboard_custom_url(),
 		dashboard_custom_clash_compatible = dashboard_custom_clash_compatible(),
 		cn_port = status_data.cn_port,
-		yacd = fs.isdirectory("/usr/share/openclash/ui/yacd"),
-		dashboard = fs.isdirectory("/usr/share/openclash/ui/dashboard"),
-		metacubexd = fs.isdirectory("/usr/share/openclash/ui/metacubexd"),
-		zashboard = fs.isdirectory("/usr/share/openclash/ui/zashboard"),
+		yacd = is_dashboard_installed("/usr/share/openclash/ui/yacd"),
+		dashboard = is_dashboard_installed("/usr/share/openclash/ui/dashboard"),
+		metacubexd = is_dashboard_installed("/usr/share/openclash/ui/metacubexd"),
+		zashboard = is_dashboard_installed("/usr/share/openclash/ui/zashboard"),
 		core_type = fs.uci_get_config("config", "core_type") or "Meta",
 		-- run_mode
 		run_mode = mode(),
@@ -1598,46 +1760,54 @@ function action_status()
 	HTTP.write_json(result)
 end
 
--- Streaming write.
--- New LuCI buffers luci.http.write in C stdio and io.flush cannot reach it, so L.http:write
--- is used there; old LuCI has no L global and writes immediately.
--- pcall must never wrap write_padded: on old LuCI HTTP.write yields and Lua 5.1 cannot
--- yield across a C call. The first line fills the old path's buffer, the X-Accel-Buffering
--- header makes nginx forward every chunk, uhttpd passes it through.
-local write_padded_first = true
+-- Streaming output. uhttpd forwards every write at once; the ucode based LuCI buffers
+-- stdout instead, and that buffer is flushed whenever the request blocks on its popen
+-- reader, so no filler chunk is needed to make a stream live. The first write still
+-- disables the buffer as a safety net and tells nginx not to batch (X-Accel-Buffering).
+-- pcall must never wrap the write itself: on old LuCI HTTP.write yields and Lua 5.1
+-- cannot yield across a C call.
+local stream_started = false
 
-local function write_padded(data)
-	if write_padded_first then
+local function stream_chunk(data)
+	if not stream_started then
 		if L and L.http then
 			L.http:header("X-Accel-Buffering", "no")
 		else
 			HTTP.header("X-Accel-Buffering", "no")
 		end
-		if L and L.http then
-			L.http:write(string.rep(" ", 8192) .. "\n")
-			L.http:write(data .. "\n")
-		else
-			HTTP.write(string.rep(" ", 8192) .. "\n")
-			HTTP.write(data .. "\n")
-		end
-		write_padded_first = false
-	else
-		if L and L.http then
-			L.http:write(data .. "\n")
-		else
-			HTTP.write(data .. "\n")
-		end
+		pcall(function() io.stdout:setvbuf("no") end)
+		stream_started = true
 	end
-	io.flush()
-end
-
-local function write_raw(data)
 	if L and L.http then
 		L.http:write(data)
 	else
 		HTTP.write(data)
 	end
-	io.flush()
+end
+
+
+-- Line oriented writer for the NDJSON endpoints and the plain text streams.
+local function stream_line(data)
+	stream_chunk(data .. "\n")
+end
+
+
+-- Hands the child output over line by line; a last line that never got its newline
+-- (killed child, progress without trailing "\n") is flushed instead of being dropped.
+local function stream_reader_lines(reader, emit)
+	local buf = ""
+	while true do
+		local chunk = reader()
+		if not chunk then break end
+		buf = buf .. chunk
+		while true do
+			local nl = buf:find("\n")
+			if not nl then break end
+			emit(buf:sub(1, nl - 1))
+			buf = buf:sub(nl + 1)
+		end
+	end
+	if buf ~= "" then emit(buf) end
 end
 
 function try_read(fd, maxlen)
@@ -1654,120 +1824,191 @@ function try_read(fd, maxlen)
 	return nil
 end
 
-function trans_line(data)
-	if data == nil or data == "" then
-		return ""
-	end
-
-	local line_trans = ""
-
-	local has_timestamp = string.len(data) >= 19 and string.match(string.sub(data, 1, 19), "%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d")
-	local time_part = ""
-	local level_part = ""
-	local content_start = has_timestamp and 21 or 1
-
-	if has_timestamp then
-		time_part = string.sub(data, 1, 20)
-		local level_start, level_end, level_content = string.find(data, "%[([^%]]+)%]", 21)
-		if level_start and level_end and level_start == 21 then
-			level_part = "[" .. luci.i18n.translate(level_content) .. "] "
-			content_start = level_end + 2
-		end
-	end
-
-	local segments = {}
-	local last_pos = content_start
-	local pos = string.find(data, "【", content_start)
-
-	while pos do
-		if pos > last_pos then
-			segments[#segments + 1] = {
-				type = "trans",
-				text = string.sub(data, last_pos, pos - 1)
-			}
-		end
-
-		local close_pos = string.find(data, "】", pos + 1)
-		if not close_pos then
-			segments[#segments + 1] = {
-				type = "trans",
-				text = string.sub(data, pos, -1)
-			}
-			break
-		end
-
-		segments[#segments + 1] = {
-			type = "no_trans",
-			text = string.sub(data, pos, close_pos + 2)
-		}
-
-		last_pos = close_pos + 3
-		pos = string.find(data, "【", last_pos)
-	end
-
-	if last_pos <= string.len(data) then
-		segments[#segments + 1] = {
-			type = "trans",
-			text = string.sub(data, last_pos, -1)
-		}
-	end
-
-	line_trans = time_part .. level_part
-	for _, seg in ipairs(segments) do
-		if seg.type == "trans" then
-			line_trans = line_trans .. luci.i18n.translate(seg.text)
-		else
-			line_trans = line_trans .. seg.text
-		end
-	end
-
-	return line_trans
-end
-
+-- process_status answers whether any process command line matches name, which is a
+-- grep pattern (service_running passes the init script path).
 function process_status(name)
-	local cmd = string.format("%s |grep '%s' |grep -v grep", fs.ps_cmd(), name)
+	local cmd = string.format("%s |grep %s |grep -v grep", fs.ps_cmd(), UTIL.shellquote(name))
 	local result = SYS.exec(cmd)
 	return result ~= nil and result ~= "" and not result:match("^%s*$")
 end
 
-local START_SCRIPT_PATTERNS = {
-	["init"] = { "/etc/init.d/[o]penclash" },
-	["openclash.sh"] = { "[o]penclash\\.sh", "/etc/init\\.d/[o]penclash" },
-	["openclash_core.sh"] = { "[o]penclash_core\\.sh", "/etc/init\\.d/[o]penclash" },
-	["openclash_update.sh"] = { "[o]penclash_update\\.sh", "/etc/init\\.d/[o]penclash" },
-}
+-- Liveness of a start-log session: every LOG_* line refreshes the file's mtime, so a
+-- viewer that only tails the file can tell a running run from a settled one by age.
+local START_LOG_IDLE = 10
 
-local function stream_log_and_parse(reader)
-	local buf = ""
+local function start_log_live(logfile)
+	local stat = fs.stat(logfile)
+	return stat ~= nil and (stat.size or 0) > 0 and os.time() - (stat.mtime or 0) < START_LOG_IDLE
+end
 
-	while true do
-		local chunk = reader()
-		if not chunk then break end
-		buf = buf .. chunk
-		while true do
-			local nl = buf:find("\n")
-			if not nl then break end
-			local line = buf:sub(1, nl - 1)
-			buf = buf:sub(nl + 1)
-			line = line:gsub("^%s+", ""):gsub("%s+$", "")
-			if line ~= "" then
-				if line == "##FINISHED##" or line == "##CONTINUE##" then
-					write_padded(line)
-				else
-					write_padded(trans_line(line))
+-- One definition of "an updater or the restart it triggers is still running": every
+-- updater keeps a PID file in the job registry until it exits, and the restart runs as
+-- the init script. The watcher defines it as a shell function, the Lua side calls it once.
+local OP_RUNNING_DEF =
+	"if [ \"$(ps --version 2>&1 | grep -c procps-ng)\" -eq 1 ]; then PS_CMD='ps -efw'; else PS_CMD='ps -w'; fi; " ..
+	"op_running() { ls /tmp/openclash_jobs.d 2>/dev/null | grep -q '^[0-9]' && return 0; " ..
+	"[ \"$($PS_CMD | grep -v grep | grep -c '/etc/init.d/openclash')\" -gt 0 ]; }; "
+
+-- start_log_op_running answers whether an updater or the restart it triggers can still
+-- write the log.
+local function start_log_op_running()
+	return SYS.call(OP_RUNNING_DEF .. "op_running") == 0
+end
+
+-- start_log_busy answers whether an operation can still write the file. A download can
+-- stay silent for minutes (curl prints nothing while it transfers), and a tail-only
+-- viewer would take that quiet stretch for the end of the run, dropping every line of
+-- the update and restart that follow.
+local function start_log_busy(logfile)
+	return start_log_live(logfile) or start_log_op_running()
+end
+
+-- grep patterns for the script a viewer asked to follow; the bracket around the first
+-- character keeps the pattern from matching grep itself
+local function liveness_patterns(script)
+	if script == "init" then
+		return { "/etc/init.d/[o]penclash" }
+	end
+	local escaped = script:gsub("%.", "\\.")
+	return { "[" .. escaped:sub(1, 1) .. "]" .. escaped:sub(2), "/etc/init.d/[o]penclash" }
+end
+
+-- A start-log session starts at the first line written after an operation entry
+-- truncated the file; its clock is derived from that line, never from a click.
+local function start_log_hash(text)
+	local h = 0
+	for i = 1, #text do
+		h = (h * 31 + text:byte(i)) % 2147483647
+	end
+	return h
+end
+
+local function start_log_time(line)
+	local y, mo, d, h, mi, se = line:match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)")
+	if not y then return nil end
+	return os.time({
+		year = tonumber(y), month = tonumber(mo), day = tonumber(d),
+		hour = tonumber(h), min = tonumber(mi), sec = tonumber(se)
+	})
+end
+
+-- One SSE frame. The id carries "<session token>-<line index>", so a reconnect tells
+-- the server both which run the client was reading and how many lines it already has.
+-- The whole frame goes out as one write: a frame is never split across chunks.
+local function sse_frame(id, name, data)
+	stream_chunk((id and ("id: " .. id .. "\n") or "") .. "event: " .. name .. "\ndata: " .. data .. "\n\n")
+end
+
+-- Reads the watch output and turns it into SSE frames (session/line/end/done) or, for
+-- plain clients, raw lines closed by ##FINISHED##. ##OC-REPLAY-RESET## marks a new
+-- session: the file was rewritten, so the line counter and the resume token restart.
+-- Lines travel untranslated: the browser owns the phrase catalog, which keeps this
+-- loop free of per-line table lookups (measured: 85% of the old refresh cost).
+-- opts: { sse = bool, skip_token = "<hash>", skip_index = n }
+local function stream_log_and_parse(reader, opts)
+	local finished = false
+	local replay_start = true
+	local reset_next = false
+	local token = nil
+	local line_index = 0
+	local first_ts = nil
+	local last_ts = nil
+	local session_first = nil
+	local skip_token = opts.skip_token
+	local skip_index = opts.skip_index or 0
+
+	local function emit_session(reset)
+		if not opts.sse then return end
+		local age = first_ts and math.max(0, os.time() - first_ts) or 0
+		sse_frame(nil, "session", string.format('{"token":%d,"age":%d,"reset":%d}', token or 0, age, reset and 1 or 0))
+	end
+
+	local function handle_line(line)
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if line == "" then
+			return
+		end
+		if line == "##OC-REPLAY-RESET##" then
+			replay_start = true
+			reset_next = true
+			skip_token = nil
+			skip_index = 0
+			line_index = 0
+			return
+		end
+		if line == "##FINISHED##" then
+			finished = true
+			if opts.sse then
+				if first_ts and last_ts then
+					sse_frame(nil, "end", string.format('{"duration":%d}', math.max(0, last_ts - first_ts)))
 				end
+				sse_frame(nil, "done", "{}")
+			else
+				stream_line("##FINISHED##")
 			end
+			return
+		end
+		if replay_start then
+			token = start_log_hash(line)
+			first_ts = start_log_time(line)
+			last_ts = first_ts
+			session_first = line
+			local reset = reset_next or (skip_token ~= nil and tostring(token) ~= skip_token)
+			emit_session(reset)
+			replay_start = false
+			reset_next = false
+		end
+		local ts = start_log_time(line)
+		if ts then
+			if first_ts == nil then first_ts = ts end
+			last_ts = ts
+		end
+		line_index = line_index + 1
+		local resume = skip_token ~= nil and tostring(token) == skip_token
+		if resume and line_index <= skip_index then
+			return
+		end
+		if opts.sse then
+			sse_frame(tostring(token) .. "-" .. line_index, "line", line)
+		else
+			stream_line(line)
 		end
 	end
+
+	stream_reader_lines(reader, handle_line)
 	reader.kill()
+	return finished, session_first
 end
 
 function action_start()
-	HTTP.prepare_content("text/plain; charset=utf-8")
+	-- script names reach a grep pattern and a string.format template, so only file-name characters pass
 	local logfile = "/tmp/openclash_start.log"
-	local patterns = START_SCRIPT_PATTERNS[HTTP.formvalue("script")]
-	if type(patterns) == "string" then
-		patterns = { patterns }
+	local sse = HTTP.formvalue("sse") == "1"
+	if sse then
+		HTTP.prepare_content("text/event-stream; charset=utf-8")
+		HTTP.header("Cache-Control", "no-cache")
+	else
+		HTTP.prepare_content("text/plain; charset=utf-8")
+	end
+	-- the browser resends the last id it saw: "<session token>-<line index>", so a
+	-- reconnect resumes the run it was reading instead of replaying from the top
+	local last_id = HTTP.getenv("HTTP_LAST_EVENT_ID") or ""
+	local resume_token, resume_index = last_id:match("^(%d+)%-(%d+)$")
+	local fresh = HTTP.formvalue("fresh") == "1"
+	-- "view" (and an empty name) means the caller only wants whatever session is on
+	-- disk; any other name is the script that caller just started to follow
+	local script = (HTTP.formvalue("script") or ""):gsub("[^%w_.%-]", "")
+	local patterns = (script ~= "" and script ~= "view") and liveness_patterns(script) or nil
+	-- a viewer that just started an operation must not replay a finished session; keep
+	-- young files (the new run may already have written its first line). EventSource
+	-- repeats the whole URL on every reconnect, so a session that can still receive lines
+	-- must not be wiped here: the replay is skipped by line id and the tail survives
+	if fresh then
+		local first = (fs.readfile(logfile) or ""):match("^([^\n]*)")
+		local ts = first and start_log_time(first)
+		if ts and os.time() - ts > 10 and not start_log_busy(logfile) then
+			fs.writefile(logfile, "")
+		end
 	end
 
 	local cmd
@@ -1789,18 +2030,23 @@ function action_start()
 			"if [ \"$(ps --version 2>&1 | grep -c procps-ng)\" -eq 1 ]; then PS_CMD='ps -efw'; else PS_CMD='ps -w'; fi; " ..
 			"bytes=$(wc -c < \"$logfile\" 2>/dev/null); bytes=${bytes:-0}; " ..
 			"[ \"$bytes\" -gt 0 ] && tail -c +1 \"$logfile\" 2>/dev/null; " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); " ..
 			"seen=0; [ \"$bytes\" -gt 0 ] && seen=1; " ..
 			"elapsed=0; i=1; miss=0; total=%d; " ..
 			"while true; do " ..
 			"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
-			"if [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"cur_first=$(head -n1 \"$logfile\" 2>/dev/null); " ..
+			"if [ -n \"$cur_first\" ] && [ \"$cur_first\" != \"$first_line\" ]; then " ..
+			"first_line=$cur_first; echo '##OC-REPLAY-RESET##'; tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; seen=1; " ..
+			"elif [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; seen=1; " ..
 			"elif [ \"$new_bytes\" -lt \"$bytes\" ] 2>/dev/null; then " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); echo '##OC-REPLAY-RESET##'; " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +1 \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +1 \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
@@ -1813,7 +2059,7 @@ function action_start()
 			"i=$((i + 1)); " ..
 			"done; " ..
 			"if [ \"$found\" = \"1\" ]; then miss=0; " ..
-			"if [ \"$elapsed\" -ge 50 ]; then echo '##CONTINUE##'; exit 0; fi; " ..
+			"if [ \"$elapsed\" -ge 50 ]; then exit 0; fi; " ..
 			"else " ..
 			"miss=$((miss + 1)); " ..
 			"if [ \"$seen\" -eq 1 ] && [ \"$miss\" -ge 3 ]; then echo '##FINISHED##'; exit 0; fi; " ..
@@ -1824,30 +2070,46 @@ function action_start()
 			logfile, #patterns
 		)
 	else
+		-- the log is append-only and several scripts write it: a page-load probe shows it
+		-- only while a start script runs, otherwise it replays output from earlier runs
+		if HTTP.formvalue("probe") == "1" and not start_log_busy(logfile) then
+			if sse then
+				sse_frame(nil, "done", "{}")
+			else
+				stream_line("##FINISHED##")
+			end
+			return
+		end
 		cmd = string.format(
 			"logfile='%s'; " ..
+			OP_RUNNING_DEF ..
 			"bytes=$(wc -c < \"$logfile\" 2>/dev/null); bytes=${bytes:-0}; " ..
 			"[ \"$bytes\" -gt 0 ] && tail -c +1 \"$logfile\" 2>/dev/null; " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); " ..
 			"observed=0; [ \"$bytes\" -gt 0 ] && observed=1; " ..
 			"elapsed=0; idle=0; " ..
 			"while true; do " ..
 			"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
-			"if [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"cur_first=$(head -n1 \"$logfile\" 2>/dev/null); " ..
+			"if [ -n \"$cur_first\" ] && [ \"$cur_first\" != \"$first_line\" ]; then " ..
+			"first_line=$cur_first; echo '##OC-REPLAY-RESET##'; tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; observed=1; idle=0; " ..
+			"elif [ \"$new_bytes\" -gt \"$bytes\" ] 2>/dev/null; then " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +$((bytes + 1)) \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; observed=1; idle=0; " ..
 			"elif [ \"$new_bytes\" -lt \"$bytes\" ] 2>/dev/null; then " ..
-			"if [ \"$(tail -c 1 \"$logfile\" 2>/dev/null)\" = \"$(printf '\\n')\" ]; then " ..
+			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); echo '##OC-REPLAY-RESET##'; " ..
+			"if [ -z \"$(tail -c 1 \"$logfile\" 2>/dev/null | tr -d '\\n')\" ]; then " ..
 			"tail -c +1 \"$logfile\" 2>/dev/null; bytes=$new_bytes; " ..
 			"else tail -c +1 \"$logfile\" 2>/dev/null | awk '{ if (p) printf \"%%s\\n\", prev; prev = $0; p = 1 }'; " ..
 			"bytes=$((new_bytes - $(tail -c +1 \"$logfile\" 2>/dev/null | awk 'END { print length($0) }'))); " ..
 			"fi; observed=1; idle=0; " ..
 			"else idle=$((idle + 1)); fi; " ..
-			"if [ \"$observed\" -eq 1 ] && [ \"$idle\" -ge 10 ]; then echo '##FINISHED##'; exit 0; fi; " ..
-			"if [ \"$elapsed\" -ge 50 ]; then echo '##FINISHED##'; exit 0; fi; " ..
-			"if [ \"$observed\" -eq 0 ] && [ \"$elapsed\" -ge 3 ]; then echo '##FINISHED##'; exit 0; fi; " ..
+			"if [ \"$observed\" -eq 1 ] && [ \"$idle\" -ge 10 ] && ! op_running; then echo '##FINISHED##'; exit 0; fi; " ..
+			"if [ \"$elapsed\" -ge 50 ]; then exit 0; fi; " ..
+			"if [ \"$observed\" -eq 0 ] && [ \"$elapsed\" -ge 3 ] && ! op_running; then echo '##FINISHED##'; exit 0; fi; " ..
 			"sleep 1; elapsed=$((elapsed + 1)); " ..
 			"done",
 			logfile
@@ -1857,7 +2119,24 @@ function action_start()
 	local reader = ltn12_popen(cmd)
 	if not reader then return end
 
-	stream_log_and_parse(reader)
+	if sse then
+		-- the watch stops after 50s so the CGI never hangs: ask for a quick reconnect
+		stream_chunk("retry: 1500\n\n")
+	end
+
+	local finished, watched_first = stream_log_and_parse(reader, {
+		sse = sse,
+		skip_token = resume_token,
+		skip_index = tonumber(resume_index) or 0
+	})
+	-- clear the log once the watched run ended so a later page load cannot replay it;
+	-- the first-line check keeps a session started in the same moment from being wiped
+	if patterns and finished then
+		local now_first = (fs.readfile(logfile) or ""):match("^([^\n]*)") or ""
+		if now_first == "" or (watched_first and now_first == watched_first) then
+			fs.writefile(logfile, "")
+		end
+	end
 end
 
 function action_update()
@@ -1966,120 +2245,128 @@ function action_download_rule()
 	})
 end
 
-function action_refresh_log()
-	HTTP.prepare_content("application/json")
-	local logfile = "/tmp/openclash.log"
-	local log_len = tonumber(HTTP.formvalue("log_len")) or 0
-	local core_refresh = HTTP.formvalue("core_refresh") == "true"
+-- Incremental tail of the runtime log. The page sends the byte offset it already holds
+-- and gets everything after it verbatim: the OC/core split, the mihomo header noise,
+-- the phrase translation and line accounting all run in the browser now. Normal polls
+-- seek to pos and read only the new bytes; reading the whole file and scanning it for
+-- newlines cost ~80ms of router CPU per poll on oc140. The full-file pass stays on the
+-- initial/reset response only, because plugin_log must collect the latest plugin lines
+-- from the whole file even when the core tail is truncated to LOG_TAIL_LIMIT.
+local LOG_TAIL_LIMIT = 512 * 1024
+local LOG_LINE_LIMIT = 5000
 
-	if not fs.access(logfile) then
-		HTTP.write_json({
-			len = 0,
-			update = false,
-			core_log = "",
-			oc_log = ""
-		})
-		return
-	end
-
-	local total_lines = tonumber(SYS.exec("wc -l < " .. logfile)) or 0
-
-	if total_lines == log_len and log_len > 0 then
-		HTTP.write_json({
-			len = total_lines,
-			update = false,
-			core_log = "",
-			oc_log = ""
-		})
-		return
-	end
-
-	local exclude_pattern = "UDP%-Receive%-Buffer%-Size|^Sec%-Fetch%-Mode|^User%-Agent|^Access%-Control|^Accept|^Origin|^Referer|^Connection|^Pragma|^Cache%-"
-	local ts_pattern = "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]"
-	local core_pattern = "level=|^time="
-	local limit = core_refresh and 2500 or 5000
-	local start_line = (log_len > 0 and total_lines > log_len) and (log_len + 1) or 1
-	local read_count = math.max(0, total_lines - start_line + 1)
-	local core_raw, oc_raw
-	local oc_truncated = false
-	local core_truncated = false
-	local core_log = ""
-	local oc_log = ""
-
-	local sed_range = string.format("sed -n '%d,%dp' '%s'", start_line, start_line + read_count - 1, logfile)
-
-	-- Only timestamped lines belong to the plugin log; everything else is core output
-	-- (the untimestamped panic dumps included) and goes to the core log tab.
-	local oc_cmd = string.format(
-		"%s | grep -v -E '%s' | grep -E '%s' | tail -n %d",
-		sed_range, exclude_pattern, ts_pattern, limit + 1
-	)
-
-	oc_raw = SYS.exec(oc_cmd)
-
-	if oc_raw and oc_raw ~= "" then
-		local oc_logs = {}
-		local oc_count = 0
-		for line in oc_raw:gmatch("[^\n]+") do
-			oc_count = oc_count + 1
-			oc_logs[#oc_logs + 1] = trans_line(line)
-		end
-
-		oc_truncated = (oc_count > limit)
-		if oc_truncated and #oc_logs > limit then
-			local kept = {}
-			for i = #oc_logs - limit + 1, #oc_logs do
-				kept[#kept + 1] = oc_logs[i]
+-- Returns the last limit plugin lines (complete lines only) in file order, plus the
+-- newline count of data (trailing unterminated line not counted, matching gsub).
+local function extract_plugin_log_lines(data, limit)
+	local buffer, start, count = {}, 1, 0
+	local pos, line_count = 1, 0
+	while true do
+		local nl = data:find("\n", pos, true)
+		if not nl then break end
+		line_count = line_count + 1
+		if data:find("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d", pos) then
+			if count < limit then
+				buffer[count + 1] = data:sub(pos, nl - 1)
+				count = count + 1
+			else
+				buffer[start] = data:sub(pos, nl - 1)
+				start = start + 1
+				if start > limit then start = 1 end
 			end
-			oc_logs = kept
 		end
-		oc_log = #oc_logs > 0 and table.concat(oc_logs, "\n") or ""
+		pos = nl + 1
 	end
-
-	-- With the log websocket running the timestamped core lines already reached the page,
-	-- so only the untimestamped output is appended from the log file.
-	local core_cmd
-	if core_refresh then
-		core_cmd = string.format(
-			"%s | grep -v -E '%s' | grep -v -E '%s' | tail -n %d",
-			sed_range, exclude_pattern, ts_pattern, limit + 1
-		)
+	if count == 0 then return "", line_count end
+	local out = {}
+	if count < limit then
+		for i = 1, count do out[i] = buffer[i] end
 	else
-		core_cmd = string.format(
-			"%s | grep -v -E '%s' | grep -v -E '%s' | grep -v -E '%s' | tail -n %d",
-			sed_range, exclude_pattern, ts_pattern, core_pattern, limit + 1
-		)
-	end
-	core_raw = SYS.exec(core_cmd)
-
-	if core_raw and core_raw ~= "" then
-		local _, core_count = core_raw:gsub("\n", "")
-		if core_raw:sub(-1) ~= "\n" then
-			core_count = core_count + 1
-		end
-
-		core_truncated = (core_count > limit)
-		if core_truncated then
-			core_log = core_raw:match("\n(.+)") or ""
-			core_log = core_log:gsub("\n$", "")
-		else
-			core_log = core_raw:gsub("\n$", "")
+		for i = 0, count - 1 do
+			out[#out + 1] = buffer[(start - 1 + i) % limit + 1]
 		end
 	end
+	return table.concat(out, "\n"), line_count
+end
 
-	if core_truncated and core_log ~= "" then
-		core_log = "...\n" .. core_log
+function action_refresh_log()
+	local logfile = "/tmp/openclash.log"
+	local pos = tonumber(HTTP.formvalue("pos")) or 0
+	local initial_param = HTTP.formvalue("initial")
+	local initial = initial_param == "1" or (initial_param == nil and pos == 0)
+	local limit = tonumber(HTTP.formvalue("limit")) or LOG_LINE_LIMIT
+	if limit < 2 or limit > LOG_LINE_LIMIT then
+		limit = LOG_LINE_LIMIT
 	end
-	if oc_truncated and oc_log ~= "" then
-		oc_log = "...\n" .. oc_log
+	local prev_size = tonumber(HTTP.formvalue("size"))
+	local file = io.open(logfile, "rb")
+	local size = 0
+	if file then
+		size = file:seek("end") or 0
 	end
-
-	HTTP.write_json({
-		len = total_lines,
-		update = true,
-		core_log = core_log,
-		oc_log = oc_log
-	})
+	local reset = pos > size or (prev_size ~= nil and size < prev_size)
+	if not reset and pos > 0 and file then
+		file:seek("set", pos - 1)
+		if file:read(1) ~= "\n" then
+			reset = true
+		end
+	end
+	local response
+	if initial or reset then
+		if file then
+			file:close()
+			file = nil
+		end
+		local data = fs.readfile(logfile) or ""
+		size = #data
+		local total_lines
+		local plugin_log
+		plugin_log, total_lines = extract_plugin_log_lines(data, limit)
+		if reset then pos = 0 end
+		-- the initial/reset response only needs the tail; start at a line boundary
+		if pos == 0 and size > LOG_TAIL_LIMIT then
+			pos = data:find("\n", size - LOG_TAIL_LIMIT, true) or size
+		end
+		local chunk = data:sub(pos + 1)
+		-- never hand out a partial line: it is re-read once its newline arrived
+		local cut = chunk:match(".*()\n") or 0
+		response = {
+			pos = pos + cut,
+			size = size,
+			total_lines = total_lines,
+			reset = reset,
+			log = chunk:sub(1, cut),
+			plugin_log = plugin_log,
+		}
+	elseif file then
+		if pos == 0 and size > LOG_TAIL_LIMIT then
+			local tail_start = size - LOG_TAIL_LIMIT - 1
+			file:seek("set", tail_start)
+			local tail = file:read("*a") or ""
+			local nl = tail:find("\n", 1, true)
+			pos = nl and (tail_start + nl) or size
+		end
+		file:seek("set", pos)
+		local chunk = file:read("*a") or ""
+		file:close()
+		file = nil
+		local cut = chunk:match(".*()\n") or 0
+		response = {
+			pos = pos + cut,
+			size = size,
+			reset = false,
+			log = chunk:sub(1, cut),
+		}
+	else
+		response = {
+			pos = 0,
+			size = 0,
+			reset = false,
+			log = "",
+		}
+	end
+	if file then file:close() end
+	HTTP.prepare_content("application/json")
+	HTTP.write_json(response)
 end
 
 function action_del_log()
@@ -2099,23 +2386,10 @@ end
 function action_diag_connection()
 	local addr = HTTP.formvalue("addr")
 	if addr and (datatype.hostname(addr) or datatype.ipaddr(addr)) then
-		local cmd = string.format("/usr/share/openclash/openclash_debug_getcon.lua %s", addr)
 		HTTP.prepare_content("text/plain")
-		local reader = ltn12_popen(cmd)
+		local reader = ltn12_popen(string.format("/usr/share/openclash/openclash_debug_getcon.lua %s", UTIL.shellquote(addr)))
 		if not reader then return end
-		local buf = ""
-		while true do
-			local chunk = reader()
-			if not chunk then break end
-			buf = buf .. chunk
-			while true do
-				local nl = buf:find("\n")
-				if not nl then break end
-				local line = buf:sub(1, nl - 1)
-				buf = buf:sub(nl + 1)
-				write_padded(line)
-			end
-		end
+		stream_reader_lines(reader, stream_line)
 		reader.kill()
 		return
 	end
@@ -2124,24 +2398,11 @@ end
 
 function action_diag_dns()
 	local addr = HTTP.formvalue("addr")
-	if addr and datatype.hostname(addr)then
-		local cmd = string.format("/usr/share/openclash/openclash_debug_dns.lua %s", addr)
+	if addr and datatype.hostname(addr) then
 		HTTP.prepare_content("text/plain")
-		local reader = ltn12_popen(cmd)
+		local reader = ltn12_popen(string.format("/usr/share/openclash/openclash_debug_dns.lua %s", UTIL.shellquote(addr)))
 		if not reader then return end
-		local buf = ""
-		while true do
-			local chunk = reader()
-			if not chunk then break end
-			buf = buf .. chunk
-			while true do
-				local nl = buf:find("\n")
-				if not nl then break end
-				local line = buf:sub(1, nl - 1)
-				buf = buf:sub(nl + 1)
-				write_padded(line)
-			end
-		end
+		stream_reader_lines(reader, stream_line)
 		reader.kill()
 		return
 	end
@@ -2171,21 +2432,7 @@ function action_gen_debug_logs()
 	)
 	local reader = ltn12_popen(cmd)
 	if not reader then return end
-
-	local buf = ""
-
-	while true do
-		local chunk = reader()
-		if not chunk then break end
-		buf = buf .. chunk
-		while true do
-			local nl = buf:find("\n")
-			if not nl then break end
-			local line = buf:sub(1, nl - 1)
-			buf = buf:sub(nl + 1)
-			write_padded(line)
-		end
-	end
+	stream_reader_lines(reader, stream_line)
 	reader.kill()
 end
 
@@ -2201,8 +2448,7 @@ function action_get_debug_logs()
 end
 
 function action_backup()
-	local config = SYS.call("cp /etc/config/openclash /etc/openclash/openclash >/dev/null 2>&1")
-	local reader = ltn12_popen("exec tar -C '/etc/openclash/' -cz . 2>/dev/null")
+	local reader = ltn12_popen(fs.backup_command("."))
 
 	HTTP.header(
 		'Content-Disposition', 'attachment; filename="Backup-OpenClash-%s-%s-%s.tar.gz"' %{
@@ -2212,12 +2458,10 @@ function action_backup()
 	HTTP.prepare_content("application/x-targz")
 	luci.ltn12.pump.all(reader, HTTP.write)
 	reader.kill()
-	SYS.call("rm -rf /etc/openclash/openclash >/dev/null 2>&1")
 end
 
 function action_backup_ex_core()
-	local config = SYS.call("cp /etc/config/openclash /etc/openclash/openclash >/dev/null 2>&1")
-	local reader = ltn12_popen("echo 'core' > /tmp/oc_exclude.txt && exec tar -C '/etc/openclash/' -X '/tmp/oc_exclude.txt' -cz . 2>/dev/null")
+	local reader = ltn12_popen(fs.backup_command(".", "core"))
 
 	HTTP.header(
 		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Exclude-Cores-%s-%s-%s.tar.gz"' %{
@@ -2227,7 +2471,6 @@ function action_backup_ex_core()
 	HTTP.prepare_content("application/x-targz")
 	luci.ltn12.pump.all(reader, HTTP.write)
 	reader.kill()
-	SYS.call("rm -rf /etc/openclash/openclash >/dev/null 2>&1")
 end
 
 function action_backup_only_config()
@@ -2270,7 +2513,7 @@ function action_backup_only_rule()
 end
 
 function action_backup_only_proxy()
-	local reader = ltn12_popen("exec tar -C '/etc/openclash' -cz './proxy_provider' 2>/dev/null")
+	local reader = ltn12_popen(fs.backup_command("./proxy_provider"))
 
 	HTTP.header(
 		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Proxy-Provider-%s-%s-%s.tar.gz"' %{
@@ -2355,6 +2598,29 @@ local plugin_file_dirs = {
 	["/etc/openclash/rule_provider/"] = true,
 }
 
+-- Creates the file only when the name is still free; an existing config must not be truncated.
+local function create_new_file(file_path)
+	if file_path:match("^/etc/openclash/config/") then
+		local alias = fs.age_config_name(file_path)
+		local _, err = fs.get_age_keys(alias, uci, file_path)
+		if err then
+			HTTP.status(409, "A file with this name already exists")
+			return false
+		end
+	end
+	local file, err = nixio.open(file_path, nixio.open_flags("wronly", "creat", "excl"))
+	if file then
+		file:close()
+		return true
+	end
+	if err == nixio.const.EEXIST then
+		HTTP.status(409, "A file with this name already exists")
+	else
+		HTTP.status(500, "Create File Failed")
+	end
+	return false
+end
+
 function create_file()
 	local file_name = HTTP.formvalue("filename")
 	local file_dir = HTTP.formvalue("filepath")
@@ -2362,17 +2628,24 @@ function create_file()
 		HTTP.status(400, "Invalid file path")
 		return
 	end
-	local file_path = file_dir..file_name
-	if fs.access(file_path) then HTTP.status(409, "File already exists"); return end
+	local created
 	if file_dir == "/etc/openclash/config/" then
-		local profile = require("luci.openclash_profiles").find(file_path, fs, uci)
-		if profile and not profile.editable then HTTP.status(409, "Configuration is managed by a subscription"); return end
+		created = fs.with_config_lock(function()
+			local profile = require("luci.openclash_profiles").find(file_dir .. file_name, fs, uci)
+			if profile and profile.remote then
+				HTTP.status(409, "Target configuration already belongs to a subscription")
+				return false
+			end
+			return create_new_file(file_dir .. file_name)
+		end)
+	else
+		created = create_new_file(file_dir .. file_name)
 	end
-	fs.writefile(file_path, "")
-	if not fs.isfile(file_path) then
-		HTTP.status(500, "Create File Failed")
+	if not created then return end
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
+	if file_dir == "/etc/openclash/config/" and sub_overwrite_url ~= "" then
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "auto")
 	end
-	return
 end
 
 function rename_file()
@@ -2388,95 +2661,97 @@ function rename_file()
 		HTTP.status(400, "Configuration file must have a .yaml or .yml extension")
 		return
 	end
-	if file_path == "/etc/openclash/config/" and require("luci.openclash_profiles").running_name(require("nixio.fs"), SYS) == old_file_name then
-		HTTP.status(409, "Switch and apply another configuration before renaming the running configuration")
-		return
-	end
 	local new_file_path = file_path .. new_file_name
-	local profile = file_path == "/etc/openclash/config/" and require("luci.openclash_profiles").find(old_file_path, fs, uci)
-	local target_profile = file_path == "/etc/openclash/config/" and require("luci.openclash_profiles").find(new_file_path, fs, uci)
-	if fs.access(new_file_path) or (target_profile and target_profile.remote) then
-		HTTP.status(409, "Target configuration already exists or belongs to a subscription")
-		return
-	end
-	if profile and profile.remote and not new_file_name:match("%.yaml$") then
-		HTTP.status(400, "Subscription configurations must use the updater's .yaml extension")
-		return
-	end
-	local old_run_file_path = "/etc/openclash/" .. old_file_name
-	local new_run_file_path = "/etc/openclash/" .. new_file_name
-	if fs.rename(old_file_path, new_file_path) then
-		if file_path == "/etc/openclash/config/" then
-			if fs.uci_get_config("config", "config_path") == old_file_path then
-				uci:set("openclash", "config", "config_path", new_file_path)
+	local config = file_path == "/etc/openclash/config/"
+	local function move()
+		if not fs.isfile(old_file_path) then
+			HTTP.status(404, "File not found")
+			return true
+		end
+		if old_file_path == new_file_path then return true end
+		if config then
+			if require("luci.openclash_profiles").running_name(nixio.fs, SYS) == old_file_name then
+				HTTP.status(409, "Switch and apply another configuration before renaming the running configuration")
+				return true
 			end
-
+			-- Automatic updates always write <name>.yaml, including before the first download.
+			local target = fs.age_config_name(new_file_name)
+			local conflict = false
+			if target ~= fs.age_config_name(old_file_name) then
+				local keys, err = fs.get_age_keys(target, uci, new_file_name)
+				if err then return false end
+				conflict = keys.section ~= nil
+			end
+			local _, err = uci:foreach("openclash", "config_subscribe", function(s)
+				local download = (s.name or "config") .. ".yaml"
+				if (download == old_file_name and new_file_name ~= target .. ".yaml") or download == new_file_name then
+					conflict = true
+				end
+			end)
+			if err then return false end
+			if conflict then
+				HTTP.status(409, "A file with this name already exists")
+				return true
+			end
+		end
+		if not create_new_file(new_file_path) then return true end
+		if not os.rename(old_file_path, new_file_path) then
+			fs.unlink(new_file_path)
+			return false
+		end
+		if config then
+			if not fs.commit_config_change(uci, function()
+				return fs.migrate_config(uci, old_file_path, new_file_path, false)
+			end) then
+				os.rename(new_file_path, old_file_path)
+				return false
+			end
+			fs.rename_config_history(old_file_path, new_file_path)
+			local old_run_file_path = "/etc/openclash/" .. old_file_name
 			if fs.isfile(old_run_file_path) then
-				fs.rename(old_run_file_path, new_run_file_path)
+				fs.rename(old_run_file_path, "/etc/openclash/" .. new_file_name)
 			end
-
-			fs.config_refs(old_file_name, new_file_name, profile and profile.preserve_subscription)
 			SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 		end
 		HTTP.status(200, "Rename File Successful")
-	else
-		HTTP.status(500, "Rename File Failed")
+		return true
 	end
-	return
+	if not fs.with_config_lock(move) then HTTP.status(500, "Rename File Failed") end
 end
 
+-- The probe prints while curl children still hold stdout, so the stream must end on the
+-- script's own exit instead of waiting for EOF: ltn12_popen reaps the direct child and
+-- closes the pipe, which io.popen could not do without a ps fork after every line.
 function manual_stream_unlock_test()
 	local type = HTTP.formvalue("type")
-	local cmd = string.format('/usr/share/openclash/openclash_streaming_unlock.lua "%s"', type)
+	local cmd = string.format('/usr/share/openclash/openclash_streaming_unlock.lua %s', UTIL.shellquote(type))
 	if HTTP.formvalue("result") == "1" then
 		cmd = cmd .. ' "result"'
 	end
 	HTTP.prepare_content("text/plain; charset=utf-8")
-	local util = io.popen(cmd)
-	if util and util ~= "" then
-		while true do
-			local ln = util:read("*l")
-			if not ln then break end
-			if ln ~= "" then
-				write_padded(trans_line(ln))
-			end
-			if not process_status("openclash_streaming_unlock.lua "..type) or not process_status("openclash_streaming_unlock.lua ") then
-				while true do
-					ln = util:read("*l")
-					if not ln then break end
-					if ln ~= "" then
-						write_padded(trans_line(ln))
-					end
-				end
-				break
-			end
-		end
-		util:close()
+	local reader = ltn12_popen(cmd)
+	if not reader then
+		HTTP.status(500, "Something Wrong While Testing...")
 		return
 	end
-	HTTP.status(500, "Something Wrong While Testing...")
+	stream_reader_lines(reader, function(line)
+		if line ~= "" then stream_line(line) end
+	end)
+	reader.kill()
 end
 
 function all_proxies_stream_test()
 	local type = HTTP.formvalue("type")
-	local cmd = string.format('/usr/share/openclash/openclash_streaming_unlock.lua "%s" "%s"', type, "all")
 	HTTP.prepare_content("text/plain; charset=utf-8")
-	local util = io.popen(cmd)
-	if util and util ~= "" then
-		while true do
-			local ln = util:read("*l")
-			if not ln then break end
-			if ln ~= "" then
-				write_padded(trans_line(ln))
-			end
-			if not process_status("openclash_streaming_unlock.lua "..type) or not process_status("openclash_streaming_unlock.lua ") then
-				break
-			end
-		end
-		util:close()
+	local reader = ltn12_popen(string.format('/usr/share/openclash/openclash_streaming_unlock.lua %s "all"', UTIL.shellquote(type)))
+	if not reader then
+		HTTP.status(500, "Something Wrong While Testing...")
 		return
 	end
-	HTTP.status(500, "Something Wrong While Testing...")
+	stream_reader_lines(reader, function(line)
+		if line ~= "" then stream_line(line) end
+	end)
+	reader.kill()
 end
 
 function action_announcement()
@@ -2697,7 +2972,7 @@ function action_myip_check()
 							geo = parsed_result.geo,
 							raw = parsed_result.raw
 						})
-						if ok_j and jdata then write_padded(jdata) end
+						if ok_j and jdata then stream_line(jdata) end
 					end
 
 					while #pending_services > 0 do
@@ -2727,7 +3002,7 @@ function action_myip_check()
 								geo = parsed_result.geo,
 								raw = parsed_result.raw
 							})
-							if ok_j and jdata then write_padded(jdata) end
+							if ok_j and jdata then stream_line(jdata) end
 						end
 
 						while #pending_services > 0 do
@@ -2767,7 +3042,7 @@ function action_myip_check()
 	for name, info in pairs(queries) do
 		if not completed[name] then
 			result[name] = { ip = "", geo = "", error = "timeout" }
-			write_padded(json.stringify({ service = name, error = "timeout" }))
+			stream_line(json.stringify({ service = name, error = "timeout" }))
 			pcall(nixio.kill, info.query.pid, nixio.const.SIGTERM)
 			local reaped = false
 			for _ = 1, 20 do
@@ -2808,12 +3083,12 @@ function action_myip_check()
 				end
 				local geo = table.concat(geo_parts, " ")
 				result.ipify.geo = geo
-				write_padded(json.stringify({ service = "ipify", geo = geo }))
+				stream_line(json.stringify({ service = "ipify", geo = geo }))
 			end
 		end
 	end
 
-	write_padded(json.stringify({ complete = true }))
+	stream_line(json.stringify({ complete = true }))
 end
 
 function latency_test(addr, on_result)
@@ -2837,8 +3112,8 @@ function latency_test(addr, on_result)
 		local fdi, fdo = nixio.pipe()
 		if fdi and fdo then
 			local cmd = string.format(
-				'curl -sI -m 10 --connect-timeout 3 -w "%%{http_code},%%{time_total},%%{time_connect},%%{time_appconnect}" "%s" -o /dev/null 2>/dev/null',
-				test_url
+				'curl -sI -m 10 --connect-timeout 3 -w "%%{http_code},%%{time_total},%%{time_connect},%%{time_appconnect}" %s -o /dev/null 2>/dev/null',
+				UTIL.shellquote(test_url)
 			)
 			local pid = nixio.fork()
 			if pid > 0 then
@@ -3063,7 +3338,7 @@ function action_unlock_check()
 	HTTP.prepare_content("text/plain; charset=utf-8")
 
 	if #services == 0 then
-		write_padded(json.stringify({ complete = true }))
+		stream_line(json.stringify({ complete = true }))
 		return
 	end
 
@@ -3139,7 +3414,7 @@ function action_unlock_check()
 						region = parsed.region or ""
 						node = parsed.node or ""
 					end
-					write_padded(json.stringify({ service = q.name, st = st, region = region, node = node }))
+					stream_line(json.stringify({ service = q.name, st = st, region = region, node = node }))
 				end
 			end
 		end
@@ -3154,7 +3429,7 @@ function action_unlock_check()
 
 	for _, q in ipairs(queries) do
 		if not q.done then
-			write_padded(json.stringify({ service = q.name, st = 0, region = "", node = "" }))
+			stream_line(json.stringify({ service = q.name, st = 0, region = "", node = "" }))
 			pcall(nixio.kill, q.pid, nixio.const.SIGTERM)
 			local reaped = false
 			for _ = 1, 20 do
@@ -3176,7 +3451,7 @@ function action_unlock_check()
 		end
 	end
 
-	write_padded(json.stringify({ complete = true }))
+	stream_line(json.stringify({ complete = true }))
 end
 
 function action_unlock_services()
@@ -3241,7 +3516,7 @@ function action_website_check()
 
 	if #domain_list == 1 then
 		latency_test(domain_list[1], function(r)
-			write_padded(json.stringify(r))
+			stream_line(json.stringify(r))
 		end)
 		return
 	end
@@ -3262,8 +3537,8 @@ function action_website_check()
 			local fdi, fdo = nixio.pipe()
 			if fdi and fdo then
 				local cmd = string.format(
-					'curl -sI -m 10 --connect-timeout 3 -w "%%{http_code},%%{time_total},%%{time_connect},%%{time_appconnect}" "%s" -o /dev/null 2>/dev/null',
-					test_url
+					'curl -sI -m 10 --connect-timeout 3 -w "%%{http_code},%%{time_total},%%{time_connect},%%{time_appconnect}" %s -o /dev/null 2>/dev/null',
+					UTIL.shellquote(test_url)
 				)
 				local pid = nixio.fork()
 				if pid > 0 then
@@ -3377,7 +3652,7 @@ function action_website_check()
 			active_domains[d] = { sub_queries = sqs, domain_done = false }
 		else
 			domains_completed[d] = true
-			write_padded(json.stringify({ domain = d, success = false, response_time = 0, error = "Failed to launch" }))
+			stream_line(json.stringify({ domain = d, success = false, response_time = 0, error = "Failed to launch" }))
 		end
 	end
 
@@ -3410,7 +3685,7 @@ function action_website_check()
 
 					local result = first_success_result or last_failure_result or { success = false, response_time = 0, error = "No response" }
 					result.domain = d
-					write_padded(json.stringify(result))
+					stream_line(json.stringify(result))
 
 					while #pending_domains > 0 do
 						local next_d = table.remove(pending_domains, 1)
@@ -3420,7 +3695,7 @@ function action_website_check()
 							break
 						else
 							domains_completed[next_d] = true
-							write_padded(json.stringify({ domain = next_d, success = false, response_time = 0, error = "Failed to launch" }))
+							stream_line(json.stringify({ domain = next_d, success = false, response_time = 0, error = "Failed to launch" }))
 						end
 					end
 				end
@@ -3441,12 +3716,12 @@ function action_website_check()
 		if not domains_completed[d] then
 			kill_domain_queries(ad.sub_queries)
 			domains_completed[d] = true
-			write_padded(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
+			stream_line(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
 		end
 	end
 
 	for _, d in ipairs(pending_domains) do
-		write_padded(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
+		stream_line(json.stringify({ domain = d, success = false, response_time = 0, error = "timeout" }))
 	end
 end
 
@@ -3459,26 +3734,26 @@ function action_version_history()
 	if parsed.plugin then
 		for _, entry in ipairs(parsed.plugin) do
 			entry.type = "plugin"
-			write_padded(json.stringify(entry))
+			stream_line(json.stringify(entry))
 		end
 	end
 	if parsed.core_meta then
 		for _, entry in ipairs(parsed.core_meta) do
 			entry.type = "core_meta"
-			write_padded(json.stringify(entry))
+			stream_line(json.stringify(entry))
 		end
 	end
 	if parsed.core_smart then
 		for _, entry in ipairs(parsed.core_smart) do
 			entry.type = "core_smart"
-			write_padded(json.stringify(entry))
+			stream_line(json.stringify(entry))
 		end
 	end
 	local complete_line = {complete = true}
 	if parsed.error then
 		complete_line.error = parsed.error
 	end
-	write_padded(json.stringify(complete_line))
+	stream_line(json.stringify(complete_line))
 end
 
 -- action_cdn_info: stream per-CDN plugin/core version + latency via forked
@@ -3501,7 +3776,7 @@ function action_cdn_info()
 	local core_ver = HTTP.formvalue("core_ver") or ""
 
 	if not cdns_raw or cdns_raw == "" then
-		write_padded('{"complete":true,"error":"Missing addrs parameter"}')
+		stream_line('{"complete":true,"error":"Missing addrs parameter"}')
 		return
 	end
 
@@ -3516,7 +3791,7 @@ function action_cdn_info()
 	end
 
 	if #cdns == 0 then
-		write_padded('{"complete":true,"error":"No valid CDNs"}')
+		stream_line('{"complete":true,"error":"No valid CDNs"}')
 		return
 	end
 
@@ -3563,14 +3838,14 @@ function action_cdn_info()
 		if parsed_cache.result then
 			for cdn, info in pairs(parsed_cache.result) do
 				info.addr = cdn
-				write_padded(json.stringify(info))
+				stream_line(json.stringify(info))
 			end
 		end
 		local complete_line = {complete = true}
 		if parsed_cache.result and parsed_cache.result.error then
 			complete_line.error = parsed_cache.result.error
 		end
-		write_padded(json.stringify(complete_line))
+		stream_line(json.stringify(complete_line))
 		return
 	end
 
@@ -3642,7 +3917,7 @@ function action_cdn_info()
 			if seen[cdn] and type(info) == "table" and not result[cdn] then
 				result[cdn] = info
 				result[cdn].addr = cdn
-				write_padded(json.stringify(info))
+				stream_line(json.stringify(info))
 			end
 		end
 	end
@@ -3664,14 +3939,14 @@ function action_cdn_info()
 		end
 		local cmd = string.format([[
 PLUGIN_VER=""
-CORE_META_VER="%s"
+CORE_META_VER=%s
 CORE_SMART_VER=""
-CORE_ERR="%s"
+CORE_ERR=%s
 OIX_MODE="%s"
-RAW_CORE_URL="%s"
+RAW_CORE_URL=%s
 LATENCY="null"
 
-PLUGIN_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' "%s" 2>/dev/null)
+PLUGIN_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' %s 2>/dev/null)
 P_EXIT=$?
 
 if [ $P_EXIT -eq 0 ] && [ -n "$PLUGIN_RAW" ]; then
@@ -3689,7 +3964,7 @@ else
 	LATENCY=-2
 fi
 
-CORE_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' "%s" 2>/dev/null)
+CORE_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' %s 2>/dev/null)
 C_EXIT=$?
 if [ $C_EXIT -ne 0 ] && [ -n "$RAW_CORE_URL" ]; then
 	CORE_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' "$RAW_CORE_URL" 2>/dev/null)
@@ -3722,7 +3997,7 @@ fi
 
 printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latency":%%s,"core_error":"%%s"}\n' \
 	"$PLUGIN_VER" "$CORE_META_VER" "$CORE_SMART_VER" "${LATENCY:-null}" "$CORE_ERR"
-]], oix_core_ver, oix_core_error, oix_mode and "1" or "0", raw_core_url, plugin_url, core_url)
+]], UTIL.shellquote(oix_core_ver), UTIL.shellquote(oix_core_error), oix_mode and "1" or "0", UTIL.shellquote(raw_core_url), UTIL.shellquote(plugin_url), UTIL.shellquote(core_url))
 		local fdi, fdo = nixio.pipe()
 		if fdi and fdo then
 			local pid = nixio.fork()
@@ -3757,7 +4032,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 
 	if next(queries) == nil then
 		if next(result) == nil then
-			write_padded('{"complete":true,"error":"Failed to create queries"}')
+			stream_line('{"complete":true,"error":"Failed to create queries"}')
 			return
 		end
 	end
@@ -3788,7 +4063,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 					end
 					result[cdn].addr = cdn
 					local ok_j, jdata = pcall(json.stringify, result[cdn])
-					if ok_j and jdata then write_padded(jdata) end
+					if ok_j and jdata then stream_line(jdata) end
 					queries[cdn] = nil
 				else
 					local ok_k, alive = pcall(nixio.kill, q.pid, 0)
@@ -3808,7 +4083,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 						end
 						result[cdn].addr = cdn
 						local ok_j, jdata = pcall(json.stringify, result[cdn])
-						if ok_j and jdata then write_padded(jdata) end
+						if ok_j and jdata then stream_line(jdata) end
 						queries[cdn] = nil
 					end
 				end
@@ -3869,7 +4144,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 			end
 			result[cdn].addr = cdn
 			local ok_j, jdata = pcall(json.stringify, result[cdn])
-			if ok_j and jdata then write_padded(jdata) end
+			if ok_j and jdata then stream_line(jdata) end
 		end
 	end
 
@@ -3878,7 +4153,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 			result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 }
 			result[cdn].addr = cdn
 			local ok_j, jdata = pcall(json.stringify, result[cdn])
-			if ok_j and jdata then write_padded(jdata) end
+			if ok_j and jdata then stream_line(jdata) end
 		end
 	end
 
@@ -3901,9 +4176,9 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 	end
 	if all_stale and next(result) ~= nil then
 		result.error = "version_stale"
-		write_padded('{"complete":true,"error":"version_stale"}')
+		stream_line('{"complete":true,"error":"version_stale"}')
 	else
-		write_padded('{"complete":true}')
+		stream_line('{"complete":true}')
 	end
 
 	local cdn_cache = {}
@@ -4041,7 +4316,7 @@ function action_switch_oc_setting()
 			return false
 		end
 
-		local reload_result = SYS.exec(string.format('curl -sL -m 5 --connect-timeout 2 --retry 2 -H "Content-Type: application/json" -H "Authorization: Bearer %s" -XPUT http://"%s":"%s"/configs?force=true -d \'{"path":"%s"}\' 2>&1', dase, daip, cn_port, runtime_config_path))
+		local reload_result = SYS.exec(fs.core_api_command("-m 5 --connect-timeout 2 --retry 2", "PUT", dase, daip, cn_port, "/configs?force=true", string.format('{"path":"%s"}', runtime_config_path)) .. " 2>&1")
 
 		if reload_result ~= "" then
 			HTTP.status(500, "Switch Failed")
@@ -4058,29 +4333,31 @@ function action_switch_oc_setting()
 
 			if value == "1" then
 				ruby_cmd = string.format([[
-					ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
+					OC_CONFIG_PATH=%s ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
 					begin
-						config_path = '%s'
+						config_path = ENV['OC_CONFIG_PATH']
 
 						config = File.exist?(config_path) ? YAML.load_file(config_path) : {}
+						config = {} unless config.is_a?(Hash)
+						sniffer = config['sniffer']
 
-						if config['sniffer']&.dig('enable') == true &&
-						   config['sniffer']&.dig('parse-pure-ip') == true &&
-						   config['sniffer']&.dig('sniff')
+						if sniffer.is_a?(Hash) && sniffer['enable'] == true &&
+						   sniffer['parse-pure-ip'] == true &&
+						   sniffer['sniff']
 							exit 0
 						end
 
 						config['sniffer'] = {
 							'enable' => true,
 							'parse-pure-ip' => true,
-							'override-destination' => false
+							'override-destination' => true
 						}
 
 						custom_sniffer_path = '/etc/openclash/custom/openclash_custom_sniffer.yaml'
 						if File.exist?(custom_sniffer_path)
 							begin
 								custom_sniffer = YAML.load_file(custom_sniffer_path)
-								if custom_sniffer&.dig('sniffer')
+								if custom_sniffer.is_a?(Hash) && custom_sniffer['sniffer'].is_a?(Hash)
 									config['sniffer'].merge!(custom_sniffer['sniffer'])
 								end
 							rescue
@@ -4091,7 +4368,7 @@ function action_switch_oc_setting()
 							config['sniffer']['sniff'] = {
 								'QUIC' => { 'ports' => [443] },
 								'TLS' => { 'ports' => [443, '8443'] },
-								'HTTP' => { 'ports' => [80, '8080-8880'], 'override-destination' => false }
+								'HTTP' => { 'ports' => [80, '8080-8880'], 'override-destination' => true }
 							}
 						end
 
@@ -4109,23 +4386,19 @@ function action_switch_oc_setting()
 						exit 1
 					end
 					" 2>/dev/null
-				]], runtime_config_path)
+				]], UTIL.shellquote(runtime_config_path))
 			else
 				ruby_cmd = string.format([[
-					ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
+					OC_CONFIG_PATH=%s ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
 					begin
-						config_path = '%s'
+						config_path = ENV['OC_CONFIG_PATH']
 
-						if File.exist?(config_path)
-							config = YAML.load_file(config_path)
-							if config&.dig('sniffer', 'enable') == false
-								exit 0
-							end
-						else
-							config = {}
+						config = File.exist?(config_path) ? YAML.load_file(config_path) : {}
+						config = {} unless config.is_a?(Hash)
+						sniffer = config['sniffer']
+						if sniffer.is_a?(Hash) && sniffer['enable'] == false
+							exit 0
 						end
-
-						config ||= {}
 						config['sniffer'] = { 'enable' => false }
 
 						YAML.dump(config, config_path)
@@ -4134,7 +4407,7 @@ function action_switch_oc_setting()
 						exit 1
 					end
 					" 2>/dev/null
-				]], runtime_config_path)
+				]], UTIL.shellquote(runtime_config_path))
 			end
 
 			if not update_runtime_config(ruby_cmd) then
@@ -4152,30 +4425,28 @@ function action_switch_oc_setting()
 			local target_value = (value == "1") and "true" or "false"
 
 			local ruby_cmd = string.format([[
-				ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
+				OC_CONFIG_PATH=%s ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
 				begin
-					config_path = '%s'
+					config_path = ENV['OC_CONFIG_PATH']
 					target_value = %s
 
-					if File.exist?(config_path)
-						config = YAML.load_file(config_path)
-						if config&.dig('dns', 'respect-rules') == target_value
-							if target_value == true && (!config&.dig('dns', 'proxy-server-nameserver') || config['dns']['proxy-server-nameserver'].empty?)
-							else
-								exit 0
-							end
+					config = File.exist?(config_path) ? YAML.load_file(config_path) : {}
+					config = {} unless config.is_a?(Hash)
+					config['dns'] = {} unless config['dns'].is_a?(Hash)
+					dns = config['dns']
+					nameservers = dns['proxy-server-nameserver']
+
+					if dns['respect-rules'] == target_value
+						if target_value == false || (nameservers.is_a?(Array) && !nameservers.empty?)
+							exit 0
 						end
-					else
-						config = {}
 					end
 
-					config ||= {}
-					config['dns'] ||= {}
-					config['dns']['respect-rules'] = target_value
+					dns['respect-rules'] = target_value
 
 					if target_value == true
-						if !config['dns']['proxy-server-nameserver'] || config['dns']['proxy-server-nameserver'].empty?
-							config['dns']['proxy-server-nameserver'] = ['114.114.114.114', '119.29.29.29', '8.8.8.8', '1.1.1.1']
+						if !nameservers.is_a?(Array) || nameservers.empty?
+							dns['proxy-server-nameserver'] = ['114.114.114.114', '119.29.29.29', '8.8.8.8', '1.1.1.1']
 						end
 					end
 
@@ -4185,7 +4456,7 @@ function action_switch_oc_setting()
 					exit 1
 				end
 				" 2>/dev/null
-			]], runtime_config_path, target_value)
+			]], UTIL.shellquote(runtime_config_path), target_value)
 
 			if not update_runtime_config(ruby_cmd) then
 				return
@@ -4334,7 +4605,7 @@ function action_generate_pac()
 							if file then
 								file:write(new_pac_content)
 								file:close()
-								SYS.call("chmod 644 " .. file_path)
+								SYS.call("chmod 644 " .. UTIL.shellquote(file_path))
 
 								pac_filename = file_path:match("([^/]+)$")
 								pac_file_path = file_path
@@ -4362,7 +4633,7 @@ function action_generate_pac()
 							if file then
 								file:write(final_content)
 								file:close()
-								SYS.call("chmod 644 " .. file_path)
+								SYS.call("chmod 644 " .. UTIL.shellquote(file_path))
 
 								pac_filename = file_path:match("([^/]+)$")
 								pac_file_path = file_path
@@ -4389,7 +4660,7 @@ function action_generate_pac()
 			file:write(new_pac_content)
 			file:close()
 
-			SYS.call("chmod 644 " .. pac_file_path)
+			SYS.call("chmod 644 " .. UTIL.shellquote(pac_file_path))
 		else
 			result.error = luci.i18n.translate("Failed to write PAC file")
 			HTTP.prepare_content("application/json")
@@ -4397,7 +4668,7 @@ function action_generate_pac()
 			return
 		end
 	else
-		SYS.call(string.format("find %s -name 'pac_*' -type f ! -name '%s' -delete 2>/dev/null", pac_dir, pac_filename))
+		SYS.call(string.format("find %s -name 'pac_*' -type f ! -name %s -delete 2>/dev/null", pac_dir, UTIL.shellquote(pac_filename)))
 	end
 
 	local pac_url = generate_pac_url_with_client_info(pac_filename, random_suffix)
@@ -4648,69 +4919,46 @@ function FindProxyForURLEx(url, host) {
 	return pac_script
 end
 
-local function kill_process()
-	local cmd = string.format("%s |grep -E 'openclash|clash|mihomo' |grep -v grep |awk '{print $1}' |xargs -r kill -9 >/dev/null 2>&1", fs.ps_cmd())
-	SYS.call(cmd)
-end
-
 function action_oc_action()
 	local action = HTTP.formvalue("action")
-	local config_file = HTTP.formvalue("config_file")
-
-	if not action then
-		HTTP.status(500, "Missing action parameter")
+	if action ~= "start" and action ~= "restart" and action ~= "stop" then
+		HTTP.status(400, "Invalid action parameter")
 		return
 	end
 
-	if config_file and config_file ~= "" then
-		local config_path = "/etc/openclash/config/" .. config_file
-		if not fs.access(config_path) then
-			HTTP.status(500, "Config file not found")
-			return
-		end
-
-		if uci:get("openclash", "config", "config_path") ~= config_path then
-			uci:set("openclash", "config", "config_path", config_path)
-		end
-	end
-
-	if action == "start" then
-		if uci:get("openclash", "config", "enable") ~= "1" then
-			uci:set("openclash", "config", "enable", "1")
-			uci:commit("openclash")
-		end
-		if not is_running() then
-			kill_process()
-			SYS.call("/etc/init.d/openclash start >/dev/null 2>&1")
-		else
-			SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1")
-		end
-	elseif action == "stop" then
-		if uci:get("openclash", "config", "enable") ~= "0" then
-			uci:set("openclash", "config", "enable", "0")
-			uci:commit("openclash")
-		end
-		kill_process()
-		SYS.call("/etc/init.d/openclash stop >/dev/null 2>&1")
-	elseif action == "restart" then
-		if uci:get("openclash", "config", "enable") ~= "1" then
-			uci:set("openclash", "config", "enable", "1")
-			uci:commit("openclash")
-		end
-		kill_process()
-		SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1")
+	local config_path, enable
+	if action == "stop" then
+		enable = "0"
 	else
-		HTTP.status(500, "Invalid action parameter")
+		enable = "1"
+		local config_file = HTTP.formvalue("config_file")
+		if config_file and config_file ~= "" then
+			config_path = "/etc/openclash/config/" .. config_file
+		else
+			local active = uci:get("openclash", "config", "config_path")
+			if active and fs.access(active) then config_path = active end
+		end
+	end
+	local saved, message = fs.save_config_selection(uci, config_path, enable)
+	if not saved then
+		HTTP.status(500, "Unable to apply settings")
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({ status = "error", message = message })
 		return
 	end
 
+	local command = action
+	if command == "start" and is_running() then command = "restart" end
+	if SYS.call("/etc/init.d/openclash " .. command .. " >/dev/null 2>&1") ~= 0 then
+		HTTP.status(500, "Service action failed")
+		return
+	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({status = "success", action = action})
 end
 
 function action_config_file_list()
 	local config_files = {}
-	local age_files = {}
 	local current_config = ""
 	local config_path = fs.uci_get_config("config", "config_path")
 
@@ -4718,25 +4966,12 @@ function action_config_file_list()
 		current_config = config_path
 	end
 
-	uci:foreach("openclash", "config_age_secret", function(a)
-		if a.name and (a.secret or a.public) then
-			table.insert(age_files, {
-				name = a.name,
-				secret = a.secret or "",
-				public = a.public or ""
-			})
-		else
-			uci:delete("openclash", "config_age_secret", a[".name"])
-			uci:commit("openclash")
-		end
-	end)
-
 	local subscribe_schedules = {}
 	uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name and s.address and s.address ~= "" then
 			local schedule = fs.config_subscribe_schedule(s[".name"])
 			if schedule.auto_update == "1" then
-				subscribe_schedules[s.name:gsub("%.ya?ml$", "")] = {
+				subscribe_schedules[s.name .. ".yaml"] = {
 					mode = schedule.mode,
 					week = schedule.week,
 					hour = schedule.hour,
@@ -4751,69 +4986,65 @@ function action_config_file_list()
 	local cache_valid = false
 	local client_fp = HTTP.formvalue("fingerprint")
 
-	if fs.access(config_dir) then
-		local files = fs.dir(config_dir)
-		if files then
-			local yaml_files = {}
-			for _, f in ipairs(files) do
-				if string.match(f, "%.ya?ml$") then
-					local stat = fs.stat(config_dir .. f)
-					if stat and stat.type == "regular" then
-						yaml_files[#yaml_files + 1] = f .. ":" .. (stat.mtime or 0)
-					end
-				end
-			end
-			table.sort(yaml_files)
-			fingerprint_parts[#fingerprint_parts + 1] = table.concat(yaml_files, "|")
+	-- every visible entry is listed, a name the shell or an older version produced must
+	-- not hide the other configs; a failing stat only zeroes that entry's metadata
+	local dir_names = fs.listdir(config_dir)
+
+	local fingerprint_files = {}
+	for _, name in ipairs(dir_names) do
+		local ok, stat = pcall(fs.stat, config_dir .. name)
+		local st = ok and stat or nil
+		if not st or st.type == "regular" then
+			fingerprint_files[#fingerprint_files + 1] = name .. ":" .. ((st and st.mtime) or 0)
 		end
 	end
-	for _, a in ipairs(age_files) do
-		fingerprint_parts[#fingerprint_parts + 1] = "AGE:" .. a.name .. ":" .. (a.secret ~= "" and "1" or "0")
-	end
+	fingerprint_parts[#fingerprint_parts + 1] = table.concat(fingerprint_files, "|")
+	local has_age = false
+	uci:foreach("openclash", "config_age_secret", function(a)
+		if a.name and (a.secret or a.public) then
+			has_age = true
+			fingerprint_parts[#fingerprint_parts + 1] = "AGE:" .. a.name .. ":" .. (a.secret and a.secret ~= "" and "1" or "0")
+		end
+	end)
 	local fingerprint = table.concat(fingerprint_parts, "||")
 
 	if client_fp and client_fp == fingerprint then
 		cache_valid = true
 	end
 
-	if fs.access(config_dir) then
-		local files = fs.dir(config_dir)
-		if files then
-			for _, file in ipairs(files) do
-				local full_path = config_dir .. file
-				local stat = fs.stat(full_path)
-				local name_no_ext = file:match("^(.*)%.ya?ml$")
-				if stat and stat.type == "regular" and string.match(file, "%.ya?ml$") then
-					if name_no_ext and #age_files > 0 and not cache_valid then
-						local cfile = io.open(full_path,"r")
-						if cfile then
-							local content = cfile:read(1024)
-							local age_symbol = content:find("BEGIN AGE ENCRYPTED FILE", 1, true)
-							for _, age in pairs(age_files) do
-								if age.name == name_no_ext and age.secret and age_symbol then
-									stat.age = true
-									break
-								end
-							end
-							cfile:close()
-						end
+	for _, file in ipairs(dir_names) do
+		local full_path = config_dir .. file
+		local ok, stat = pcall(fs.stat, full_path)
+		local st = ok and stat or nil
+		if not st or st.type == "regular" then
+			local name_no_ext = fs.age_config_name(file)
+			local is_age = false
+			if not cache_valid and has_age then
+				local cok, cfile = pcall(io.open, full_path, "r")
+				if cok and cfile then
+					local rok, content = pcall(cfile.read, cfile, 1024)
+					cfile:close()
+					if rok and content and fs.is_age_encrypted(content) then
+						local key = fs.get_age_keys(name_no_ext, uci, file)
+						is_age = key.hidden or (key.secret ~= nil and key.secret ~= "")
 					end
-					table.insert(config_files, {
-						name = file,
-						path = full_path,
-						size = stat.size,
-						mtime = stat.mtime,
-						age = stat.age or false,
-						schedule = name_no_ext and subscribe_schedules[name_no_ext] or nil
-					})
 				end
 			end
-		end
 
-		table.sort(config_files, function(a, b)
-			return string.lower(a.name) < string.lower(b.name)
-		end)
+			config_files[#config_files + 1] = {
+				name = file,
+				path = full_path,
+				size = (st and st.size) or 0,
+				mtime = (st and st.mtime) or 0,
+				age = is_age,
+				schedule = subscribe_schedules[file]
+			}
+		end
 	end
+
+	table.sort(config_files, function(a, b)
+		return string.lower(a.name) < string.lower(b.name)
+	end)
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
@@ -4824,160 +5055,116 @@ function action_config_file_list()
 	})
 end
 
+local function install_module(stage, target)
+	-- Only serialize the replacement and UCI save, never the upload or network download.
+	local lock = nixio.open("/tmp/lock/openclash_overwrite.lock", "a", "600")
+	if not lock then return nil end
+	if not lock:lock("lock") then lock:close(); return nil end
+	local finish = fs.install_file(stage, target)
+	if not finish then lock:close(); return nil end
+	return function(saved)
+		finish(saved)
+		lock:close()
+	end
+end
+
+-- Buffer uploads beside the destination so readers see either complete version.
+local function receive_config(destination, validate, empty_message, install)
+	local upload, failure
+	HTTP.setfilehandler(function(meta, chunk, eof)
+		if failure then return end
+		if not upload then
+			if not chunk then return end
+			local target
+			target, failure = destination(meta)
+			if not target then return end
+			upload, failure = fs.stage_upload(target)
+			if not upload then return end
+		end
+		upload:write(chunk, eof)
+	end)
+	local parsed = pcall(HTTP.formvalue, "config_file")
+	if not upload then
+		return 0, failure or (not parsed and "File write verification failed") or empty_message or "Uploaded file is empty"
+	end
+	local err, finish = upload:finish(parsed, validate, install, empty_message)
+	return upload.size, err, finish
+end
+
+local function requested_age_keys()
+	return fs.validate_age_keys(HTTP.formvalue("age_secret", true), HTTP.formvalue("age_public", true), HTTP.formvalue("age_algo", true))
+end
+
 function action_upload_config()
 	local kind = HTTP.formvalue("resource", true) or "config"
-	local directories = {config="/etc/openclash/config/", proxy="/etc/openclash/proxy_provider/", rule="/etc/openclash/rule_provider/"}
-	local config_dir = directories[kind]
+	local config_dir = ({config="/etc/openclash/config/", proxy="/etc/openclash/proxy_provider/", rule="/etc/openclash/rule_provider/"})[kind]
 	if not config_dir then HTTP.status(400, "Invalid resource"); return end
-	local started, fp, filename, target_path, file_size, stream_err = false, nil, nil, nil, 0, nil
-	local staged_path
-
-	HTTP.setfilehandler(function(meta, chunk, eof)
-		if not meta or meta.name ~= "config_file" then return end
-		if stream_err then
-			return
+	local filename, current, proposed
+	local file_size, failure = receive_config(function(meta)
+		if not meta or meta.name ~= "config_file" then return nil, "Invalid upload field" end
+		local name = meta and meta.file
+		if not is_safe_filename(name) then return nil, "Invalid filename" end
+		local lowercase = name:lower()
+		if kind ~= "config" and not (lowercase:match("%.ya?ml$") or lowercase:match("%.txt$") or lowercase:match("%.mrs$")) then
+			return nil, "Invalid file extension"
 		end
-
-		if not started then
-			if not chunk then
-				return
-			end
-
-			started = true
-
-			local name = (meta and meta.file) or ""
-			if name == "" or not is_safe_filename(name) then
-				stream_err = "Invalid filename"
-				return
-			end
-
-			if kind ~= "config" and not (name:lower():match("%.ya?ml$") or name:lower():match("%.txt$") or name:lower():match("%.mrs$")) then
-				stream_err = "Invalid file extension"
-				return
-			end
-			if kind == "config" and not string.match(name, "%.ya?ml$") then
-				name = name .. ".yaml"
-			end
-
-			filename = name
-			local profiles = require "luci.openclash_profiles"
-			local profile = kind == "config" and profiles.find(config_dir .. name, fs, uci)
-			if profile and not profile.editable then
-				stream_err = "Disable automatic updates and save before editing this configuration"
-				return
-			end
-			target_path = config_dir .. name
-
-			SYS.call("mkdir -p " .. config_dir)
-
-			staged_path = config_dir .. ".upload-" .. nixio.getpid() .. ".tmp"
-			fp = io.open(staged_path, "w")
-			if not fp then
-				stream_err = "Failed to save config file to disk"
-				return
-			end
+		filename = name
+		nixio.fs.mkdir(config_dir)
+		return config_dir .. filename
+	end, function(stage)
+		if kind ~= "config" then return end
+		local path = config_dir .. filename
+		local profile = require("luci.openclash_profiles").find(path, fs, luci.model.uci.cursor())
+		if profile and (profile.automatic or profile.ambiguous) then
+			return "Disable automatic updates and save before editing this configuration"
 		end
-
-		if chunk and #chunk > 0 then
-			if not fp:write(chunk) then
-				stream_err = "Failed to save config file to disk"
-				return
-			end
-
-			file_size = file_size + #chunk
-		end
-
-		if eof then
-			fp:close()
-			fp = nil
-		end
+		local err
+		current, err = fs.get_age_keys(fs.age_config_name(filename), nil, filename)
+		if err or current.hidden then return "Failed to save" end
+		proposed, err = requested_age_keys()
+		if err then return err end
+		return fs.prepare_config_upload(path, stage, proposed or current)
+	end, nil, function(stage, target)
+		if not proposed then return os.rename(stage, target) end
+		local finish = fs.install_file(stage, target)
+		if not finish then return false end
+		local saved = fs.change_age_keys(uci, fs.age_config_name(filename), proposed, current, target)
+		finish(saved)
+		return saved
 	end)
-
-	HTTP.formvalue("config_file")
 	HTTP.prepare_content("application/json")
-
-	if stream_err then
-		if fp then fp:close(); fp = nil end
-		if staged_path then
-			fs.unlink(staged_path)
-		end
-
-		HTTP.write_json({
-			status = "error",
-			message = stream_err
-		})
+	if failure then
+		HTTP.write_json({status = "error", message = failure})
 		return
 	end
-
-	if not target_path then
-		HTTP.write_json({
-			status = "error",
-			message = "No file uploaded"
-		})
-		return
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
+	if kind == "config" and sub_overwrite_url ~= "" then
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "auto")
 	end
-
-	if file_size == 0 then
-		fs.unlink(staged_path)
-		HTTP.write_json({
-			status = "error",
-			message = "Uploaded file is empty"
-		})
-		return
-	end
-
-	local yaml_valid = false
-	local content_start = ""
-	local rfp = io.open(staged_path, "r")
-	if rfp then
-		content_start = rfp:read(5000) or ""
-		rfp:close()
-	end
-
-	if string.find(content_start, "proxy%-providers:") or
-	   string.find(content_start, "proxies:") or
-	   string.find(content_start, "rules:") or
-	   string.find(content_start, "port:") or
-	   string.find(content_start, "mode:") then
-		yaml_valid = true
-	end
-
-	if kind == "config" and not yaml_valid then
-		fs.unlink(staged_path)
-		HTTP.write_json({
-			status = "error",
-			message = "Invalid config file format - missing required YAML sections"
-		})
-		return
-	end
-
-	if not fs.rename(staged_path, target_path) then
-		fs.unlink(staged_path)
-		HTTP.write_json({status="error", message="Failed to save config file to disk"})
-		return
-	end
-	SYS.call(string.format("chmod 644 '%s'", target_path))
-	SYS.call(string.format("chown root:root '%s'", target_path))
-
 	HTTP.write_json({
 		status = "success",
 		message = "Config file uploaded successfully",
 		filename = filename,
-		file_path = target_path,
+		file_path = config_dir .. filename,
 		file_size = file_size,
 		readable_size = fs.filesize(file_size)
 	})
 end
 
 function action_restore_backup()
-	local backup_dir = "/tmp/"
 	local started, fp, target_path, stream_err = false, nil, nil, nil
+	local backup_size = 0
 
 	HTTP.setfilehandler(function(meta, chunk, eof)
+		if not meta or meta.name ~= "backup_file" then return end
 		if stream_err then
 			return
 		end
 
+		if started and not fp then
+			stream_err = "Failed to save backup file to disk"
+			return
+		end
 		if not started then
 			if not chunk then
 				return
@@ -4991,9 +5178,9 @@ function action_restore_backup()
 				return
 			end
 
-			target_path = backup_dir .. name
+			target_path = fs.backup_upload_path()
 
-			fp = io.open(target_path, "w")
+			fp = target_path and io.open(target_path, "wb")
 			if not fp then
 				stream_err = "Failed to save backup file to disk"
 				return
@@ -5001,18 +5188,23 @@ function action_restore_backup()
 		end
 
 		if chunk and fp then
-			fp:write(chunk)
+			if not fp:write(chunk) then stream_err = "Failed to save backup file to disk"
+			else backup_size = backup_size + #chunk end
 		end
 
-		if eof and fp then
-			fp:close()
+		if (eof or stream_err) and fp then
+			if not fp:close() then stream_err = "Failed to save backup file to disk" end
 			fp = nil
 		end
 	end)
 
-	HTTP.formvalue("backup_file")
+	if not pcall(HTTP.formvalue, "backup_file") then stream_err = "Failed to save backup file to disk" end
 	HTTP.prepare_content("application/json")
 
+	if fp then
+		fp:close()
+		stream_err = "Failed to save backup file to disk"
+	end
 	if stream_err then
 		if target_path then
 			fs.unlink(target_path)
@@ -5025,7 +5217,8 @@ function action_restore_backup()
 		return
 	end
 
-	if not target_path then
+	if not target_path or backup_size == 0 or fs.stat(target_path, "size") ~= backup_size then
+		if target_path then fs.unlink(target_path) end
 		HTTP.write_json({
 			status = "error",
 			message = "No file uploaded"
@@ -5062,9 +5255,9 @@ function action_config_file_read()
 		allow = true
 	elseif config_file:match("^/etc/openclash/overwrite/[^/]+$") and not string.find(config_file, "%.%.") then
 		allow = true
-	elseif config_file:match("^/etc/openclash/[^/]+%.ya?ml$") then
+	elseif config_file:match("^/etc/openclash/[^/]+$") and fs.IsYamlExt(config_file) then
 		allow = true
-	elseif config_file:match("^/etc/openclash/config/[^/]+%.ya?ml$") and not string.find(config_file, "%.%.") then
+	elseif config_file:match("^/etc/openclash/config/[^/]+$") and not string.find(config_file, "%.%.") then
 		allow = true
 	end
 
@@ -5079,153 +5272,64 @@ function action_config_file_read()
 		return
 	end
 
+	-- Keep plain files streaming. Authenticate encrypted profiles before sending any bytes.
+	local file, chunk
+	if stat then
+		file = io.open(config_file, "rb")
+		if not file then
+			HTTP.status(500, "Failed to read config")
+			return
+		end
+		chunk = file:read(65536)
+		if chunk and fs.is_age_encrypted(chunk)
+			and (config_file:match("^/etc/openclash/config/") or fs.IsYamlExt(config_file))
+			and not config_file:match("^/etc/openclash/overwrite/") then
+			local rest = file:read("*a")
+			file:close()
+			file = nil
+			chunk = fs.with_config_lock(function()
+				local keys, err = fs.get_age_keys(fs.age_config_name(config_file), nil, config_file)
+				if rest and not err and not keys.hidden and keys.secret then
+					return fs.age_decrypt(keys.secret, chunk .. rest)
+				end
+			end)
+			if not chunk then
+				HTTP.status(500, "Failed to decrypt config")
+				return
+			end
+		end
+	end
 	HTTP.header("X-Oc-Size", stat and tostring(stat.size) or "0")
 	HTTP.header("X-Oc-Mtime", stat and tostring(stat.mtime) or "0")
 	HTTP.header("X-Accel-Buffering", "no")
 	HTTP.prepare_content("text/plain; charset=utf-8")
-
-	if not stat then
-		return
+	while chunk do
+		stream_chunk(chunk)
+		chunk = file and file:read(65536)
 	end
-
-	-- 64 KB chunks keep memory flat and avoid the cat subprocess per read
-	local file = io.open(config_file, "rb")
-	if not file then
-		return
-	end
-	while true do
-		local chunk = file:read(65536)
-		if not chunk then break end
-		write_raw(chunk)
-	end
-	file:close()
+	if file then file:close() end
 end
 
 function action_config_file_save()
-	local config_file, fp, file_size, backup_file, stream_err, started, opened = nil, nil, 0, nil, nil, false, false
-
-	HTTP.setfilehandler(function(meta, chunk, eof)
-		if stream_err then
-			return
+	local config_file
+	local _, failure = receive_config(function()
+		config_file = HTTP.formvalue("config_file", true)
+		if not config_file then return nil, "Missing config_file parameter" end
+		if config_file ~= "/etc/openclash/custom/openclash_custom_overwrite.sh" and
+			(not (config_file:match("^/etc/openclash/config/[^/]+$") or config_file:match("^/etc/openclash/overwrite/[^/]+$")) or config_file:find("..", 1, true)) then
+			return nil, "Invalid config file path"
 		end
-
-		if not started then
-			if not chunk then
-				return
+		return config_file
+	end, function(stage)
+		if config_file:match("^/etc/openclash/config/") then
+			if not require("luci.openclash_profiles").writable(config_file, fs, luci.model.uci.cursor()) then
+				return "Disable automatic updates and save before editing this configuration"
 			end
-
-			started = true
-
-			config_file = HTTP.formvalue("config_file", true)
-			if not config_file then
-				stream_err = "Missing config_file parameter"
-				return
-			end
-
-			local is_overwrite = (config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" or config_file:match("^/etc/openclash/overwrite/[^/]+$"))
-			if not is_overwrite then
-				if not string.match(config_file, "^/etc/openclash/config/[^/]+%.ya?ml$") or string.find(config_file, "%.%.") then
-					stream_err = "Invalid config file path"
-					return
-				end
-				if not require("luci.openclash_profiles").writable(config_file, fs, uci) then
-					stream_err = "Disable automatic updates and save before editing this configuration"
-					return
-				end
-			else
-				if not (config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" or (config_file:match("^/etc/openclash/overwrite/[^/]+$") and not string.find(config_file, "%.%."))) then
-					stream_err = "Invalid overwrite file path"
-					return
-				end
-			end
-
-			if fs.access(config_file) then
-				backup_file = config_file .. ".backup." .. os.time()
-				if SYS.call(string.format("cp '%s' '%s'", config_file, backup_file)) ~= 0 then
-					backup_file = nil
-					stream_err = "Failed to create backup file"
-					return
-				end
-			end
+			return fs.prepare_config_edit(config_file, stage)
 		end
-
-		if #chunk > 0 then
-			if not fp then
-				fp = io.open(config_file, "w")
-				if not fp then
-					stream_err = "Failed to write config file"
-					return
-				end
-
-				opened = true
-			end
-
-			if not fp:write(chunk) then
-				stream_err = "Failed to write config file"
-				return
-			end
-
-			file_size = file_size + #chunk
-		end
-
-		if eof and fp then
-			fp:close()
-			fp = nil
-		end
-	end)
-
-	HTTP.formvalue("config_file")
+	end, "Missing content parameter")
 	HTTP.prepare_content("application/json")
-
-	if not stream_err and not config_file then
-		stream_err = "Missing config_file parameter"
-	end
-
-	if not stream_err and file_size == 0 then
-		stream_err = "Missing content parameter"
-	end
-
-	if not stream_err then
-		local saved = fs.stat(config_file)
-		if not saved or saved.size ~= file_size then
-			stream_err = "File write verification failed"
-		end
-	end
-
-	if stream_err then
-		if opened then
-			if backup_file then
-				SYS.call(string.format("mv '%s' '%s'", backup_file, config_file))
-			else
-				fs.unlink(config_file)
-			end
-		end
-
-		HTTP.write_json({
-			status = "error",
-			message = stream_err
-		})
-		return
-	end
-
-	local is_overwrite = (config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" or config_file:match("^/etc/openclash/overwrite/[^/]+$"))
-
-	if not is_overwrite then
-		SYS.call(string.format("chmod 644 '%s'", config_file))
-	end
-	SYS.call(string.format("chown root:root '%s'", config_file))
-
-	if backup_file then
-		SYS.call(string.format([[
-			(
-				config_dir="$(dirname '%s')"
-				config_basename="$(basename '%s')"
-				cd "$config_dir" 2>/dev/null || exit 0
-				rm -f "${config_basename}.backup."* 2>/dev/null
-			) &
-		]], config_file, config_file))
-	end
-
+	if failure then HTTP.write_json({status = "error", message = failure}); return end
 	local stat = fs.stat(config_file)
 	local file_info = {}
 	if stat then
@@ -5237,19 +5341,18 @@ function action_config_file_save()
 			last_modified = os.date("%Y-%m-%d %H:%M:%S", stat.mtime)
 		}
 	end
-
 	HTTP.write_json({
 		status = "success",
 		message = "Config file saved successfully",
 		file_info = file_info,
-		backup_created = backup_file and true or false
+		backup_created = false
 	})
 end
 
 function action_add_subscription()
 	local name = HTTP.formvalue("name")
 	local address = HTTP.formvalue("address")
-	local sub_ua = HTTP.formvalue("sub_ua") or "clash-verge/v2.4.5"
+	local sub_ua = HTTP.formvalue("sub_ua") or SUB_UA_DEFAULT
 	local sub_convert = HTTP.formvalue("sub_convert") or "0"
 	local convert_address = HTTP.formvalue("convert_address") or ""
 	local template = HTTP.formvalue("template") or ""
@@ -5268,12 +5371,19 @@ function action_add_subscription()
 	local ex_keyword = HTTP.formvalue("ex_keyword") or ""
 	local de_ex_keyword = HTTP.formvalue("de_ex_keyword") or ""
 	local sub_headers = HTTP.formvalue("sub_headers") or ""
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
+	local ad_option = HTTP.formvalue("ad_option")
 	local auto_update = HTTP.formvalue("auto_update")
 	local update_mode = HTTP.formvalue("config_auto_update_mode")
 	local update_week = HTTP.formvalue("config_update_week_time")
 	local update_hour = HTTP.formvalue("auto_update_time")
 	local update_interval = HTTP.formvalue("config_update_interval")
 	HTTP.prepare_content("application/json")
+
+	if address == nil then
+		HTTP.write_json({ status = "error", message = luci.i18n.translate("Invalid subscription URL format") })
+		return
+	end
 
 	if not name then
 		HTTP.write_json({
@@ -5351,6 +5461,25 @@ function action_add_subscription()
 		return
 	end
 
+	local normalized_overwrite_url = ""
+	if sub_overwrite_url ~= "" and ad_option ~= "0" then
+		local overwrite_links = {}
+		for line in sub_overwrite_url:gmatch("[^\r\n]+") do
+			local link = line:match("^%s*(.-)%s*$")
+			if link ~= "" then
+				table.insert(overwrite_links, link)
+			end
+		end
+		normalized_overwrite_url = table.concat(overwrite_links, "\n")
+	end
+
+	if fs.IsYamlExt(name) then
+		local _, err = fs.get_age_keys(name, uci)
+		if err then
+			HTTP.write_json({status = "error", message = luci.i18n.translate("Failed to save")})
+			return
+		end
+	end
 	local existing_section_id = nil
 	uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name == name then
@@ -5410,6 +5539,18 @@ function action_add_subscription()
 			if #headers > 0 then
 				uci:set_list("openclash", section_id, "sub_headers", headers)
 			end
+		end
+
+		uci:delete("openclash", section_id, "sub_overwrite_option")
+		if normalized_overwrite_url ~= "" then
+			uci:set("openclash", section_id, "sub_overwrite_url", normalized_overwrite_url)
+		else
+			uci:delete("openclash", section_id, "sub_overwrite_url")
+		end
+		if ad_option ~= nil then
+			uci:set("openclash", section_id, "ad_option", ad_option == "1" and "1" or "0")
+		elseif normalized_overwrite_url ~= "" then
+			uci:set("openclash", section_id, "ad_option", "1")
 		end
 
 		uci:set("openclash", section_id, "sub_convert", sub_convert)
@@ -5490,14 +5631,23 @@ function action_add_subscription()
 		if update_week ~= nil and (update_week == "*" or update_week:match("^[0-6]$")) then
 			uci:set("openclash", section_id, "config_update_week_time", update_week)
 		end
-		if update_hour ~= nil and update_hour:match("^([01]?%d|2[0-3])$") then
+		if update_hour ~= nil and update_hour:match("^%d%d?$") and tonumber(update_hour) <= 23 then
 			uci:set("openclash", section_id, "auto_update_time", tostring(tonumber(update_hour)))
 		end
-		if update_interval ~= nil and tonumber(update_interval) and tonumber(update_interval) >= 1 and tonumber(update_interval) <= 525600 then
+		if update_interval ~= nil and update_interval:match("^%d+$") and tonumber(update_interval) >= 1 and tonumber(update_interval) <= 525600 then
 			uci:set("openclash", section_id, "config_update_interval", tostring(tonumber(update_interval)))
 		end
 
-		uci:commit("openclash")
+		fs.sync_sub_overwrite_modules(uci, {
+			raw = normalized_overwrite_url,
+			sub_name = name,
+			config_path = fs.config_file_path(name)
+		})
+
+		if not uci:commit("openclash") then
+			HTTP.write_json({ status = "error", message = luci.i18n.translate("Failed to save subscription") })
+			return
+		end
 		SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 
 		local action_msg = existing_section_id and "Subscription updated successfully" or "Subscription added successfully"
@@ -5508,6 +5658,7 @@ function action_add_subscription()
 			address = normalized_address,
 			sub_ua = sub_ua,
 			sub_convert = sub_convert,
+			sub_overwrite_url = normalized_overwrite_url,
 			multiple_links = sub_convert == "1" and (string.find(normalized_address, "\n") and true or false)
 		})
 	else
@@ -5575,7 +5726,9 @@ function action_runtime_stats()
 	HTTP.prepare_content("application/json")
 
 	local service_up = service_running()
-	local offline = { status = "success", online = false }
+	-- the dialog ends its clock on the script, not on the log's settle window
+	local op_running = start_log_op_running()
+	local offline = { status = "success", online = false, op_running = op_running }
 	if service_up ~= nil then offline.service_running = service_up end
 
 	if not is_running() then
@@ -5602,6 +5755,7 @@ function action_runtime_stats()
 		providers = { total = 0, items = {} }
 	}
 	if service_up ~= nil then result.service_running = service_up end
+	result.op_running = op_running
 
 	local proxies_raw = core_api_get("/proxies")
 	local proxies = proxies_raw and json.parse(proxies_raw) or nil
@@ -5990,77 +6144,26 @@ function action_template_preview()
 	})
 end
 
+local function convert_uploaded_overwrite(stage)
+	local converter = "/usr/share/openclash/openclash_sub_overwrite.rb"
+	if not fs.access(converter) then return nil end
+	local rc = SYS.call(string.format("ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 %s normalize %s >/dev/null 2>&1",
+		UTIL.shellquote(converter), UTIL.shellquote(stage)))
+	if rc == 0 then return nil end
+	return "Invalid overwrite module content"
+end
+
 function action_upload_overwrite()
 	local overwrite_dir = "/etc/openclash/overwrite/"
-	local started, fp, filename, target_path, file_size, stream_err = false, nil, nil, nil, 0, nil
-
-	HTTP.setfilehandler(function(meta, chunk, eof)
-		if stream_err then
-			return
-		end
-
-		if not started then
-			if not chunk then
-				return
-			end
-
-			started = true
-
-			local name = (meta and meta.file) or ""
-			if name == "" or not is_safe_filename(name) then
-				stream_err = "Invalid filename"
-				return
-			end
-
-			filename = name
-			target_path = overwrite_dir .. name
-
-			SYS.call("mkdir -p " .. overwrite_dir)
-
-			fp = io.open(target_path, "w")
-			if not fp then
-				stream_err = "Failed to save file to disk"
-				return
-			end
-		end
-
-		if #chunk > 0 then
-			if not fp:write(chunk) then
-				stream_err = "Failed to save file to disk"
-				return
-			end
-
-			file_size = file_size + #chunk
-		end
-
-		if eof then
-			fp:close()
-			fp = nil
-		end
-	end)
-
-	HTTP.formvalue("config_file")
+	local filename
+	local file_size, failure, finish = receive_config(function(meta)
+		filename = meta and meta.file
+		if not is_safe_filename(filename) then return nil, "Invalid filename" end
+		nixio.fs.mkdir(overwrite_dir)
+		return overwrite_dir .. filename
+	end, convert_uploaded_overwrite, nil, install_module)
 	HTTP.prepare_content("application/json")
-
-	if stream_err then
-		if target_path then
-			fs.unlink(target_path)
-		end
-
-		HTTP.write_json({status = "error", message = stream_err})
-		return
-	end
-
-	if not target_path then
-		HTTP.write_json({status = "error", message = "No file uploaded"})
-		return
-	end
-
-	if file_size == 0 then
-		fs.unlink(target_path)
-		HTTP.write_json({status = "error", message = "Uploaded file is empty"})
-		return
-	end
+	if failure then HTTP.write_json({status = "error", message = failure}); return end
 
 	local config_values = {}
 	local raw_config = HTTP.formvalue("config") or ""
@@ -6077,143 +6180,61 @@ function action_upload_overwrite()
 	local param = HTTP.formvalue("param")
 	local desc = HTTP.formvalue("desc")
 
-	if target_path then
-		local section_name = filename
-		local found = false
-
-		uci:foreach("openclash", "config_overwrite", function(s)
-			if s.name == section_name then
-				found = true
-				uci:delete("openclash", s[".name"], "config")
-				if #config_values > 0 then
-					uci:set_list("openclash", s[".name"], "config", config_values)
-				end
-				if s.enable == nil or (s.enable ~= nil and enable ~= nil) then
-					if enable == nil then
-						enable = 0
-					end
-					uci:set("openclash", s[".name"], "enable", tostring(enable))
-				end
-				-- an uploaded local file replaces the remote source of this module
-				uci:set("openclash", s[".name"], "type", "file")
-				uci:set("openclash", s[".name"], "url", "")
-				if param ~= nil then
-					uci:set("openclash", s[".name"], "param", param)
-				end
-				if desc ~= nil then
-					uci:set("openclash", s[".name"], "desc", desc)
-				end
-				if order ~= nil then
-					uci:set("openclash", s[".name"], "order", tostring(tonumber(order) or 0))
-				end
-				return false
-			end
+	local saved = fs.commit_config_change(uci, function()
+		local section, max_order = nil, -1
+		local _, read_error = uci:foreach("openclash", "config_overwrite", function(s)
+			if s.name == filename then section = s end
+			max_order = math.max(max_order, tonumber(s.order) or -1)
 		end)
-		if not found then
-			local sid = uci:add("openclash", "config_overwrite")
-			uci:set("openclash", sid, "name", section_name)
-			uci:set("openclash", sid, "type", "file")
-			uci:delete("openclash", sid, "config")
-			if #config_values > 0 then
-				uci:set_list("openclash", sid, "config", config_values)
-			end
-			if param ~= nil then
-				uci:set("openclash", sid, "param", param)
-			end
-			if desc ~= nil then
-				uci:set("openclash", sid, "desc", desc)
-			end
-			if enable ~= nil then
-				uci:set("openclash", sid, "enable", tostring(enable))
-			else
-				uci:set("openclash", sid, "enable", 0)
-			end
-			if order ~= nil then
-				uci:set("openclash", sid, "order", tostring(order))
-			else
-				local max_order = -1
-				uci:foreach("openclash", "config_overwrite", function(s)
-					local o = tonumber(s.order)
-					if o and o > max_order then max_order = o end
-				end)
-				uci:set("openclash", sid, "order", tostring(max_order + 1))
-			end
+		if read_error then return false end
+		local sid = section and section[".name"] or uci:add("openclash", "config_overwrite")
+		if not sid then return false end
+		local changes = {name = filename, type = "file", url = "", param = param, desc = desc}
+		if enable ~= nil or not (section and section.enable) then changes.enable = enable or "0" end
+		if order ~= nil or not section then changes.order = tostring(tonumber(order) or max_order + 1) end
+		if not uci:tset("openclash", sid, changes) then return false end
+		if #config_values > 0 then
+			if not uci:set_list("openclash", sid, "config", config_values) then return false end
+		elseif section and section.config and not uci:delete("openclash", sid, "config") then
+			return false
 		end
-
-		uci:commit("openclash")
-
-		HTTP.write_json({
-			status = "success",
-			message = "Overwrite file uploaded successfully",
-			filename = filename,
-			file_path = target_path,
-			file_size = file_size,
-			readable_size = fs.filesize(file_size)
-		})
+		return true
+	end)
+	finish(saved)
+	if not saved then
+		HTTP.write_json({status = "error", message = luci.i18n.translate("Failed to save")})
+		return
 	end
+
+	HTTP.write_json({
+		status = "success",
+		message = "Overwrite file uploaded successfully",
+		filename = filename,
+		file_path = overwrite_dir .. filename,
+		file_size = file_size,
+		readable_size = fs.filesize(file_size)
+	})
 end
 
--- Runs one curl download while streaming NDJSON progress lines, so the browser bar follows real bytes.
--- Returns the curl exit code, or nil when the wait ran out.
-local function stream_curl_download(url, tmp_file, max_filesize, emit_progress)
-	local hdr_file = tmp_file .. ".hdr"
-	local rc_file = tmp_file .. ".rc"
-	SYS.call(string.format("rm -f '%s' '%s' '%s'", tmp_file, hdr_file, rc_file))
-	local cmd = string.format(
-		"curl -fsSL --connect-timeout 5 -m 60 --retry 2%s -D '%s' -o '%s' %s >/dev/null 2>&1; echo $? > '%s'",
-		max_filesize and (" --max-filesize " .. tostring(max_filesize)) or "",
-		hdr_file, tmp_file, UTIL.shellquote(url), rc_file
-	)
-	local pid = nixio.fork()
-	if not pid or pid < 0 then
-		return nil
+-- Shipped modules describe themselves in the #!DESC info line, UCI desc is only set by the add dialog
+local function overwrite_module_desc(name, uci_desc)
+	if uci_desc and uci_desc ~= "" then
+		return uci_desc
 	end
-	if pid == 0 then
-		nixio.exec("/bin/sh", "-c", cmd)
+	if not name or name == "" or name:find("[/\\]") or name:find("%.%.") then
+		return ""
 	end
-
-	local total = 0
-	local reported = -1
-	local code = nil
-	local waited = 0
-	while waited < 120 do
-		local stat = fs.stat(tmp_file)
-		local received = (stat and stat.type == "regular" and stat.size) or 0
-		if total == 0 then
-			local header_text = nixio.fs.readfile(hdr_file)
-			for value in (header_text or ""):gmatch("[Cc]ontent%-[Ll]ength:%s*(%d+)") do
-				total = tonumber(value) or total
-			end
-		end
-		if received ~= reported then
-			if emit_progress then
-				write_padded(json.stringify({type = "progress", received = received, total = total}))
-			end
-			reported = received
-		end
-		if nixio.fs.access(rc_file) then
-			local rc_code = tonumber((nixio.fs.readfile(rc_file) or ""):match("%d+"))
-			if rc_code then
-				code = rc_code
-				break
-			end
-		end
-		nixio.nanosleep(0, 250000000)
-		waited = waited + 0.25
+	local file = io.open("/etc/openclash/overwrite/" .. name, "r")
+	if not file then
+		return ""
 	end
-
-	if code == nil then
-		pcall(nixio.kill, pid, nixio.const.SIGTERM)
+	local head = file:read(8192) or ""
+	file:close()
+	local desc = head:match("#![ \t]*[Dd][Ee][Ss][Cc][ \t]*[=:][ \t]*([^\r\n]*)")
+	if not desc then
+		return ""
 	end
-	for _ = 1, 20 do
-		local ok_w, wpid = pcall(nixio.waitpid, pid, "nohang")
-		if ok_w and wpid then break end
-		local ok_k, alive = pcall(nixio.kill, pid, 0)
-		if not (ok_k and alive) then break end
-		nixio.nanosleep(0, 50000000)
-	end
-	SYS.call(string.format("rm -f '%s' '%s'", hdr_file, rc_file))
-	return code
+	return (desc:gsub("[ \t]+$", ""):sub(1, 200))
 end
 
 function action_overwrite_subscribe_info()
@@ -6224,7 +6245,7 @@ function action_overwrite_subscribe_info()
 	local section_name = nil
 	local old_section_name = nil
 
-	if filename and not is_safe_filename(filename) then
+	if (filename and not is_safe_filename(filename)) or (old_filename and old_filename ~= "" and not is_safe_filename(old_filename)) then
 		HTTP.prepare_content("application/json")
 		HTTP.write_json({status = "error", message = "Invalid filename"})
 		return
@@ -6263,8 +6284,11 @@ function action_overwrite_subscribe_info()
 					order = tonumber(s.order) or 0,
 					type = s.type or "file",
 					param = s.param or "",
-					desc = s.desc or "",
+					desc = overwrite_module_desc(s.name, s.desc),
 					official = tonumber(s.official) or 0,
+					dedicated = tonumber(s.dedicated) or 0,
+					extract = tonumber(s.extract) or 0,
+					ua = s.ua or "",
 					enable = tonumber(s.enable) or 0
 				}
 			end
@@ -6300,13 +6324,21 @@ function action_overwrite_subscribe_info()
 		-- a streamed reply already carries progress lines, its result must travel the same channel
 		local function respond_json(payload)
 			if stream_progress then
-				write_padded(json.stringify(payload))
+				stream_line(json.stringify(payload))
 				return
 			end
 			HTTP.prepare_content("application/json")
 			HTTP.write_json(payload)
 		end
 
+		-- set it now: the validation errors below answer on this channel too, and a header
+		-- added after the first progress line would be ignored
+		if stream_progress then
+			HTTP.prepare_content("text/plain; charset=utf-8")
+		end
+
+		local parsed_links = {}
+		local normalized_links_text = ""
 		if typ == "http" then
 			if not url or url == "" then
 				respond_json({
@@ -6315,14 +6347,20 @@ function action_overwrite_subscribe_info()
 				})
 				return
 			end
-			local is_valid_url = false
-			if url:match("^https?://") and not url:find("\n") and not url:find("|") then
-				is_valid_url = true
+			local raw_lines = {}
+			for line in url:gmatch("[^\r\n]+") do
+				local trimmed = line:match("^%s*(.-)%s*$")
+				if trimmed ~= "" then
+					raw_lines[#raw_lines + 1] = trimmed
+				end
 			end
-			if not is_valid_url then
+			normalized_links_text = table.concat(raw_lines, "\n")
+			local invalid_links
+			parsed_links, invalid_links = fs.parse_sub_overwrite_links(normalized_links_text)
+			if #parsed_links == 0 or invalid_links > 0 then
 				respond_json({
 					status = "error",
-					message = "Invalid subscribe URL format, only single HTTP/HTTPS link is supported"
+					message = "Invalid subscription URL format"
 				})
 				return
 			end
@@ -6331,7 +6369,9 @@ function action_overwrite_subscribe_info()
 		-- locate the section to update (rename source or the section with the target name)
 		local target_section = nil
 		local rename_source = nil
-		uci:foreach("openclash", "config_overwrite", function(s)
+		local max_order = -1
+		local _, read_error = uci:foreach("openclash", "config_overwrite", function(s)
+			max_order = math.max(max_order, tonumber(s.order) or -1)
 			if s.name == section_name then
 				target_section = s
 			end
@@ -6340,104 +6380,215 @@ function action_overwrite_subscribe_info()
 			end
 		end)
 
-		local file_path = "/etc/openclash/overwrite/" .. section_name
-		-- only refresh the module body when it is really needed (new url / explicit refresh / missing file)
+		local directory = "/etc/openclash/overwrite"
+		local file_path = directory .. "/" .. section_name
+		local section = rename_source or target_section
+		local existing_url = section and section.url or ""
+		local existing_ua = section and section.ua or ""
+		local existing_extract = section and tonumber(section.extract) == 1
+		local is_dedicated = section and tonumber(section.dedicated) == 1 or false
+		local stored_url = url
+		local stored_extract = nil
+		local stored_ua = nil
+		local renaming = old_section_name and old_section_name ~= "" and old_section_name ~= section_name
+		local old_file = renaming and directory .. "/" .. old_section_name
+		if is_dedicated and renaming then
+			respond_json({status="error", message="Rename File Failed"})
+			return
+		end
+		if read_error then
+			respond_json({status="error", message=luci.i18n.translate("Failed to save")})
+			return
+		end
+		if renaming and ((not rename_source and not fs.isfile(old_file)) or target_section or fs.access(file_path)) then
+			respond_json({status="error", message="Rename File Failed"})
+			return
+		end
+		if not section and #config_values == 0 then
+			respond_json({status="error", message="Config file match cannot be empty"})
+			return
+		end
 		local need_download = false
-		if typ == "http" and url ~= "" then
-			local known_url = ""
-			if target_section and target_section.url then
-				known_url = target_section.url
-			elseif rename_source and rename_source.url then
-				known_url = rename_source.url
-			end
-			if HTTP.formvalue("refresh") == "1" or known_url ~= url or not fs.access(file_path) then
+		local etag_path = nil
+
+		if typ == "http" then
+			etag_path = file_path
+			if HTTP.formvalue("refresh") == "1" or existing_url ~= normalized_links_text or not fs.access(file_path) then
 				need_download = true
 			end
 		end
 
+		local downloaded = false
+		local finish
+		local etag_url, etag
+		nixio.fs.mkdir(directory)
 		if need_download then
-			local tmp_file = "/tmp/openclash_overwrite_download"
+			local default_ua = existing_ua ~= "" and existing_ua or "auto"
+			local on_progress = nil
 			if stream_progress then
-				HTTP.prepare_content("text/plain; charset=utf-8")
+				on_progress = function(received, total)
+					stream_line(json.stringify({type = "progress", received = received, total = total}))
+				end
 			end
-			local ret = stream_curl_download(url, tmp_file, nil, stream_progress)
-			local stat = fs.stat(tmp_file)
-			if ret ~= 0 or not stat or stat.type ~= "regular" or stat.size == 0 then
-				SYS.call("rm -f " .. tmp_file)
-				respond_json({status="error", message="Download failed"})
+			local rc, content, content_type
+			if #parsed_links == 1 then
+				rc, content, content_type, etag_url, etag = fs.fetch_sub_overwrite_content(normalized_links_text, default_ua, section_name, on_progress, etag_path)
+			else
+				rc, content, content_type = fs.fetch_sub_overwrite_content(normalized_links_text, default_ua, section_name, on_progress)
+			end
+			if rc == 6 then
+				need_download = false
+			elseif rc ~= 0 then
+				local message = "Download failed"
+				if rc == 2 then
+					message = "Invalid subscription URL format"
+				elseif rc == 4 or rc == 5 then
+					message = "Invalid overwrite module content"
+				end
+				respond_json({status="error", message=message})
 				return
 			end
-			SYS.call(string.format("mkdir -p /etc/openclash/overwrite && mv -f '%s' '%s' && chmod 644 '%s'", tmp_file, file_path, file_path))
-			if not fs.access(file_path) then
-				respond_json({status="error", message="Failed to save downloaded file"})
-				return
-			end
-		end
-
-		if old_section_name and old_section_name ~= "" and old_section_name ~= section_name then
-			local old_file = "/etc/openclash/overwrite/" .. old_section_name
-			if fs.access(old_file) then
-				if need_download or fs.access(file_path) then
-					fs.unlink(old_file)
+			if need_download then
+				if content_type ~= "config" and content_type ~= "module" and content_type ~= "converted" then
+					respond_json({status="error", message="Invalid overwrite module content"})
+					return
+				end
+				local tmp_file = fs.upload_path(directory)
+				if tmp_file and fs.writefile(tmp_file, content) and fs.chmod(tmp_file, "rw-r--r--") then
+					finish = install_module(tmp_file, file_path)
+				end
+				if not finish then
+					if tmp_file then fs.unlink(tmp_file) end
+					respond_json({status="error", message="Failed to save downloaded file"})
+					return
+				end
+				downloaded = true
+				if content_type == "config" then
+					stored_url = normalized_links_text
+					stored_extract = "1"
+					stored_ua = nil
+				elseif is_dedicated then
+					stored_url = normalized_links_text
+					stored_extract = nil
+					stored_ua = parsed_links[1] and parsed_links[1].ua or nil
+					if (not stored_ua or stored_ua == "") and normalized_links_text == existing_url and existing_ua ~= "" then
+						stored_ua = existing_ua
+					end
+					if stored_ua == "" then stored_ua = nil end
 				else
-					fs.rename(old_file, file_path)
+					stored_url = parsed_links[1] and parsed_links[1].url or url
+					stored_extract = content_type == "converted" and "1" or nil
+					stored_ua = parsed_links[1] and parsed_links[1].ua or nil
+					if (not stored_ua or stored_ua == "") and normalized_links_text == existing_url and existing_ua ~= "" then
+						stored_ua = existing_ua
+					end
+					if stored_ua == "" then stored_ua = nil end
 				end
 			end
 		end
 
-		if not fs.access(file_path) then
-			fs.writefile(file_path, "")
-		end
-		local section = rename_source or target_section
-		local sid = nil
-		if section then
-			sid = section[".name"]
-			if section_name ~= old_section_name and rename_source and rename_source[".name"] == sid then
-				uci:set("openclash", sid, "name", section_name)
-			end
-		else
-			-- never register a module without a config match: it would stay inactive forever
-			if #config_values == 0 then
-				HTTP.prepare_content("application/json")
-				HTTP.write_json({status="error", message="Config file match cannot be empty"})
+		if downloaded then
+			-- the new content is already staged; keep the old file until settings commit
+		elseif old_file then
+			if not fs.rename(old_file, file_path) then
+				respond_json({status="error", message="Rename File Failed"})
 				return
 			end
-			sid = uci:add("openclash", "config_overwrite")
-			uci:set("openclash", sid, "name", section_name)
+			finish = function(saved) if not saved then fs.rename(file_path, old_file) end end
+		else
+			if typ == "http" then
+				if is_dedicated then
+					stored_url = normalized_links_text
+					stored_extract = existing_extract and "1" or nil
+					local line_ua = parsed_links[1] and parsed_links[1].ua or ""
+					if line_ua ~= "" then
+						stored_ua = line_ua
+					elseif existing_ua ~= "" then
+						stored_ua = existing_ua
+					else
+						stored_ua = nil
+					end
+				elseif existing_extract or #parsed_links > 1 then
+					stored_url = normalized_links_text
+					stored_extract = "1"
+					stored_ua = existing_ua ~= "" and existing_ua or nil
+				else
+					stored_url = parsed_links[1] and parsed_links[1].url or url
+					local line_ua = parsed_links[1] and parsed_links[1].ua or ""
+					if line_ua ~= "" then
+						stored_ua = line_ua
+					elseif normalized_links_text == existing_url then
+						stored_ua = existing_ua ~= "" and existing_ua or nil
+					else
+						stored_ua = nil
+					end
+					stored_extract = nil
+				end
+			else
+				stored_url = ""
+				stored_extract = nil
+				stored_ua = nil
+			end
+			if not fs.access(file_path) then
+				if not fs.writefile(file_path, "") then
+					respond_json({status="error", message="Failed to write config file"})
+					return
+				end
+				finish = function(saved) if not saved then fs.unlink(file_path) end end
+			end
 		end
-		uci:set("openclash", sid, "type", typ)
-		uci:set("openclash", sid, "url", url)
-		uci:set("openclash", sid, "update_days", update_days)
-		uci:set("openclash", sid, "update_hour", update_hour)
-		uci:set("openclash", sid, "param", param)
-		-- desc stays untouched when the caller does not send one
-		if desc ~= nil then
-			uci:set("openclash", sid, "desc", desc)
-		end
-		if #config_values > 0 then
-			uci:delete("openclash", sid, "config")
-			uci:set_list("openclash", sid, "config", config_values)
-		end
-		local order_num = tonumber(order)
-		if order_num == nil then
-			order_num = section and tonumber(section.order) or nil
-		end
-		if order_num == nil then
-			local max_order = -1
-			uci:foreach("openclash", "config_overwrite", function(s)
-				local o = tonumber(s.order)
-				if o and o > max_order then max_order = o end
-			end)
-			order_num = max_order + 1
-		end
-		uci:set("openclash", sid, "order", tostring(order_num))
-		local enable_num = tonumber(enable)
-		if enable_num == nil then
-			enable_num = section and tonumber(section.enable) or 0
-		end
-		uci:set("openclash", sid, "enable", tostring(enable_num == 1 and 1 or 0))
-		uci:commit("openclash")
 
+		local saved = fs.commit_config_change(uci, function()
+			local order_num = tonumber(order) or (section and tonumber(section.order)) or max_order + 1
+			local enable_num = tonumber(enable) or (section and tonumber(section.enable)) or 0
+			local sid = section and section[".name"]
+			if not sid then
+				sid = uci:add("openclash", "config_overwrite")
+				if not sid then return false end
+				uci:set("openclash", sid, "name", section_name)
+				uci:delete("openclash", sid, "dedicated")
+			end
+			if not uci:tset("openclash", sid, {
+				name = section_name, type = typ, update_days = update_days, update_hour = update_hour,
+				param = param, order = tostring(order_num), enable = enable_num == 1 and "1" or "0"
+			}) then return false end
+			if desc ~= nil then uci:set("openclash", sid, "desc", desc) end
+			if typ == "http" then
+				uci:set("openclash", sid, "url", stored_url or "")
+				if stored_extract then
+					uci:set("openclash", sid, "extract", stored_extract)
+				else
+					uci:delete("openclash", sid, "extract")
+				end
+				if stored_ua and stored_ua ~= "" then
+					uci:set("openclash", sid, "ua", stored_ua)
+				else
+					uci:delete("openclash", sid, "ua")
+				end
+			else
+				uci:set("openclash", sid, "url", "")
+				uci:delete("openclash", sid, "extract")
+				uci:delete("openclash", sid, "ua")
+			end
+			if #config_values > 0 then
+				uci:delete("openclash", sid, "config")
+				if not uci:set_list("openclash", sid, "config", config_values) then return false end
+			end
+			return true
+		end)
+		if finish then finish(saved) end
+		if not saved then
+			respond_json({status="error", message=luci.i18n.translate("Failed to save")})
+			return
+		end
+		if etag_url and etag and etag ~= "" then
+			SYS.call(string.format(
+				"sh /usr/share/openclash/openclash_sub_overwrite.sh save-etag %s %s %s >/dev/null 2>&1",
+				UTIL.shellquote(etag_url), UTIL.shellquote(etag), UTIL.shellquote(file_path)
+			))
+		end
+		if downloaded and old_file then fs.unlink(old_file) end
+		SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 		respond_json({status="success"})
 		return
 	else
@@ -6445,42 +6596,37 @@ function action_overwrite_subscribe_info()
 	end
 end
 
--- Reads the head of a remote module file so the add dialog can prefill its fields from the #! markers.
+-- Reads and classifies remote module content so the add dialog can prefill its fields.
 function action_overwrite_module_preview()
 	local url = HTTP.formvalue("url") or ""
+	local parsed_links, invalid_links = fs.parse_sub_overwrite_links(url)
 
-	if not url:match("^https?://") or url:find("%s") or url:find("|") then
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({status = "error", message = "Invalid subscribe URL format, only single HTTP/HTTPS link is supported"})
+	HTTP.prepare_content("text/plain; charset=utf-8")
+	if #parsed_links == 0 or invalid_links > 0 then
+		stream_line(json.stringify({type = "result", status = "error", message = "Invalid subscription URL format"}))
 		return
 	end
 
-	HTTP.prepare_content("text/plain; charset=utf-8")
-	local tmp_file = "/tmp/openclash_overwrite_preview"
-	local ret = stream_curl_download(url, tmp_file, 524288, true)
-	local stat = fs.stat(tmp_file)
-	if ret ~= 0 or not stat or stat.type ~= "regular" or stat.size == 0 then
-		SYS.call("rm -f " .. tmp_file)
-		write_padded(json.stringify({type = "result", status = "error", message = "Download failed"}))
+	local on_progress = function(received, total)
+		stream_line(json.stringify({type = "progress", received = received, total = total}))
+	end
+	local rc, content, content_type = fs.fetch_sub_overwrite_content(url, "auto", "", on_progress)
+	if rc ~= 0 then
+		local message = "Download failed"
+		if rc == 2 then
+			message = "Invalid subscription URL format"
+		elseif rc == 4 or rc == 5 then
+			message = "Invalid overwrite module content"
+		end
+		stream_line(json.stringify({type = "result", status = "error", message = message}))
 		return
 	end
 
 	-- only the head is needed: the markers live at the top of the file
-	local f = io.open(tmp_file, "r")
-	local head = f and f:read(131072) or nil
-	if f then
-		f:close()
-	end
-	SYS.call("rm -f " .. tmp_file)
-
-	if not head then
-		write_padded(json.stringify({type = "result", status = "error", message = "Failed to read the downloaded file"}))
-		return
-	end
-
+	local head = (content or ""):sub(1, 131072)
 	-- raw control bytes would break the JSON response; whitespace stays intact
 	head = head:gsub("[%z\1-\8\11\12\14-\31\127]", "")
-	write_padded(json.stringify({type = "result", status = "success", content = head}))
+	stream_line(json.stringify({type = "result", status = "success", content = head, content_type = content_type}))
 end
 
 function action_overwrite_file_list()
@@ -6570,6 +6716,95 @@ function delete_overwrite_file()
 	HTTP.write_json({status="success"})
 end
 
+-- Copies a module file and the UCI info that makes it run; the copy starts disabled
+-- with the next order so the original keeps its place in the pipeline.
+function duplicate_overwrite_module()
+	local overwrite_dir = "/etc/openclash/overwrite/"
+	local filename = HTTP.formvalue("filename")
+	local new_name = HTTP.formvalue("new_name")
+	local next_order = 0
+	local source_section = nil
+	local target_exists = false
+
+	local function fail(message)
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({status="error", message=message})
+	end
+
+	if not filename or filename == "" or not new_name or new_name == "" then
+		fail("Missing filename")
+		return
+	end
+	if not is_safe_filename(filename) or not is_safe_filename(new_name) then
+		fail("Invalid filename")
+		return
+	end
+
+	local src_path = overwrite_dir .. filename
+	local dst_path = overwrite_dir .. new_name
+	if not fs.access(src_path) then
+		fail("Module file not found")
+		return
+	end
+
+	uci:foreach("openclash", "config_overwrite", function(s)
+		local order = tonumber(s.order)
+		if order and order > next_order then
+			next_order = order
+		end
+		if s.name == filename then
+			source_section = s
+		elseif s.name == new_name then
+			target_exists = true
+		end
+	end)
+
+	if target_exists or fs.access(dst_path) then
+		fail("Target module already exists")
+		return
+	end
+	if not fs.copy(src_path, dst_path) then
+		fail("Failed to copy module file")
+		return
+	end
+
+	local config_values = {}
+	local source_config = source_section and source_section.config or nil
+	if type(source_config) == "table" then
+		for _, item in ipairs(source_config) do
+			if item and item ~= "" then
+				table.insert(config_values, tostring(item))
+			end
+		end
+	elseif type(source_config) == "string" and source_config ~= "" then
+		table.insert(config_values, source_config)
+	end
+	if #config_values == 0 then
+		config_values = {"all"}
+	end
+
+	local sid = uci:add("openclash", "config_overwrite")
+	uci:set("openclash", sid, "name", new_name)
+	uci:set("openclash", sid, "type", "file")
+	uci:set("openclash", sid, "url", "")
+	uci:set("openclash", sid, "enable", "0")
+	uci:set("openclash", sid, "order", tostring(next_order + 1))
+	uci:delete("openclash", sid, "dedicated")
+	uci:set_list("openclash", sid, "config", config_values)
+	if source_section then
+		if source_section.param and source_section.param ~= "" then
+			uci:set("openclash", sid, "param", source_section.param)
+		end
+		if source_section.desc and source_section.desc ~= "" then
+			uci:set("openclash", sid, "desc", source_section.desc)
+		end
+	end
+	uci:commit("openclash")
+
+	HTTP.prepare_content("application/json")
+	HTTP.write_json({status="success", filename=new_name, file_path=dst_path})
+end
+
 function action_get_subscribe_data()
 	local filename = HTTP.formvalue("filename")
 	if not filename then
@@ -6578,10 +6813,9 @@ function action_get_subscribe_data()
 	end
 
 	local data = {}
-	-- the config list passes the file name; subscription entries are keyed by the bare config name
-	local base = filename:gsub("%.ya?ml$", "")
+	local config_file = HTTP.formvalue("config_file")
 	uci:foreach("openclash", "config_subscribe", function(s)
-		if s.name == filename or s.name == base then
+		if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 			data = s
 			-- UCI list fields: convert to newline-separated strings for frontend
 			local sid = s['.name']
@@ -6607,18 +6841,16 @@ function action_get_subscribe_data()
 		end
 	end)
 
-	uci:foreach("openclash", "config_age_secret", function(a)
-		if (a.name == filename or a.name == base) and (not a.hidden or a.hidden ~= "true") then
-			if a.secret then data.config_age_secret = a.secret end
-			if a.public then data.config_age_public = a.public end
-			if a.algo then data.config_age_algo = a.algo end
-			return false
-		end
-		if (a.name == filename or a.name == base) and a.hidden and a.hidden == "true" then
-			data.config_age_hidden = true
-			return false
-		end
-	end)
+	local keys, err = fs.get_age_keys(filename, uci, config_file)
+	if err then
+		HTTP.status(500, "Failed to read config")
+		return
+	end
+	data.config_file = config_file
+	data.config_age_hidden = keys.hidden
+	data.config_age_secret = keys.secret
+	data.config_age_public = keys.public
+	data.config_age_algo = keys.algo
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json(data)
@@ -6631,7 +6863,7 @@ function action_get_subscribe_info_data()
 		return
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json(get_sub_url(filename))
+	HTTP.write_json(get_sub_url(filename, HTTP.formvalue("config_file")))
 end
 
 function action_subconverter_version()
@@ -6684,7 +6916,7 @@ function action_cal_age_public_key()
 		HTTP.write_json({status = "error", message = "Secret key is required"})
 		return
 	end
-	local cmd = string.format("%s age convert %s", meta_core_path, secret)
+	local cmd = string.format("%s age convert %s", meta_core_path, UTIL.shellquote(secret))
 	local out = SYS.exec(cmd .. " 2>/dev/null")
 	HTTP.prepare_content("application/json")
 	if out and out:match("^age") then
@@ -6696,92 +6928,39 @@ end
 
 function action_add_age_config()
 	local name = HTTP.formvalue("name")
-	local age_secret = HTTP.formvalue("age_secret") or ""
-	local age_public = HTTP.formvalue("age_public") or ""
-	local age_algo = HTTP.formvalue("age_algo") or ""
-	local age_section_id, age_section_hidden, age_section_secret
-
+	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	HTTP.prepare_content("application/json")
-
-	if not name or name == "" then
-		HTTP.write_json({status = "error", message = "Missing name parameter"})
+	if not is_safe_filename(name) then
+		HTTP.write_json({status = "error", message = "Invalid filename"})
 		return
 	end
-
-	uci:foreach("openclash", "config_age_secret", function(s)
-		if s.name == name then
-			age_section_id = s['.name']
-			age_section_hidden = s.hidden and s.hidden == "true"
-			age_section_secret = s.secret
-			return false
+	local proposed, err = requested_age_keys()
+	local create = HTTP.formvalue("create") == "1"
+	local function save()
+		if not create then
+			local path = HTTP.formvalue("config_file")
+			if path and fs.age_config_name(path) ~= name then return false end
+			local current, read_error = fs.get_age_keys(name, uci, path)
+			if read_error or current.hidden then return false end
+			return fs.change_age_keys(uci, name, proposed, current)
 		end
-	end)
-
-	if age_section_hidden then
-		HTTP.write_json({status = "error", message = "Cannot modify hidden age configuration"})
+		if not proposed then return false end
+		local target = "/etc/openclash/config/" .. name
+		local alias = fs.age_config_name(name)
+		local current, read_error = fs.get_age_keys(alias, uci, name)
+		if read_error or current.hidden or current.section or not create_new_file(target) then return false end
+		local ok, saved = pcall(fs.change_age_keys, uci, alias, proposed, current, target)
+		if ok and saved then return true end
+		fs.unlink(target)
+		return false
+	end
+	if err or not fs.with_config_lock(save) then
+		HTTP.write_json({status = "error", message = "Failed to save"})
 		return
 	end
-
-	if not age_section_id and age_secret ~= "" then
-		age_section_id = uci:add("openclash", "config_age_secret")
-		if age_section_id then
-			uci:set("openclash", age_section_id, "name", name)
-		end
+	if sub_overwrite_url ~= "" then
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "auto")
 	end
-
-	if age_section_id then
-		if (age_secret == "") then
-			-- Before removing the age keys, decrypt the config file if it is
-			-- age-encrypted so it stays readable after the keys are gone.
-			if age_section_secret and age_section_secret ~= "" then
-				local config_paths = {
-					"/etc/openclash/config/" .. name .. ".yaml",
-					"/etc/openclash/" .. name .. ".yaml",
-				}
-				for _, config_path in ipairs(config_paths) do
-					if fs.access(config_path) then
-						local fp = io.open(config_path, "rb")
-						if fp then
-							local content = fp:read("*a")
-							fp:close()
-							if content and content:find("BEGIN AGE ENCRYPTED FILE", 1, true) then
-								local plain = fs.age_decrypt(age_section_secret, content)
-								if plain and plain ~= "" then
-									local fo = io.open(config_path, "wb")
-									if fo then
-										fo:write(plain)
-										fo:close()
-									end
-								else
-									HTTP.write_json({status = "error", message = "Failed to decrypt config file, age config cannot be removed"})
-									return
-								end
-							end
-						end
-					end
-				end
-			end
-			uci:delete("openclash", age_section_id)
-		else
-			if age_secret and age_secret ~= "" then
-				uci:set("openclash", age_section_id, "secret", age_secret)
-			else
-				uci:delete("openclash", age_section_id, "secret")
-			end
-			if age_public and age_public ~= "" then
-				uci:set("openclash", age_section_id, "public", age_public)
-			else
-				uci:delete("openclash", age_section_id, "public")
-			end
-			if age_algo and age_algo ~= "" then
-				uci:set("openclash", age_section_id, "algo", age_algo)
-			else
-				uci:delete("openclash", age_section_id, "algo")
-			end
-		end
-		uci:commit("openclash")
-	end
-
 	HTTP.write_json({status = "success"})
 end
 
@@ -6868,126 +7047,359 @@ local function oix_valid_token(token)
 	return type(token) == "string" and #token >= 32 and #token <= 128 and token:match("^[0-9a-f]+$") ~= nil
 end
 
-local function oix_quote(value)
-	return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
-end
+local oix_quote = UTIL.shellquote
 
 local function oix_progress(stage, text)
-	write_padded('{"stage":"' .. stage .. '","text":"' .. luci.i18n.translate(text) .. '"}')
+	stream_line(json.stringify({stage = stage, text = luci.i18n.translate(text)}))
 end
 
-local function oix_api(path, token, payload, timeout, with_ua)
-	local cmd = string.format("curl -sL -m %d --retry 2 -H 'Content-Type: application/json'", timeout or 20)
-	if with_ua then
-		cmd = cmd .. " -H 'User-Agent: OpenClash for oixCloud'"
+local OIX_CORE_MISSING = "The oixCloud core is not installed or too old; install it from the Core settings and try again"
+
+-- subscription entries of the account carry this in place of an address
+local OIX_MANAGED_ADDRESS = "oixcloud://managed"
+
+local function oix_core_ready()
+	local version = coremetacv()
+	return version ~= "0" and string.match(version, "oix") ~= nil
+		and SYS.call(oix_quote(meta_core_path) .. " oix managed-config --check >/dev/null 2>&1") == 0
+end
+
+-- The overview card polls oix_info every minute, so the capability is answered
+-- by one core run and kept until the core file is replaced.
+local function oix_team_supported()
+	local st = nixio.fs.stat(meta_core_path)
+	local key = st and (tostring(st.mtime) .. "-" .. tostring(st.size)) or ""
+	local supported = fs.cached_value("oix_team_cache", key, function()
+		local version = coremetacv()
+		if version == "0" or not string.match(version, "oix") then return "0" end
+		return SYS.call(oix_quote(meta_core_path) .. " oix team --check >/dev/null 2>&1") == 0 and "1" or "0"
+	end)
+	return supported == "1"
+end
+
+local OIX_INSTALL_COMMAND = "OIX_INSTALL_ONLY=1 /usr/share/openclash/openclash_core.sh Oix >/dev/null 2>&1"
+local OIX_INSTALL_STAMP = "/tmp/oix_core_install_tried"
+
+-- Everything that talks to the panel runs through the core, so it comes first.
+-- A background read never waits for it, and starts one install per ten minutes.
+local function oix_ensure_core(report, background)
+	if oix_core_ready() then return true end
+	if background then
+		if os.time() - (fs.mtime(OIX_INSTALL_STAMP) or 0) >= 600 then
+			fs.writefile(OIX_INSTALL_STAMP, "")
+			SYS.call(OIX_INSTALL_COMMAND .. " &")
+		end
+		return nil, OIX_CORE_MISSING
 	end
-	if token then
-		cmd = cmd .. " -H 'Authorization: Bearer " .. token .. "'"
-	end
-	if payload then
-		cmd = cmd .. " -d " .. oix_quote(payload)
-	end
-	local out = SYS.exec(cmd .. " -X POST https://oix-api.dler.io/api/v1/" .. path)
-	if not out or out == "" then return nil end
-	local ok, res = pcall(json.parse, out)
-	if ok and type(res) == "table" then return res end
-	return nil
+	if report then oix_progress("downloading_core", "Installing oixCloud core and restarting...") end
+	SYS.call(OIX_INSTALL_COMMAND)
+	if oix_core_ready() then return true end
+	return nil, OIX_CORE_MISSING
+end
+
+local function oix_cli_error(reply, fallback)
+	if not reply then return OIX_CORE_MISSING end
+	return reply.error or fallback
 end
 
 local function oix_account_token(token)
 	if not oix_valid_token(token) then return nil, "invalid token" end
-	local info = oix_api("information", token)
-	if not info or info.ret ~= 200 or type(info.data) ~= "table" then return nil, "login failed" end
-	if type(info.data.token_client) == "string" and info.data.token_client ~= "" and info.data.token_client ~= "openclash" then
-		local rebound = oix_api("token/rebind", token)
-		if rebound and rebound.ret == 200 and type(rebound.data) == "table"
-			and rebound.data.token_client == "openclash" and oix_valid_token(rebound.data.token) then
-			return rebound.data.token
-		end
-		return nil, "Unable to select the OpenClash account"
+	local reply = fs.oix_cli("account", {token = token, token_login = true})
+	if not reply or reply.error or not oix_valid_token(reply.token) then
+		return nil, oix_cli_error(reply, "login failed")
 	end
-	return token
+	return reply.token
 end
 
-local function oix_core_api(method, path, timeout)
-	local cmd = string.format("curl -s -m %d --noproxy '*' -o - -w '\\n%%{http_code}' -H 'Content-Type: application/json'", timeout or 5)
+local OIX_GOOGLE_FLOW = "/tmp/oix_google_login"
+
+local oix_with_google_flow = fs.oix_with_session_lock
+
+local function oix_write_private(path, value)
+	local data = json.stringify(value)
+	if fs.access(path) and not fs.unlink(path) then return false end
+	local file = nixio.open(path, nixio.open_flags("wronly", "creat", "excl"), "600")
+	if not file then return false end
+	local written = file:write(data)
+	if file:close() and written == #data then return true end
+	fs.unlink(path)
+	return false
+end
+
+local function oix_begin_login(code, state)
+	return oix_with_google_flow(function()
+		local verifier
+		if code and code ~= "" then
+			local flow = json.parse(fs.readfile(OIX_GOOGLE_FLOW) or "")
+			if type(flow) ~= "table" or type(state) ~= "string" or flow.state ~= state then
+				return {error = "Google sign-in expired or could not be verified, please try again"}
+			end
+			if type(flow.verifier) ~= "string" or (tonumber(flow.expires) or 0) <= os.time()
+				or type(code) ~= "string" or #code ~= 64 or code:find("[^0-9a-f]") then
+				fs.unlink(OIX_GOOGLE_FLOW)
+				return {error = "Google sign-in expired or could not be verified, please try again"}
+			end
+			verifier = flow.verifier
+		end
+		local id = SYS.uniqueid(16)
+		if not id or id == "" or not oix_write_private(OIX_GOOGLE_FLOW, {attempt = id}) then return nil end
+		uci:load("openclash")
+		return {id = id, previous = uci:get("openclash", "config", "oix_token"), verifier = verifier}
+	end)
+end
+
+local function oix_b64url(bytes)
+	return (nixio.bin.b64encode(bytes):gsub("=+$", ""):gsub("%+", "-"):gsub("/", "_"))
+end
+
+-- The panel only wants a PKCE pair and a state in the URL, and the browser brings the code back
+-- on its own, so the sign-in can start without a core. The verifier stays on the router; the
+-- challenge is its SHA-256, which reaches the panel as the base64url of the raw digest.
+local function oix_google_pkce()
+	local handle = io.open("/dev/urandom", "rb")
+	if not handle then return nil end
+	local random = handle:read(64)
+	handle:close()
+	if type(random) ~= "string" or #random ~= 64 then return nil end
+	local verifier = oix_b64url(random:sub(1, 32))
+	local digest = (SYS.exec("printf '%s' " .. UTIL.shellquote(verifier) .. " | sha256sum 2>/dev/null") or ""):match("^(%x+)")
+	if not digest or #digest ~= 64 then return nil end
+	local raw = digest:gsub("%x%x", function(byte) return string.char(tonumber(byte, 16)) end)
+	return oix_b64url(random:sub(33, 64)), verifier, oix_b64url(raw)
+end
+
+local function oix_owns_login(attempt)
+	local flow = json.parse(fs.readfile(OIX_GOOGLE_FLOW) or "")
+	uci:load("openclash")
+	return type(flow) == "table" and flow.attempt == attempt.id
+		and uci:get("openclash", "config", "oix_token") == attempt.previous
+end
+
+local function oix_commit_account(change_session)
+	if not change_session then return uci:commit("openclash") end
+	local list = "/etc/openclash/.oix_dns"
+	local previous = list .. ".previous"
+	local saved = fs.access(list)
+	if saved and not fs.rename(list, previous) then return false end
+	if not uci:commit("openclash") then
+		if saved then fs.rename(previous, list) end
+		return false
+	end
+	fs.unlink(previous)
+	return true
+end
+
+local function oix_clear_account(token, cancel_login)
+	local outcome = oix_with_google_flow(function()
+		uci:load("openclash")
+		if uci:get("openclash", "config", "oix_token") ~= token then return "session_changed" end
+		local removed, failed = {}, false
+		local function remove(section, option, value)
+			if value == nil or failed then return end
+			if not uci:delete("openclash", section, option) then failed = true; return end
+			removed[#removed + 1] = {section, option, value}
+		end
+		local account = uci:get_all("openclash", "config")
+		if not account then return "storage" end
+		for _, option in ipairs({"oix_token", "oix_team_member_id", "oix_email", "oix_passwd", "oix_checkin", "oix_checkin_interval",
+			"oix_checkin_multiple", "oix_params", "oix_default_params", "oix_show_info_page"}) do
+			remove("config", option, account[option])
+		end
+		uci:foreach("openclash", "config_subscribe", function(s)
+			if s.address == OIX_MANAGED_ADDRESS then remove(s[".name"], "address", s.address) end
+		end)
+		if failed or not oix_commit_account(true) then
+			for _, entry in ipairs(removed) do uci:set("openclash", entry[1], entry[2], entry[3]) end
+			return "storage"
+		end
+		if account.oix_team_member_id then fs.oix_stop_managed() end
+		if cancel_login and fs.access(OIX_GOOGLE_FLOW) and not fs.unlink(OIX_GOOGLE_FLOW) then return "storage" end
+		fs.unlink("/tmp/oix_checkin")
+		fs.unlink("/tmp/oix_info")
+		return true
+	end)
+	if outcome == true then return true end
+	return false, outcome or "storage"
+end
+
+-- mirrors the panel, which only returns codes to local addresses; checking here gives a readable error
+local function oix_local_origin(origin)
+	local host, port = tostring(origin or ""):match("^https?://(%[[%x:]+%])(.*)$")
+	if not host then host, port = tostring(origin or ""):match("^https?://([%l%d%.%-]+)(.*)$") end
+	if not host or (port ~= "" and not port:match("^:%d+$")) then return false end
+	if host:sub(1, 1) == "[" then
+		return host == "[::1]" or host:match("^%[f[cd]%x%x:") ~= nil or host:match("^%[fe[89ab]%x:") ~= nil
+	end
+	local a, b = host:match("^(%d+)%.(%d+)%.%d+%.%d+$")
+	if a then
+		a, b = tonumber(a), tonumber(b)
+		return a == 10 or a == 127 or (a == 100 and b >= 64 and b <= 127)
+			or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168)
+	end
+	if not host:match("^%l[%l%d%-]*$") and not host:match("^[%l%d%-%.]+%.%l[%l%d%-]*$") or host:find("..", 1, true) then
+		return false
+	end
+	if not host:find(".", 1, true) then return true end
+	for _, suffix in ipairs({".lan", ".local", ".localhost", ".internal", ".home.arpa"}) do
+		if host:sub(-#suffix) == suffix then return true end
+	end
+	return false
+end
+
+local function oix_google_token(code, verifier)
+	local reply = fs.oix_cli("google", {code = code, code_verifier = verifier})
+	if not reply then
+		return nil, OIX_CORE_MISSING
+	end
+	if reply.error then
+		return nil, oix_cli_error(reply, "Google sign-in expired or could not be verified, please try again")
+	end
+	if not oix_valid_token(reply.token) then
+		return nil, "Google sign-in expired or could not be verified, please try again"
+	end
+	return reply.token, nil, type(reply.account) == "table" and reply.account.suggest_node_filter == true
+end
+
+local function oix_core_get(path, timeout)
+	local cmd = string.format("curl -s -m %d --noproxy '*' -w '\\n%%{http_code}'", timeout or 5)
 	local secret = dase()
 	if secret and secret ~= "" then
 		cmd = cmd .. " -H " .. oix_quote("Authorization: Bearer " .. secret)
 	end
-	cmd = cmd .. " -X " .. method .. " http://127.0.0.1:" .. cn_port() .. path
+	cmd = cmd .. " " .. oix_quote("http://127.0.0.1:" .. cn_port() .. path)
 	local out = SYS.exec(cmd)
 	if not out then return nil end
 	local response, status = out:match("^(.*)\n(%d%d%d)%s*$")
 	return response, tonumber(status)
 end
 
-local function oix_wait_loaded()
-	oix_progress("loading", "Loading managed nodes...")
-	local ready = false
-	for _ = 1, 15 do
-		local _, status = oix_core_api("GET", "/version", 2)
-		if status == 200 then ready = true; break end
+-- A slow start is not a failure: geodata and big rule sets keep the core loading well past the
+-- fifteen seconds the old loop allowed. Wait while the unit or a start job is still alive, tick
+-- the elapsed time into the stream (the caller shows it on the button), and answer "did not
+-- start" only once nothing runs any more or the deadline passes.
+local OIX_WAIT_LOADED = 120
+
+local function oix_core_starting()
+	return is_running() or start_log_op_running()
+end
+
+local function oix_wait_core_start()
+	local started = os.time()
+	local reported = -1
+	while os.time() - started < OIX_WAIT_LOADED do
+		local _, status = oix_core_get("/version", 2)
+		if status == 200 then return true end
+		if not oix_core_starting() then return false end
+		local elapsed = os.time() - started
+		if elapsed - reported >= 2 then
+			reported = elapsed
+			oix_progress("loading", string.format(luci.i18n.translate("Starting the oixCloud core (%d s)"), elapsed))
+		end
 		nixio.nanosleep(1, 0)
 	end
-	if not ready then return nil, "The oixCloud core did not start" end
-	local body, status = oix_core_api("GET", "/providers/proxies/oixCloud", 5)
-	if status ~= 200 then return nil, "Unable to load managed nodes" end
+	return false
+end
+
+-- A sign-in that already succeeded must not turn into "login failed" because the core is
+-- still loading: the caller passes nil, nil, "wait" for both the start timeout and the
+-- node-load timeout so the page can show the signed-in view with a please-wait hint.
+local function oix_wait_loaded()
+	oix_progress("loading", string.format(luci.i18n.translate("Starting the oixCloud core (%d s)"), 0))
+	if not oix_wait_core_start() then return nil, nil, "wait" end
+	oix_progress("loading", "Loading managed nodes...")
+	local body, status
+	local deadline = os.time() + OIX_WAIT_LOADED
+	repeat
+		body, status = oix_core_get("/providers/proxies/oixCloud", 5)
+		if status == 200 then break end
+		if not oix_core_starting() then break end
+		nixio.nanosleep(2, 0)
+	until os.time() >= deadline
+	if status ~= 200 then return nil, nil, "wait" end
 	local ok, provider = pcall(json.parse, body or "")
 	if not ok or type(provider) ~= "table" or type(provider.proxies) ~= "table" or #provider.proxies == 0 then
 		return nil, "No managed nodes were loaded"
 	end
-	local names = {}
+	local names, candidates, selected_node = {}, {}, nil
 	for _, proxy in ipairs(provider.proxies) do
 		if type(proxy) == "table" and type(proxy.name) == "string" then names[proxy.name] = true end
 	end
-	local groups_body, groups_status = oix_core_api("GET", "/proxies", 5)
+	local groups_body, groups_status = oix_core_get("/proxies", 5)
+	local referenced = false
 	if groups_status == 200 then
 		local parsed, groups = pcall(json.parse, groups_body or "")
 		if parsed and type(groups) == "table" and type(groups.proxies) == "table" then
 			for name, group in pairs(groups.proxies) do
 				if name ~= "GLOBAL" and type(group) == "table" and type(group.all) == "table" then
 					for _, member in ipairs(group.all) do
-						if names[member] then return true end
+						if names[member] then referenced = true; break end
 					end
+					if referenced then break end
 				end
+			end
+			-- Check the selected main route's node first when it resolves to this provider.
+			local selected, seen = "Proxy", {}
+			while type(selected) == "string" and not seen[selected] do
+				seen[selected] = true
+				if names[selected] then selected_node = selected; candidates[#candidates + 1] = selected; break end
+				local group = groups.proxies[selected]
+				selected = type(group) == "table" and group.now or nil
 			end
 		end
 	end
-	return nil, "Managed nodes are not referenced by any proxy group"
+	if not referenced then return nil, "Managed nodes are not referenced by any proxy group" end
+	if selected_node then names[selected_node] = nil end
+	for _, proxy in ipairs(provider.proxies) do
+		if type(proxy) == "table" and names[proxy.name] then
+			candidates[#candidates + 1] = proxy.name
+			names[proxy.name] = nil
+			if #candidates == 3 then break end
+		end
+	end
+	oix_progress("checking_connection", "Checking node connectivity...")
+	for _, name in ipairs(candidates) do
+		local path = "/providers/proxies/oixCloud/" .. HTTP.urlencode(name)
+			.. "/healthcheck?timeout=3000&url=" .. HTTP.urlencode("http://cp.cloudflare.com/generate_204") .. "&expected=204"
+		local result, code = oix_core_get(path, 4)
+		local parsed, delay = pcall(json.parse, result or "")
+		if code == 200 and parsed and type(delay) == "table" and type(delay.delay) == "number" and delay.delay > 0 then
+			if selected_node and name ~= selected_node then
+				return true, "Configuration is active and another node is reachable; the selected node did not pass the connectivity check"
+			end
+			return true
+		end
+	end
+	return true, "Configuration is active, but node connectivity checks did not pass; check network diagnostics or select another node"
 end
 
-local function fetch_oix_sub(token)
-	if not oix_valid_token(token) then
-		return nil, "invalid token"
-	end
-	oix_progress("fetching_sub", "Fetching subscription...")
-	local sub_info = oix_api("managed/clash", token, nil, 30)
-	local sub_url = sub_info and sub_info.ret == 200 and sub_info.openclash
-	if type(sub_url) ~= "string" or not sub_url:match("^https://[^/%s]+/") or sub_url:find("[%c]") then
-		return nil, "Unable to fetch managed configuration"
+local function oix_same_plan(token, seat)
+	uci:load("openclash")
+	return uci:get("openclash", "config", "oix_token") == token
+		and (uci:get("openclash", "config", "oix_team_member_id") or "") == seat
+end
+
+local function prepare_oix_sub(token, select_profile, seat, previous)
+	local switching = seat ~= previous
+	if not oix_same_plan(token, previous) then
+		return {error = "Sign-in changed; please retry the subscription update", code = "session_changed"}
 	end
 	oix_progress("downloading_config", "Downloading config...")
 	local temporary = SYS.exec("mktemp /etc/openclash/config/.oixCloud.XXXXXX 2>/dev/null")
 	temporary = temporary and temporary:match("^(/etc/openclash/config/%.oixCloud%.[%w]+)%s*$")
-	if not temporary then
-		return nil, "Unable to save subscription; existing configuration was kept"
-	end
-	local function fail(message, detail)
+	if not temporary then return nil end
+	local function fail(message, code)
 		fs.unlink(temporary)
-		if detail then message = string.format(luci.i18n.translate(message), detail) end
-		return nil, message
+		return {error = message, code = code}
 	end
-	local result = SYS.exec(string.format("curl -fsSL --connect-timeout 10 -m 10 --retry 2 --proto '=https' --proto-redir '=https' --user-agent clash -w '%%{http_code}' -o %s -- %s 2>/dev/null; printf ':%%s' \"$?\"", oix_quote(temporary), oix_quote(sub_url)))
-	local status, code = (result or ""):match("^(%d%d%d):(%d+)$")
-	if status and status ~= "000" and status ~= "200" then
-		return fail("Subscription download failed (HTTP %s); existing configuration was kept", status)
-	end
-	if code == "28" then
+	local reply = fs.oix_cli("managed-config", {token = token, output = temporary, team_member_id = seat})
+	if not reply then
+		return fail(OIX_CORE_MISSING)
+	elseif reply.code == "timeout" then
 		return fail("Subscription download timed out; existing configuration was kept")
-	end
-	if code ~= "0" or status ~= "200" then
-		return fail("Subscription request failed (curl %s); existing configuration was kept", code or "unknown")
+	elseif reply.code == "invalid_config" then
+		return fail("Subscription is not a valid Clash configuration; existing configuration was kept")
+	elseif reply.error then
+		return fail(oix_cli_error(reply, "Subscription update failed; existing configuration was kept"), reply.code)
 	end
 	local validation_result = SYS.exec("ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e 'puts YAML.subscription_status(ARGV[0], ARGV.drop(1))' " .. oix_quote(temporary) .. " oixCloud 'oixCloud - smart' 2>/dev/null; printf ':%s' \"$?\"")
 	local validation, validation_code = (validation_result or ""):match("^%s*([%u_]+)%s*:(%d+)$")
@@ -7001,18 +7413,28 @@ local function fetch_oix_sub(token)
 	elseif validation ~= "OK" then
 		return fail("Subscription validation could not run; check Ruby dependencies. Existing configuration was kept")
 	end
-	local core = coremetacv()
-	if core == "0" or not string.match(core, "oix") then
-		oix_progress("downloading_core", "Installing oixCloud core and restarting...")
-		SYS.call("OIX_INSTALL_ONLY=1 /usr/share/openclash/openclash_core.sh Oix >/dev/null 2>&1")
-		local installed = coremetacv()
-		if installed == "0" or not string.match(installed, "oix") then
-			return fail("Unable to update the oixCloud core")
-		end
-	end
 	local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
-	if SYS.call("OIX_TOKEN=" .. oix_quote(token) .. " OIX_CLIENT=openclash /etc/openclash/clash -t -d /etc/openclash -f " .. oix_quote(temporary) .. " -age-secret-key " .. oix_quote(age_secret) .. " >/dev/null 2>&1") ~= 0 then
+	-- A missing geodata file makes the test download it first and fail on cold boot,
+	-- so the test only runs when the database is present; a timeout only warns.
+	-- uWSGI multi-thread workers can mask SIGALRM/SIGTERM (breaking busybox timeout
+	-- timers), so bound this test with an unblockable SIGKILL watchdog.
+	local test_rc = 0
+	if fs.access("/etc/openclash/Country.mmdb") then
+		local test_cmd = "OIX_TEAM_MEMBER_ID=" .. oix_quote(seat)
+			.. " OIX_TOKEN=" .. oix_quote(token)
+			.. " OIX_CLIENT=openclash " .. oix_quote(meta_core_path)
+			.. " -t -d /etc/openclash -f " .. oix_quote(temporary)
+			.. " -age-secret-key " .. oix_quote(age_secret)
+		test_rc = SYS.call("(" .. test_cmd .. " >/dev/null 2>&1 & _oix_pid=$!; ( sleep 30; kill -9 $_oix_pid 2>/dev/null ) & _oix_wd=$!; wait $_oix_pid; _oix_rc=$?; kill -9 $_oix_wd 2>/dev/null; wait $_oix_wd 2>/dev/null; exit $_oix_rc) >/dev/null 2>&1")
+	end
+	if test_rc ~= 0 and test_rc ~= 124 and test_rc ~= 137 and test_rc ~= 143 then
 		return fail("Subscription failed core validation; existing configuration was kept")
+	end
+	if test_rc ~= 0 then
+		fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
+	end
+	if not oix_same_plan(token, previous) then
+		return fail("Sign-in changed; please retry the subscription update", "session_changed")
 	end
 	local config_file = "/etc/openclash/config/oixCloud.yaml"
 	local legacy_file = "/etc/openclash/config/oixCloud - smart.yaml"
@@ -7020,169 +7442,452 @@ local function fetch_oix_sub(token)
 		return fail("Unable to save subscription; existing configuration was kept")
 	end
 	fs.chmod(config_file, "rw-r--r--")
-	uci:set("openclash", "config", "oix_token", token)
-	local current_config = uci:get("openclash", "config", "config_path")
-	if not current_config or current_config == "" or current_config == legacy_file then
-		uci:set("openclash", "config", "config_path", config_file)
+	local storage_warning = "Configuration was saved, but settings could not be saved; check router storage and try again"
+	if not fs.migrate_config(uci, legacy_file, config_file, select_profile)
+		or (select_profile and not uci:set("openclash", "config", "enable", "1")) then
+		return {warning = storage_warning}
 	end
-	uci:commit("openclash")
-	local managed_sids = {}
-	uci:foreach("openclash", "config_subscribe", function(s)
-		if s.name == "oixCloud - smart" then managed_sids[s['.name']] = true end
-	end)
-	fs.config_refs("oixCloud - smart.yaml", "oixCloud.yaml")
-	uci:load("openclash")
 	local sid, duplicates = nil, {}
-	uci:foreach("openclash", "config_subscribe", function(s)
-		-- adopt only sections renamed from the legacy name or still pointing at the managed URL
-		if s.name == "oixCloud" and (managed_sids[s['.name']] or s.address == nil or s.address == "" or s.address == sub_url) then
+	local _, read_error = uci:foreach("openclash", "config_subscribe", function(s)
+		if s.name == "oixCloud" then
 			if not sid then sid = s['.name'] else duplicates[#duplicates + 1] = s['.name'] end
 		end
 	end)
+	if read_error then return {warning = storage_warning} end
 	sid = sid or uci:add("openclash", "config_subscribe")
-	uci:set("openclash", sid, "name", "oixCloud")
-	uci:set("openclash", sid, "address", sub_url)
-	for _, duplicate in ipairs(duplicates) do uci:delete("openclash", duplicate) end
-	uci:foreach("openclash", "overwrite", function(s)
-		local paths, changed = s.config, false
-		if type(paths) == "string" then paths = {paths} end
-		if type(paths) == "table" then
-			for i, path in ipairs(paths) do
-				if path == legacy_file then paths[i] = config_file; changed = true end
-			end
-			if changed then uci:set("openclash", s['.name'], "config", paths) end
+	if not sid or not uci:set("openclash", sid, "name", "oixCloud")
+		or not uci:set("openclash", sid, "address", OIX_MANAGED_ADDRESS) then
+		return {warning = storage_warning}
+	end
+	for _, duplicate in ipairs(duplicates) do
+		if not uci:delete("openclash", duplicate) then return {warning = storage_warning} end
+	end
+	if switching then
+		if seat == "" then
+			if not uci:delete("openclash", "config", "oix_team_member_id") then return {warning = storage_warning} end
+		elseif not uci:set("openclash", "config", "oix_team_member_id", seat) then
+			return {warning = storage_warning}
 		end
-	end)
-	uci:commit("openclash")
+	end
+	if not oix_commit_account(switching) then
+		if switching then uci:revert("openclash", "config", "oix_team_member_id") end
+		return {warning = storage_warning}
+	end
+	if switching then fs.unlink("/tmp/oix_info") end
 	fs.unlink(legacy_file)
+	fs.rename_config_history(legacy_file, config_file)
+	if not select_profile then
+		if uci:get("openclash", "config", "config_path") ~= config_file
+			or uci:get("openclash", "config", "enable") ~= "1" or not is_running() then
+			return {warning = "Subscription was saved; the active configuration was kept"}
+		end
+	end
+	return {activate = true}
+end
+
+local function fetch_oix_sub(token, select_profile, requested)
+	if not oix_valid_token(token) then return nil, "invalid token" end
+	local previous = fs.uci_get_config("config", "oix_team_member_id") or ""
+	local seat = requested or previous
+	-- The signed request itself changes this device's DNS grant. Serialize it
+	-- with login, subscription updates and plan selection, not just the rename.
+	local saved = oix_with_google_flow(function()
+		local result = prepare_oix_sub(token, select_profile, seat, previous)
+		if result and result.code ~= "session_changed" then
+			if result.code == "team_unavailable" then
+				fs.unlink("/tmp/oix_info")
+				if seat == previous then fs.oix_stop_managed() end
+			elseif seat ~= previous and not result.activate and seat ~= "" then
+				-- A verified answer may already have changed the DNS grant.
+				fs.oix_stop_managed()
+			end
+		end
+		return result
+	end)
+	if not saved then return nil, "Unable to save subscription; existing configuration was kept" end
+	if saved.error then return nil, saved.error, saved.code end
+	if not saved.activate then return true, saved.warning end
+	-- The commit above writes the cursor's whole view of the config, so an enable=0 read before
+	-- another page toggled it lands in the file and the restart below answers "now disabled".
+	uci:load("openclash")
+	if uci:get("openclash", "config", "enable") ~= "1" then
+		uci:set("openclash", "config", "enable", "1")
+		if not uci:commit("openclash") then return true, "Configuration was saved, but OpenClash could not start" end
+	end
 	oix_progress("restarting", "Restarting...")
-	SYS.exec("/etc/init.d/openclash restart >/dev/null 2>&1")
-	return oix_wait_loaded()
+	if SYS.call("/etc/init.d/openclash restart >/dev/null 2>&1") ~= 0 then
+		return true, "Configuration was saved, but OpenClash could not start"
+	end
+	local loaded, warning, waiting = oix_wait_loaded()
+	if not loaded then
+		if waiting then
+			return true, "Signed in; the oixCloud core is still starting, please wait", "waiting"
+		end
+		return true, string.format(luci.i18n.translate("Configuration was saved, but activation failed: %s"), luci.i18n.translate(warning))
+	end
+	return true, warning
 end
 
 function oix_login()
 	HTTP.prepare_content("text/plain; charset=utf-8")
 	HTTP.header("Cache-Control", "no-store")
 	local token, err
+	local suggest_node_filter = false
+	local google_code = HTTP.formvalue("google_code")
 	local input_token = HTTP.formvalue("token")
 	local email = HTTP.formvalue("email")
 	local passwd = HTTP.formvalue("passwd")
-	if input_token and input_token ~= "" then
-		write_padded('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+	local refresh = HTTP.formvalue("refresh") == "1"
+	local attempt
+	if not refresh then
+		if (not google_code or google_code == "") and (not input_token or input_token == "")
+			and (not email or email == "" or not passwd or passwd == "") then
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate("email or passwd is wrong")) .. '}')
+			return
+		end
+		attempt = oix_begin_login(google_code, HTTP.formvalue("google_state"))
+		if not attempt or attempt.error then
+			local message = attempt and attempt.error or "Unable to save sign-in; check router storage and try again"
+			stream_line(json.stringify({stage = "error", result = luci.i18n.translate(message)}))
+			return
+		end
+	end
+	local ready, core_err = oix_ensure_core(true)
+	if not ready then
+		stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(core_err)) .. '}')
+		return
+	end
+	if refresh then
+		token = fs.uci_get_config("config", "oix_token")
+		if not oix_valid_token(token) then
+			stream_line(json.stringify({stage = "error", code = "auth", result = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")}))
+			return
+		end
+	elseif google_code and google_code ~= "" then
+		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+		token, err, suggest_node_filter = oix_google_token(google_code, attempt.verifier)
+		if not token then
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
+			return
+		end
+	elseif input_token and input_token ~= "" then
+		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
 		token, err = oix_account_token(input_token)
 		if not token then
-			write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
 			return
 		end
 	else
-		if not email or email == "" or not passwd or passwd == "" then
-			write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate("email or passwd is wrong")) .. '}')
+		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+		local reply = fs.oix_cli("login", {email = email, password = passwd})
+		if not reply or reply.error or not oix_valid_token(reply.token) then
+			local message = oix_cli_error(reply, "login failed")
+			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(message)) .. '}')
 			return
 		end
-		write_padded('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
-		local info = oix_api("login", nil, json.stringify({email = email, passwd = passwd, token_expire = "365"}), 30, true)
-		if not info or info.ret ~= 200 or type(info.data) ~= "table" or not oix_valid_token(info.data.token) then
-			local message = (info and info.msg) or luci.i18n.translate("login failed")
-			write_padded('{"stage":"error","result":' .. json.stringify(message) .. '}')
-			return
-		end
-		token = info.data.token
+		token = reply.token
+		suggest_node_filter = type(reply.account) == "table" and reply.account.suggest_node_filter == true
 	end
-	local ok, ferr = fetch_oix_sub(token)
-	if ok then
-		write_padded('{"stage":"done","result":200}')
+	-- Authentication succeeds independently of downloading or activating a profile.
+	if not refresh then
+		local saved = oix_with_google_flow(function()
+			if not oix_owns_login(attempt) then return "session_changed" end
+			if not uci:set("openclash", "config", "oix_token", token) then return "storage" end
+			local seat = uci:get("openclash", "config", "oix_team_member_id")
+			local changed = attempt.previous ~= token
+			if (changed and seat and not uci:delete("openclash", "config", "oix_team_member_id"))
+				or not oix_commit_account(changed) then
+				if changed and seat then uci:set("openclash", "config", "oix_team_member_id", seat) end
+				if attempt.previous then
+					uci:set("openclash", "config", "oix_token", attempt.previous)
+				else
+					uci:delete("openclash", "config", "oix_token")
+				end
+				return "storage"
+			end
+			if changed and seat then fs.oix_stop_managed() end
+			fs.unlink(OIX_GOOGLE_FLOW)
+			fs.unlink("/tmp/oix_info")
+			fs.unlink("/tmp/oix_checkin")
+			return true
+		end)
+		if saved ~= true then
+			local message = saved == "session_changed" and "Sign-in changed; please retry the subscription update"
+				or "Unable to save sign-in; check router storage and try again"
+			stream_line(json.stringify({stage = "error", code = saved or "storage", result = luci.i18n.translate(message)}))
+			return
+		end
+	end
+	local requested = refresh and HTTP.formvalue("connection_plan") or nil
+	if requested == "personal" then
+		requested = ""
+	elseif requested and (type(requested) ~= "string" or not requested:match("^[1-9]%d*$") or tonumber(requested) > 2147483647) then
+		stream_line(json.stringify({stage = "error", result = luci.i18n.translate("Invalid connection plan")}))
+		return
+	end
+	local ok, warning, code = fetch_oix_sub(token, not refresh or requested ~= nil, requested)
+	uci:load("openclash")
+	if uci:get("openclash", "config", "oix_token") ~= token then
+		code = "session_changed"
+	end
+	if code == "auth" then
+		local cleared, why = oix_clear_account(token)
+		if not cleared then code = why end
+	end
+	if code == "session_changed" then warning = "Sign-in changed; please retry the subscription update" end
+	if code == "storage" then warning = "Save failed" end
+	if code == "auth" or code == "session_changed" or code == "storage" then
+		stream_line(json.stringify({stage = "error", code = code, result = luci.i18n.translate(warning)}))
+		return
+	end
+	if not ok then
+		warning = string.format(luci.i18n.translate("Signed in, but subscription update failed: %s"), luci.i18n.translate(warning))
+	elseif warning then
+		warning = luci.i18n.translate(warning)
+	end
+	stream_line(json.stringify({stage = "done", result = 200, suggest_node_filter = suggest_node_filter, waiting = code == "waiting" or nil, warning = warning}))
+end
+
+function oix_google_begin()
+	HTTP.prepare_content("application/json")
+	HTTP.header("Cache-Control", "no-store")
+	local origin = HTTP.formvalue("origin")
+	if not oix_local_origin(origin) then
+		HTTP.write_json({error = luci.i18n.translate("Google sign-in is only available when OpenClash is opened from a local network address")})
+		return
+	end
+	local state, verifier, challenge = oix_google_pkce()
+	local attempt = state and oix_begin_login()
+	if not attempt or not oix_with_google_flow(function()
+		return oix_owns_login(attempt) and oix_write_private(OIX_GOOGLE_FLOW, {state = state, verifier = verifier, expires = os.time() + 600})
+	end) then
+		HTTP.write_json({error = luci.i18n.translate("Unable to start Google sign-in")})
+		return
+	end
+	HTTP.write_json({state = state, url = string.format(
+		"https://oixcloud.com/auth/client/google?client_id=openclash&code_challenge=%s&code_challenge_method=S256&redirect_uri=%s&state=%s",
+		challenge, HTTP.urlencode(origin .. "/luci-static/resources/openclash/oix_google_callback.html"), state)})
+end
+
+-- website pages the plugin links to; the core knows their addresses
+function oix_web_link()
+	HTTP.prepare_content("application/json")
+	HTTP.header("Cache-Control", "no-store")
+	local ready, core_err = oix_ensure_core()
+	if not ready then
+		HTTP.write_json({error = luci.i18n.translate(core_err)})
+		return
+	end
+	local reply = fs.oix_cli("web-link", {page = HTTP.formvalue("page")})
+	if reply and type(reply.url) == "string" and reply.url:match("^https://") then
+		HTTP.write_json({url = reply.url})
 	else
-		write_padded('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(ferr or "login failed")) .. '}')
+		HTTP.write_json({error = luci.i18n.translate(oix_cli_error(reply, "Unable to open the page"))})
 	end
 end
 
 function oix_logout()
+	local warning
 	local token = fs.uci_get_config("config", "oix_token")
 	if oix_valid_token(token) then
-		SYS.call(string.format("curl -sL -m 10 --proto '=https' --proto-redir '=https' -H 'User-Agent: OpenClash for oixCloud' -H 'X-oixCloud-Client: openclash' -H 'Content-Type: application/json' -H 'Authorization: Bearer %s' -X POST https://oix-api.dler.io/api/v1/logout >/dev/null 2>&1", token))
+		local ready, core_err = oix_ensure_core()
+		if ready then
+			fs.oix_cli("logout", {token = token})
+		else
+			warning = luci.i18n.translate(core_err)
+		end
 	end
-	uci:delete("openclash", "config", "oix_token")
-	uci:delete("openclash", "config", "oix_email")
-	uci:delete("openclash", "config", "oix_passwd")
-	uci:delete("openclash", "config", "oix_checkin")
-	uci:delete("openclash", "config", "oix_checkin_interval")
-	uci:delete("openclash", "config", "oix_checkin_multiple")
-	uci:delete("openclash", "config", "oix_params")
-	uci:delete("openclash", "config", "oix_default_params")
-	uci:delete("openclash", "config", "oix_show_info_page")
-	uci:commit("openclash")
-	fs.unlink("/tmp/oix_checkin")
-	fs.unlink("/tmp/oix_info")
+	local cleared, why = oix_clear_account(token, true)
 	HTTP.prepare_content("application/json")
-	HTTP.write_json({result = 200})
+	if not cleared then
+		HTTP.write_json({code = why, result = luci.i18n.translate("oixCloud Logout Failed")})
+		return
+	end
+	HTTP.write_json({result = 200, warning = warning})
 end
 
-function oix_info()
-	local info, path, get_info
-	local result = "error"
-	local token = fs.uci_get_config("config", "oix_token")
-	path = "/tmp/oix_info"
-	if token and oix_valid_token(token) then
-		get_info = string.format("curl -sL -m 15 -H 'Content-Type: application/json' -H 'Authorization: Bearer %s' -X POST https://oix-api.dler.io/api/v1/information -o %s", token, path)
-		if not fs.access(path) then
-			SYS.exec(get_info)
-		else
-			if fs.readfile(path) == "" or not fs.readfile(path) then
-				SYS.exec(get_info)
-			else
-				if (os.time() - fs.mtime(path) > 900) then
-					SYS.exec(get_info)
+local function oix_team_label(team)
+	local function name(value)
+		if type(value) ~= "string" then return "" end
+		return (value:gsub("%c", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+	end
+	local title, note = name(team.team_name), name(team.name)
+	local parts = {}
+	if title ~= "" then parts[#parts + 1] = title end
+	if note ~= "" and note ~= title then parts[#parts + 1] = note end
+	parts[#parts + 1] = "#" .. tostring(team.team_member_id)
+	local reason = team.status_reason
+	local tr = luci.i18n.translate
+	if team.status == "active" then
+		if reason == "depleted" then parts[#parts + 1] = tr("Shared data exhausted") end
+	elseif reason == "outside" then
+		parts[#parts + 1] = tr("Seat limit exceeded")
+	elseif reason == "expired" then
+		parts[#parts + 1] = tr("Team plan ended")
+	elseif reason == "no_lines" then
+		parts[#parts + 1] = tr("No available routes")
+	else
+		parts[#parts + 1] = team.status == "paused" and tr("Paused") or tr("Unavailable")
+	end
+	return table.concat(parts, " · ")
+end
+
+-- Both the overview and the account page consume this view. The disk cache
+-- stays in the original account format, never the selected team's view.
+local function oix_plan_view(data, seat)
+	data.selected_team_member_id = seat
+	local selected
+	if type(data.teams) == "table" then
+		for _, team in ipairs(data.teams) do
+			if type(team) == "table" then
+				team.display_label = oix_team_label(team)
+				if seat ~= "" and tostring(team.team_member_id) == seat and not selected then
+					data.selected_team_label = team.display_label
+					if team.status == "active" then selected = team end
 				end
 			end
 		end
-		if fs.access(path) then
-			SYS.call("chmod 600 " .. path .. " >/dev/null 2>&1")
+	end
+	if data.team_token == true then
+		data.today_used = type(data.member_usage) == "table" and data.member_usage.today_used or nil
+		return
+	end
+	if seat == "" then return end
+	local pool = selected and selected.pool or {}
+	local usage = selected and selected.member_usage or {}
+	data.plan = selected and selected.plan or luci.i18n.translate("Unavailable")
+	data.plan_time = selected and selected.plan_time or nil
+	data.plan_rank = 0
+	data.traffic, data.used, data.unused = pool.traffic, pool.used, pool.unused
+	data.today_used = usage.today_used
+	return selected ~= nil
+end
+
+local function oix_usage_day(seconds)
+	return math.floor((seconds + 28800) / 86400)
+end
+
+function oix_info()
+	local result, code, message = "error", nil, nil
+	local path = "/tmp/oix_info"
+	local token, seat, info, cached_at
+	local fresh = false
+	local loaded = oix_with_google_flow(function()
+		uci:load("openclash")
+		token = uci:get("openclash", "config", "oix_token")
+		seat = uci:get("openclash", "config", "oix_team_member_id") or ""
+		if oix_valid_token(token) then
+			local cached = fs.readfile(path)
+			info = cached and json.parse(cached)
+			cached_at = info and tonumber(info.usage_updated) or 0
 		end
-		info = fs.readfile(path)
-		if info then
-			info = json.parse(info)
+		return true
+	end)
+	if not loaded then
+		code = "storage"
+	elseif oix_valid_token(token) then
+		local requested = os.time()
+		local day = oix_usage_day(requested)
+		if not info or info.usage_day ~= day or requested < cached_at or cached_at <= 0 or requested - cached_at >= 900 then
+			local reply = oix_ensure_core(false, true) and fs.oix_cli("info", {token = token})
+			if reply and reply.code == "auth" then
+				if oix_clear_account(token) then code, message = "auth", reply.error end
+				info = nil
+			elseif not oix_with_google_flow(function()
+				if not oix_same_plan(token, seat) then return false end
+				if reply and reply.code == "team_unavailable" then
+					fs.unlink(path)
+					info, code, message = nil, reply.code, reply.error
+					return true
+				end
+				if reply and reply.information then
+					fresh = true
+					info = {ret = 200, data = reply.information, usage_day = day, usage_updated = requested}
+				elseif reply and reply.code == "rejected" then
+					info = {msg = reply.error, usage_day = day, usage_updated = requested}
+				else
+					return true
+				end
+				oix_write_private(path, info)
+				return true
+			end) then
+				info = nil
+			end
 		end
 		if info and info.ret == 200 and info.data then
 			result = info.data
-		elseif info and info.msg then
-			fs.writefile(path, json.stringify(info))
-		else
-			fs.unlink(path)
+			local active = oix_plan_view(result, seat)
+			result.usage_day = info.usage_day
+			local now = os.time()
+			local updated = tonumber(info.usage_updated) or 0
+			result.usage_updated = updated
+			result.usage_now = now
+			if info.usage_day ~= oix_usage_day(now) or updated <= 0 or now < updated or now - updated >= 900 then
+				local function clear_usage(t)
+					if type(t) ~= "table" then return end
+					t.today_used, t.used, t.unused, t.member_used, t.month_used = nil, nil, nil, nil, nil
+					t.member_usage = nil
+					if type(t.pool) == "table" then t.pool.used, t.pool.unused = nil, nil end
+				end
+				clear_usage(result)
+				if type(result.teams) == "table" then
+					for _, team in ipairs(result.teams) do clear_usage(team) end
+				end
+			end
+			if fresh and active == false and type(result.teams) == "table" and is_running() then
+				oix_with_google_flow(function()
+					if oix_same_plan(token, seat) then
+						fs.oix_stop_managed()
+					end
+				end)
+			end
+			if seat ~= "" or (type(result.teams) == "table" and #result.teams > 0) then
+				result.team_supported = oix_team_supported()
+			end
 		end
+	else
+		code = "auth"
+		message = "Sign-in token is invalid or expired, please sign in again"
 	end
 	HTTP.prepare_content("application/json")
 	HTTP.header("Cache-Control", "no-store")
-	HTTP.write_json({result = result})
+	HTTP.write_json({result = result, code = code, error = message and luci.i18n.translate(message) or nil})
 end
 
 function oix_checkin()
-	local info, result
+	local info, result, code
 	local path = "/tmp/oix_checkin"
 	local token = fs.uci_get_config("config", "oix_token")
 	local multiple = fs.uci_get_config("config", "oix_checkin_multiple") or 1
-	if token then
-		info = SYS.exec(string.format("curl -sL -m 20 --proto '=https' --proto-redir '=https' -H 'User-Agent: OpenClash for oixCloud' -H 'X-oixCloud-Client: openclash' -H 'Content-Type: application/json' -H 'Authorization: Bearer %s' -d '{\"multiple\":\"%s\"}' -X POST https://oix-api.dler.io/api/v1/checkin", token, multiple))
-		if info then
-			info = json.parse(info)
-		end
-		if info and info.ret == 200 then
+	if oix_valid_token(token) then
+		local ready, core_err = oix_ensure_core(false, true)
+		local reply = ready and fs.oix_cli("checkin", {token = token, multiple = math.floor(tonumber(multiple) or 1)})
+		uci:load("openclash")
+		if uci:get("openclash", "config", "oix_token") ~= token then
+			info = "error"
+		elseif reply and reply.code == "auth" then
+			if oix_clear_account(token) then code = "auth" end
+			info = {msg = reply.error}
+		elseif not ready then
+			info = {msg = luci.i18n.translate(core_err)}
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
+		elseif reply and not reply.error and reply.checkin then
+			info = {ret = 200, data = {checkin = reply.checkin}}
 			fs.unlink("/tmp/oix_info")
-			fs.writefile(path, json.stringify(info))
-			SYS.exec(string.format("echo -e %s [Info] oixCloud Checkin Successful, Result:【%s】 >> /tmp/openclash.log", os.date("%Y-%m-%d %H:%M:%S"), info.data.checkin))
-			result = info
+			fs.writefile(path, "1")
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Successful")
+		elseif reply then
+			info = {msg = oix_cli_error(reply, "oixCloud check-in failed, please try again later")}
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
 		else
-			if info and info.msg then
-				SYS.exec(string.format("echo -e %s [Info] oixCloud Checkin Failed, Result:【%s】 >> /tmp/openclash.log", os.date("%Y-%m-%d %H:%M:%S"), info.msg))
-			else
-				SYS.exec(string.format("echo -e %s [Info] oixCloud Checkin Failed! Please Check And Try Again... >> /tmp/openclash.log",os.date("%Y-%m-%d %H:%M:%S")))
-			end
-			result = info
+			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")
 		end
+		result = info
 	else
 		result = "error"
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json({result = result})
+	HTTP.write_json({result = result, code = code})
 end
 
 -- client access control: device list, per-client stats, access list hot updates, DNS hijack switch
@@ -7344,27 +8049,40 @@ local function clients_neighbors(own_macs)
 	return map, v4_state, v4_mac, v4_dev
 end
 
--- stale neighbours are confirmed by a small batch of parallel pings, rotating across
--- polls; the result is written back into the kernel neighbour state the next poll reads
+-- clients_wireless_online returns associated wireless client MACs as an online lookup.
+local function clients_wireless_online()
+	local online = {}
+	local out = SYS.exec("sh /usr/share/openclash/openclash_client_ac.sh wireless 2>/dev/null")
+	for mac in (out or ""):gmatch("[^\n]+") do
+		mac = mac:lower()
+		if mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then
+			online[mac] = true
+		end
+	end
+	return online
+end
+
+-- stale neighbours are revalidated by triggering kernel neighbour probes in a small
+-- rotating batch; the kernel writes the resulting state back for the next poll
 local function clients_probe_trigger(cache, candidates)
 	local now = os.time()
-	local pinged = type(cache.ping) == "table" and cache.ping or {}
-	cache.ping = pinged
+	local triggered = type(cache.probe_triggered) == "table" and cache.probe_triggered or {}
+	cache.probe_triggered = triggered
 	local todo = {}
 	for _, item in ipairs(candidates) do
-		if item.dev and now - (tonumber(pinged[item.mac]) or 0) >= CLIENTS_PROBE_TTL then
+		if item.dev and now - (tonumber(triggered[item.mac]) or 0) >= CLIENTS_PROBE_TTL then
 			todo[#todo + 1] = item
 		end
 	end
-	for mac, t in pairs(pinged) do
-		if now - (tonumber(t) or 0) > 600 then pinged[mac] = nil end
+	for mac, t in pairs(triggered) do
+		if now - (tonumber(t) or 0) > 600 then triggered[mac] = nil end
 	end
 	if #todo == 0 then return false end
 	local cursor = (tonumber(cache.probe_cursor) or 0) % #todo
 	local args = {}
 	for i = 1, math.min(#todo, CLIENTS_PROBE_MAX) do
 		local item = todo[(cursor + i - 1) % #todo + 1]
-		pinged[item.mac] = now
+		triggered[item.mac] = now
 		args[#args + 1] = UTIL.shellquote(item.dev) .. " " .. UTIL.shellquote(item.ip) .. " " .. UTIL.shellquote(item.mac)
 	end
 	cache.probe_cursor = (cursor + #args) % #todo
@@ -7388,34 +8106,42 @@ local function clients_meta_write(meta)
 	end
 end
 
--- device names come from the LAN's DHCP server: dnsmasq leases, then static host entries,
--- then the addn-hosts files it publishes for the same records
+-- device names and addresses come from the LAN's DHCP server: dnsmasq leases, then
+-- static host entries, then the addn-hosts files it publishes for the same records
 local function clients_device_names()
-	local by_mac, by_ip = {}, {}
+	local by_mac, by_ip, ip_by_mac = {}, {}, {}
 	local data = fs.readfile("/tmp/dhcp.leases")
 	if data then
 		for line in data:gmatch("[^\n]+") do
 			local mac, ip, name = line:match("^%d+ (%S+) (%S+) (%S+)")
-			if mac and mac ~= "*" and ip and ip ~= "*" and name and name ~= "*" then
-				by_mac[mac:lower()] = name
-				by_ip[ip] = name
+			if mac and mac ~= "*" and ip and ip ~= "*" then
+				ip_by_mac[mac:lower()] = ip
+				if name and name ~= "*" then
+					by_mac[mac:lower()] = name
+					by_ip[ip] = name
+				end
 			end
 		end
 	end
 	uci:foreach("dhcp", "host", function(s)
 		local name = s.name
-		if not name or name == "" then return end
+		if name == "" then name = nil end
+		local ip = s.ip and s.ip:match("^%d+%.%d+%.%d+%.%d+$") and s.ip or nil
 		local macs = type(s.mac) == "table" and s.mac or { s.mac }
 		for _, mac in ipairs(macs) do
-			if mac and mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then by_mac[mac:lower()] = name end
+			if mac and mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then
+				mac = mac:lower()
+				if name then by_mac[mac] = name end
+				if ip then ip_by_mac[mac] = ip end
+			end
 		end
-		if s.ip and s.ip:match("^%d+%.%d+%.%d+%.%d+$") then by_ip[s.ip] = name end
+		if name and ip then by_ip[ip] = name end
 	end)
 	local hosts = SYS.exec("cat /tmp/hosts/* 2>/dev/null")
 	for ip, name in (hosts or ""):gmatch("(%d+%.%d+%.%d+%.%d+)%s+([%w%-%._]+)") do
 		if not by_ip[ip] then by_ip[ip] = name end
 	end
-	return by_mac, by_ip
+	return by_mac, by_ip, ip_by_mac
 end
 
 local function clients_list_values(key)
@@ -7495,16 +8221,17 @@ end
 local function clients_need_fix()
 	local en_mode = fs.uci_get_config("config", "en_mode") or ""
 	local redirect_dns = tonumber(fs.uci_get_config("config", "enable_redirect_dns") or "0") or 0
-	return (en_mode:find("fake%-ip") ~= nil) and redirect_dns ~= 2
+	return (en_mode:find("fake%-ip") ~= nil) and redirect_dns == 1
 end
 
 function action_clients_ac()
 	local cache = clients_cache_read()
 	local nets, own, own_macs = clients_local_nets(cache)
 	local ip6_by_mac, v4_state, v4_mac, v4_dev = clients_neighbors(own_macs)
+	local wireless = clients_wireless_online()
 	local ac_mode = clients_ac_mode()
 	local meta = clients_meta_read()
-	local lease_by_mac, lease_by_ip = clients_device_names()
+	local lease_by_mac, lease_by_ip, lease_ip_by_mac = clients_device_names()
 
 	local black_ips = clients_list_values("lan_ac_black_ips")
 	local white_ips = clients_list_values("lan_ac_white_ips")
@@ -7540,6 +8267,7 @@ function action_clients_ac()
 	cache.ip_mac = ip_mac
 	local now = os.time()
 	local candidates = {}
+	local probe_pending = false
 	for ip, mac in pairs(ip_mac) do
 		if now - (tonumber(mac.t) or 0) > 600 then ip_mac[ip] = nil end
 	end
@@ -7551,8 +8279,12 @@ function action_clients_ac()
 		if mac and clients_is_lan_ip(ip, nets, own) then
 			ip_mac[ip] = { mac = mac, t = now }
 			local d = ensure(mac, ip)
-			-- DELAY/PROBE are transitional states, they are confirmed by ping below
-			if state == "STALE" or state == "DELAY" or state == "PROBE" then
+			if wireless[mac] then
+				d.online = true
+				probe[mac] = { t = now, ok = 1 }
+			-- DELAY/PROBE are transitional states, resolved by kernel neighbour probes below
+			elseif state == "STALE" or state == "DELAY" or state == "PROBE" then
+				if state == "PROBE" then probe_pending = true end
 				local p = probe[mac]
 				-- a known-offline device stays offline until a reply is observed
 				if type(p) == "table" and (now - (tonumber(p.t) or 0) < CLIENTS_PROBE_TTL or p.ok == 0) then
@@ -7562,6 +8294,7 @@ function action_clients_ac()
 				end
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
 			elseif state == "FAILED" or state == "INCOMPLETE" then
+				if state == "INCOMPLETE" then probe_pending = true end
 				d.online = false
 				probe[mac] = { t = now, ok = 0 }
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
@@ -7572,20 +8305,39 @@ function action_clients_ac()
 		end
 	end
 
-	local probing = clients_probe_trigger(cache, candidates)
+	for mac in pairs(wireless) do
+		if not own_macs[mac] then
+			local ip = lease_ip_by_mac[mac]
+			if ip and not clients_is_lan_ip(ip, nets, own) then ip = nil end
+			local d = ensure(mac, ip)
+			d.online = true
+			probe[mac] = { t = now, ok = 1 }
+		end
+	end
 
-	-- list entries without a current neighbour stay manageable while offline
+	local probing = clients_probe_trigger(cache, candidates) or probe_pending
+
+	-- list entries without a current neighbour stay manageable while offline; a MAC is
+	-- paired with its leased or last-seen address so one device keeps one row
+	local ip_by_mac = {}
+	for mac, ip in pairs(lease_ip_by_mac) do ip_by_mac[mac] = ip end
+	for ip, m in pairs(ip_mac) do
+		if not ip_by_mac[m.mac] then ip_by_mac[m.mac] = ip end
+	end
+	local function ensure_list_mac(mac)
+		mac = mac:lower()
+		if by_mac[mac] then return end
+		local ip = ip_by_mac[mac]
+		if ip and (by_ip[ip] or not clients_is_lan_ip(ip, nets, own)) then ip = nil end
+		ensure(mac, ip)
+	end
+	for _, mac in ipairs(black_mac_list) do ensure_list_mac(mac) end
+	for _, mac in ipairs(white_mac_list) do ensure_list_mac(mac) end
 	for _, ip in ipairs(black_ips) do
 		if not by_ip[ip] and clients_is_lan_ip(ip, nets, own) then ensure(nil, ip) end
 	end
 	for _, ip in ipairs(white_ips) do
 		if not by_ip[ip] and clients_is_lan_ip(ip, nets, own) then ensure(nil, ip) end
-	end
-	for _, mac in ipairs(black_mac_list) do
-		if not by_mac[mac:lower()] then ensure(mac:lower(), nil) end
-	end
-	for _, mac in ipairs(white_mac_list) do
-		if not by_mac[mac:lower()] then ensure(mac:lower(), nil) end
 	end
 
 	-- IPv6-only devices still belong to the list
@@ -7618,6 +8370,7 @@ function action_clients_ac()
 			hostname = d.hostname or (mac and lease_by_mac[mac]) or (d.ip and lease_by_ip[d.ip]) or nil,
 			name = m and m.name or nil,
 			icon = m and m.icon or nil,
+			pin = m and m.pin or nil,
 			online = d.online or false,
 			dir = dir,
 			listed = in_black or in_white
@@ -7830,6 +8583,7 @@ function action_clients_meta()
 
 	local name = HTTP.formvalue("name")
 	local icon = HTTP.formvalue("icon")
+	local pin = HTTP.formvalue("pin")
 	if icon ~= nil then
 		icon = UTIL.trim(icon)
 		if icon ~= "" and not clients_icon_ok(icon) then
@@ -7846,7 +8600,10 @@ function action_clients_meta()
 	if icon ~= nil then
 		entry.icon = icon ~= "" and icon or nil
 	end
-	if entry.name or entry.icon then
+	if pin ~= nil then
+		entry.pin = (pin == "1") and true or nil
+	end
+	if entry.name or entry.icon or entry.pin then
 		meta[mac] = entry
 	else
 		meta[mac] = nil

@@ -1,0 +1,4 @@
+<%+cbi/valueheader%>
+<textarea class="cbi-input-textarea" style="width: 100%" data-update="change"<%= attr("name", cbid) .. attr("id", cbid) .. ifattr(self.rows, "rows") .. ifattr(self.wrap, "wrap") .. ifattr(self.placeholder, "placeholder") %>><%-=pcdata(self:cfgvalue(section))-%></textarea>
+<script type="text/javascript" src="/cgi-bin/luci/admin/services/openclash/translate_js?f=sub_overwrite_url&v=@OPENCLASH_VERSION@&l=<%=luci.i18n.context.lang%>"></script>
+<%+cbi/valuefooter%>

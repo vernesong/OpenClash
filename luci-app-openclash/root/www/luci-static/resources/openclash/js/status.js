@@ -220,32 +220,9 @@ var ocLang = window.ocLang || '';
             this.cachedXHR(url, params, callback, force);
         },
 
-        clearCache: function(url, params) {
-            var cacheKey = params ? url + JSON.stringify(params) : url;
-            delete this.request_cache[cacheKey];
-            delete this.last_request_time[cacheKey];
-        },
-
         clearAllCache: function() {
             this.request_cache = {};
             this.last_request_time = {};
-        },
-
-        hasCache: function(url, params) {
-            var cacheKey = params ? url + JSON.stringify(params) : url;
-            return !!this.request_cache[cacheKey];
-        },
-
-        getCacheAge: function(url, params) {
-            var cacheKey = params ? url + JSON.stringify(params) : url;
-            if (!this.last_request_time[cacheKey]) {
-                return null;
-            }
-            return Date.now() - this.last_request_time[cacheKey];
-        },
-
-        setCacheTTL: function(ttl) {
-            this.cache_ttl = ttl;
         },
 
         batchUpdateDOM: function(updates) {
@@ -267,27 +244,6 @@ var ocLang = window.ocLang || '';
                     self.last_request_time[cacheKey] = Date.now();
                 }
             });
-        },
-
-        cachedXHRGetWithRetry: function(url, params, callback, force, maxRetries) {
-            maxRetries = maxRetries || 3;
-            var retryCount = 0;
-            var self = this;
-
-            function attemptRequest() {
-                self.cachedXHRGetWithParams(url, params, function(x, data) {
-                    if (x && x.status == 200) {
-                        callback(x, data);
-                    } else if (retryCount < maxRetries) {
-                        retryCount++;
-                        setTimeout(attemptRequest, 1000 * retryCount);
-                    } else {
-                        callback(x, data);
-                    }
-                }, force && retryCount === 0);
-            }
-
-            attemptRequest();
         }
     };
 
@@ -300,9 +256,10 @@ var ocLang = window.ocLang || '';
             ERROR: 3
         },
         reconnectDelay: 5000,
+        maxReconnectAttempts: 5,
         heartbeatInterval: 30000,
         heartbeatTimers: {},
-        wsConnect: false,
+        reconnectAttempts: {},
         allowedCloseCodes: [1000, 1001, 1005, 1006],
 
         isSupported: function() {
@@ -416,7 +373,6 @@ var ocLang = window.ocLang || '';
             for (var i = 0; i < types.length; i++) {
                 this.closeConnection(types[i]);
             }
-            this.wsConnect = false;
         },
 
         handleMessage: function(type, event) {
@@ -443,22 +399,11 @@ var ocLang = window.ocLang || '';
                 connection.state = this.connectionStates.CONNECTED;
                 connection.lastActivity = Date.now();
             }
+            this.reconnectAttempts[type] = 0;
+            if (typeof StatsWSMeta !== 'undefined') StatsWSMeta.retryAfter = 0;
             this.startHeartbeat(type);
-
-            if (!this.wsConnect) {
-                var connectedCount = 0;
-                for (var t in this.connections) {
-                    if (this.connections[t].state === this.connectionStates.CONNECTED) {
-                        connectedCount++;
-                    }
-                }
-                if (connectedCount >= 1) {
-                    this.wsConnect = true;
-                    if (NetworkStatsManager.isEnabled) {
-                        NetworkStatsManager.stop();
-                    }
-                }
-            }
+            // polling is stopped inside syncDataSource, only once every needed socket is up
+            if (typeof syncDataSource === 'function') syncDataSource();
         },
 
         handleError: function(type, error) {
@@ -477,13 +422,11 @@ var ocLang = window.ocLang || '';
                 connection.state = this.connectionStates.DISCONNECTED;
                 this.stopHeartbeat(type);
 
-                if (typeof StatsChart !== 'undefined' && StatsChart.resetToZero) {
-                    StatsChart.resetToZero();
-                }
-
                 if (this.allowedCloseCodes.indexOf(event.code) === -1) {
                     this.scheduleReconnect(type);
                 }
+                // keep the last readings until polling or a reconnect refills them
+                if (typeof syncDataSource === 'function') syncDataSource();
             }
         },
 
@@ -501,6 +444,13 @@ var ocLang = window.ocLang || '';
             var connection = this.connections[type];
 
             if (!connection) {
+                // a sibling socket already tore the batch down; still count the failure
+                var failed = (this.reconnectAttempts[type] || 0) + 1;
+                this.reconnectAttempts[type] = failed;
+                if (failed > this.maxReconnectAttempts) {
+                    this.reconnectAttempts[type] = 0;
+                    if (typeof StatsWSMeta !== 'undefined') StatsWSMeta.retryAfter = Date.now() + 60000;
+                }
                 this.enableFallbackMode();
                 return;
             }
@@ -510,14 +460,23 @@ var ocLang = window.ocLang || '';
             var options = connection.options;
 
             this.pendingReconnect = this.pendingReconnect || {};
+            var attempts = (this.reconnectAttempts[type] || 0) + 1;
+            this.reconnectAttempts[type] = attempts;
+            if (attempts > this.maxReconnectAttempts) {
+                this.reconnectAttempts[type] = 0;
+                if (typeof StatsWSMeta !== 'undefined') StatsWSMeta.retryAfter = Date.now() + 60000;
+                if (typeof syncDataSource === 'function') syncDataSource();
+                return;
+            }
+            // exponential backoff so a dead endpoint stops retrying every few seconds
+            var delay = Math.min(this.reconnectDelay * Math.pow(2, attempts - 1), 60000);
             this.pendingReconnect[type] = setTimeout(function() {
                 delete self.pendingReconnect[type];
                 self.createConnection(type, url, handler, options);
-            }, this.reconnectDelay);
+            }, delay);
         },
 
         enableFallbackMode: function() {
-            this.wsConnect = false;
             var types = Object.keys(this.connections);
             for (var i = 0; i < types.length; i++) {
                 var connection = this.connections[types[i]];
@@ -529,23 +488,15 @@ var ocLang = window.ocLang || '';
                     delete this.connections[types[i]];
                 }
             }
-            NetworkStatsManager.resetStats();
-            if (typeof StatsChart !== 'undefined' && StatsChart.resetToZero) StatsChart.resetToZero();
+            // polling takes over and keeps the current values; no reset to zero here
             if (typeof StatsWSMeta !== 'undefined') StatsWSMeta.protocol = null;
-            if (typeof syncDataSource === 'function') syncDataSource();
+            // the pending backoff timer owns the next attempt, so do not reconnect here
+            if (typeof syncDataSource === 'function') syncDataSource(true);
         },
 
         getConnectionState: function(type) {
             var connection = this.connections[type];
             return connection ? connection.state : this.connectionStates.DISCONNECTED;
-        },
-
-        getAllConnectionStates: function() {
-            var states = {};
-            for (var type in this.connections) {
-                states[type] = this.getConnectionState(type);
-            }
-            return states;
         },
 
         hasActiveConnections: function() {
@@ -565,6 +516,7 @@ var ocLang = window.ocLang || '';
         selectElement: null,
         rawCurrentConfig: '',
         configListLoaded: false,
+        configListErrorNotified: false,
 
         init: function() {
             this.selectElement = document.getElementById('config_file_select');
@@ -583,13 +535,15 @@ var ocLang = window.ocLang || '';
         loadConfigFileList: function(force) {
             this.updateSelectOptions([{value: '', text: '<%:Collecting data...%>', disabled: true}]);
 
+            // the fingerprint rides in the query string: a long one overflows the request line
+            // and takes the whole list down, so drop it above the cap (cache is an optimization)
             var params = {};
             var cached = localStorage.getItem('oc_config_fp');
             if (cached) {
                 try {
                     var c = JSON.parse(cached);
-                    if (c && c.fp) {
-                        var ageCache = localStorage.getItem('oc_config_age');
+                    if (c && c.fp && c.fp.length <= 1024) {
+                        var ageCache = localStorage.getItem('oc_config_age_by_file');
                         if (ageCache) {
                             try {
                                 var a = JSON.parse(ageCache);
@@ -609,29 +563,57 @@ var ocLang = window.ocLang || '';
             }, !!force);
         },
 
+        normalizeConfigEntry: function(entry) {
+            if (typeof entry === 'string') {
+                return {name: entry, path: entry};
+            }
+            if (!entry || typeof entry !== 'object') {
+                return null;
+            }
+            var name = entry.name || entry.filename || entry.path || entry.filepath;
+            if (!name) {
+                return null;
+            }
+            name = String(name);
+            return {
+                name: name,
+                path: String(entry.path || entry.filepath || name),
+                size: entry.size,
+                mtime: entry.mtime,
+                age: entry.age,
+                schedule: entry.schedule
+            };
+        },
+
         handleConfigListResponse: function(data, sentFp) {
+            if (!data || typeof data !== 'object') {
+                this.handleConfigListError();
+                return;
+            }
+            this.configListErrorNotified = false;
+
+            var configFiles = [];
+            var rawFiles = Array.isArray(data.config_files) ? data.config_files : [];
+            for (var n = 0; n < rawFiles.length; n++) {
+                var normalized = this.normalizeConfigEntry(rawFiles[n]);
+                if (normalized) {
+                    configFiles.push(normalized);
+                }
+            }
+
+            var currentConfigFile = typeof data.current_config === 'string' ? data.current_config : '';
+
             try {
-                var configFiles = [];
-                var currentConfigFile = '';
-
-                if (data.config_files && Array.isArray(data.config_files)) {
-                    configFiles = data.config_files;
-                }
-
-                if (data.current_config) {
-                    currentConfigFile = data.current_config;
-                }
-
                 var fp = data.fingerprint;
                 var ageFromCache = false;
                 if (fp && sentFp && fp === sentFp) {
-                    var ageCache = localStorage.getItem('oc_config_age');
+                    var ageCache = localStorage.getItem('oc_config_age_by_file');
                     if (ageCache) {
                         try {
                             var ac = JSON.parse(ageCache);
                             if (ac && ac.fp === fp && ac.ages) {
                                 for (var j = 0; j < configFiles.length; j++) {
-                                    var fname = configFiles[j].name.replace(/\.(yaml|yml)$/i, '');
+                                    var fname = configFiles[j].name;
                                     if (ac.ages.hasOwnProperty(fname)) {
                                         configFiles[j].age = ac.ages[fname];
                                     }
@@ -645,36 +627,39 @@ var ocLang = window.ocLang || '';
                 if (fp && !ageFromCache) {
                     var ages = {};
                     for (var k = 0; k < configFiles.length; k++) {
-                        var fn = configFiles[k].name.replace(/\.(yaml|yml)$/i, '');
+                        var fn = configFiles[k].name;
                         ages[fn] = configFiles[k].age || false;
                     }
                     (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() {
                         localStorage.setItem('oc_config_fp', JSON.stringify({fp: fp}));
-                        localStorage.setItem('oc_config_age', JSON.stringify({fp: fp, ages: ages}));
+                        localStorage.setItem('oc_config_age_by_file', JSON.stringify({fp: fp, ages: ages}));
                     });
                 }
+            } catch (e) {
+                console.warn('ConfigFileManager: config list cache update failed', e);
+            }
 
-                var currentFileInfo = null;
+            var currentFileInfo = null;
 
-                this.rawCurrentConfig = currentConfigFile;
-                this.configList = configFiles;
-                window.configFiles = configFiles;
-                this.currentConfig = currentConfigFile;
-                this.currentConfigIndex = -1;
+            this.rawCurrentConfig = currentConfigFile;
+            this.configList = configFiles;
+            window.configFiles = configFiles;
+            this.currentConfig = currentConfigFile;
+            this.currentConfigIndex = -1;
 
-                this.toggleEmptyState(configFiles.length === 0);
+            this.toggleEmptyState(configFiles.length === 0);
 
-                this.updateConfigSelect(configFiles, currentConfigFile);
+            this.updateConfigSelect(configFiles, currentConfigFile);
 
+            try {
                 if (configFiles.length > 0) {
                     if (currentConfigFile) {
                         for (var i = 0; i < configFiles.length; i++) {
                             var file = configFiles[i];
-                            var filePath = typeof file === 'string' ? file : (file.path || file.filepath || file);
 
-                            if (filePath === currentConfigFile) {
+                            if (file.path === currentConfigFile || file.name === currentConfigFile) {
                                 this.currentConfigIndex = i;
-                                if (typeof file === 'object' && file.mtime && file.size) {
+                                if (file.mtime && file.size) {
                                     currentFileInfo = {
                                         mtime: file.mtime,
                                         size: file.size,
@@ -699,27 +684,35 @@ var ocLang = window.ocLang || '';
                 }
 
                 this.updateNavigationArrows();
-
-                if (this.retryGetConfigList) {
-                    clearInterval(this.retryGetConfigList);
-                    this.retryGetConfigList = null;
-                }
-
-                this.configListLoaded = true;
-                autoOpenGuide();
-
             } catch (e) {
-                this.handleConfigListError();
+                console.warn('ConfigFileManager: config card render failed', e);
             }
+
+            if (this.retryGetConfigList) {
+                clearInterval(this.retryGetConfigList);
+                this.retryGetConfigList = null;
+            }
+
+            this.configListLoaded = true;
+            autoOpenGuide();
         },
 
         handleConfigListError: function() {
-            this.updateSelectOptions([
-                {value: '', text: '<%:Failed to load config files%>', disabled: true}
-            ]);
+            if (this.configList.length > 0) {
+                this.updateConfigSelect(this.configList, this.rawCurrentConfig);
+                this.toggleEmptyState(false);
+            } else {
+                this.updateSelectOptions([
+                    {value: '', text: '<%:Failed to load config files%>', disabled: true}
+                ]);
+                this.toggleEmptyState(true);
+                this.hideSubscriptionDisplay();
+                if (!this.configListErrorNotified) {
+                    this.configListErrorNotified = true;
+                    if (window.ocToast) ocToast('<%:Failed to load config files%>', 'error');
+                }
+            }
 
-            this.toggleEmptyState(true);
-            this.hideSubscriptionDisplay();
             this.configListLoaded = true;
             autoOpenGuide();
 
@@ -1166,11 +1159,13 @@ var ocLang = window.ocLang || '';
                 }
 
                 element.addEventListener('mousedown', function(e) {
+                    if (element.scrollWidth <= element.clientWidth + 1) return;
                     isDragging = true;
                     startX = e.pageX - element.getBoundingClientRect().left;
                     startScrollLeft = element.scrollLeft;
                     element.classList.add('dragging');
                     e.preventDefault();
+                    e.stopPropagation();
                 });
 
                 element.addEventListener('mousemove', function(e) {
@@ -1191,6 +1186,7 @@ var ocLang = window.ocLang || '';
 
                 element.addEventListener('touchstart', function(e) {
                     if (!e.touches || e.touches.length !== 1) return;
+                    if (element.scrollWidth <= element.clientWidth + 1) return;
 
                     var touch = e.touches[0];
                     isDragging = true;
@@ -1198,6 +1194,7 @@ var ocLang = window.ocLang || '';
                     startX = touch.pageX - element.getBoundingClientRect().left;
                     startScrollLeft = element.scrollLeft;
                     element.classList.add('dragging');
+                    e.stopPropagation();
                 }, { passive: true });
 
                 element.addEventListener('touchmove', function(e) {
@@ -1261,7 +1258,8 @@ var ocLang = window.ocLang || '';
             var filename = this.extractFilename(this.currentConfigFile);
             if (!filename) return;
 
-            var cachedData = localStorage.getItem('sub_info_' + filename);
+            var file = requestConfigFile.split('/').pop();
+            var cachedData = localStorage.getItem('oc_sub_info_by_file_' + file);
             var shouldFetchNew = true;
 
             if (cachedData) {
@@ -1300,7 +1298,7 @@ var ocLang = window.ocLang || '';
                     this.showLoading();
                 }
 
-                StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "sub_info_get")%>', {filename: filename}, function(x, status) {
+                StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "sub_info_get")%>', {filename: filename, config_file: file}, function(x, status) {
                     if (SubscriptionManager.currentConfigFile !== requestConfigFile) {
                         return;
                     }
@@ -1317,7 +1315,7 @@ var ocLang = window.ocLang || '';
 
                         if (!needsErrorHandling) {
                             SubscriptionManager.retryCount = 0;
-                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('sub_info_' + filename, JSON.stringify(status)); });
+                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + file, JSON.stringify(status)); });
                             if (status.providers && status.providers.length === 0) {
                                 SubscriptionManager.showNoInfo();
                             }
@@ -1478,6 +1476,10 @@ var ocLang = window.ocLang || '';
         },
 
         initDragScroll: function(element) {
+            // the container is reused across refreshes, so repeated calls would stack listeners and run several handlers per drag
+            if (element.dragScrollBound) return;
+            element.dragScrollBound = true;
+
             var isDragging = false;
             var startX;
             var scrollLeft;
@@ -1601,9 +1603,9 @@ var ocLang = window.ocLang || '';
                 this.retryCount = 0;
                 var fail_info = (status && status.providers) ? status : {providers: [], get_time: Math.floor(Date.now() / 1000)};
                 if (this.currentConfigFile) {
-                    var errFilename = this.extractFilename(this.currentConfigFile);
+                    var errFilename = (this.currentConfigFile || '').split('/').pop();
                     if (errFilename) {
-                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('sub_info_' + errFilename, JSON.stringify(fail_info)); });
+                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + errFilename, JSON.stringify(fail_info)); });
                     }
                 }
                 if (!fail_info.providers || fail_info.providers.length === 0) {
@@ -1622,16 +1624,10 @@ var ocLang = window.ocLang || '';
 
         extractFilename: function(path) {
             if (!path) return '';
-            var parts = path.split('/');
+            var parts = String(path).split('/');
             var filename = parts[parts.length - 1];
 
-            if (filename.endsWith('.yaml')) {
-                filename = filename.slice(0, -5);
-            } else if (filename.endsWith('.yml')) {
-                filename = filename.slice(0, -4);
-            }
-
-            return filename;
+            return filename.replace(/\.(yaml|yml)$/i, '');
         },
 
         startAutoUpdate: function() {
@@ -1643,13 +1639,6 @@ var ocLang = window.ocLang || '';
                 SubscriptionManager.getSubscriptionInfo();
                 SubscriptionManager.startAutoUpdate();
             }, 60000 * 15);
-        },
-
-        stopAutoUpdate: function() {
-            if (this.updateTimer) {
-                clearTimeout(this.updateTimer);
-                this.updateTimer = null;
-            }
         }
     };
 
@@ -1950,19 +1939,24 @@ var ocLang = window.ocLang || '';
                 var moduleItem = enabledModules[i];
                 var tag = document.createElement('span');
                 tag.className = 'subscription-overwrite-tag ' + this.getTypeClass(moduleItem.type);
-                tag.title = moduleItem.desc ? moduleItem.name + '\n' + moduleItem.desc : moduleItem.name;
                 tag.textContent = moduleItem.name;
                 tag.setAttribute('data-module', moduleItem.name);
+
+                var typeLabel = '<%:Unknown%>';
+                if (moduleItem.type == 'http') {
+                    typeLabel = '<%:HTTP Module%>';
+                } else if (moduleItem.type == 'file') {
+                    typeLabel = '<%:File Module%>';
+                }
+                var titleLines = [moduleItem.name + ' [' + typeLabel + ']'];
+                if (moduleItem.desc) {
+                    titleLines.push(moduleItem.desc);
+                }
+                tag.title = titleLines.join('\n');
+
                 tag.addEventListener('click', function(e) {
                     self.handleTagClick(this, e);
                 });
-                if (moduleItem.type == 'http') {
-                    tag.title += ' [<%:HTTP Module%>]';
-                } else if (moduleItem.type == 'file') {
-                    tag.title += ' [<%:File Module%>]';
-                } else {
-                    tag.title += ' [<%:Unknown%>]';
-                }
                 this.container.appendChild(tag);
             }
 
@@ -1973,17 +1967,27 @@ var ocLang = window.ocLang || '';
 
     var LogManager = {
         stream: null,
-        lastLogLineCount: null,
         logLines: [],
         scriptDone: true,
+        endAt: 0,
+        sessionStart: 0,
+        sessionEnd: 0,
+        listeners: [],
 
         // marks a restart so a later-opened log dialog resumes the session with a live clock
         markCoreStart: function() {
             try { sessionStorage.setItem('ocCoreStartAt', String(Date.now())); } catch (e) {}
         },
 
+        // push each display batch to the dialog viewer; reset means a new operation started
+        notifyLog: function(lines, reset) {
+            for (var i = 0; i < this.listeners.length; i++) {
+                try { this.listeners[i](lines, reset); } catch (e) {}
+            }
+        },
+
         // Clear the log before streaming so the operation API is served first and the stream does not block it
-        startLogDisplay: function(initialMessage, skipClearLog, scriptName) {
+        startLogDisplay: function(initialMessage, skipClearLog, scriptName, probe) {
             if (this.stream) {
                 if (initialMessage) {
                     this.stream.abort();
@@ -1992,13 +1996,28 @@ var ocLang = window.ocLang || '';
                     return;
                 }
             }
-            this.scriptDone = false;
+            // a probe replays the persisted file: it counts as live only once content arrives,
+            // otherwise a finished run would keep the dialog clock and the old lines alive
+            this.scriptDone = !initialMessage && scriptName === 'view';
             if (initialMessage) {
-                this.lastLogLineCount = null;
+                // _oclog serves every operation; the stream marker provides the real start time
+                this.markCoreStart();
                 this.logLines = [];
+                this.endAt = 0;
+                this.sessionStart = 0;
+                this.sessionEnd = 0;
+                this.notifyLog([], true);
                 if (DOMCache.oclog && DOMCache.oclog.ocScrollAnimId) {
                     cancelAnimationFrame(DOMCache.oclog.ocScrollAnimId);
                     DOMCache.oclog.ocScrollAnimId = null;
+                }
+            } else if (DOMCache.oclog) {
+                DOMCache.oclog.classList.add('oc-hidden');
+                DOMCache.oclog.innerHTML = '';
+                // nothing mirrors the buffer while the probe runs, so drop the previous run:
+                // a probe that finds a live script must not mix its lines with the old ones
+                if (typeof CoreStartFlow === 'undefined' || !CoreStartFlow.isShown()) {
+                    this.logLines = [];
                 }
             }
 
@@ -2007,14 +2026,36 @@ var ocLang = window.ocLang || '';
             var stream = ocCreateLogStream({
                 url: '<%=url("admin", "services", "openclash", "startlog")%>',
                 script: scriptName,
+                probe: probe,
+                fresh: !!initialMessage,
                 initialMessage: initialMessage,
-                skipLines: this.lastLogLineCount,
-                onSkipLines: function(n) { self.lastLogLineCount = n; },
                 maxWaitMs: initialMessage ? 600000 : 0,
-                display: function(text) { self.displayLog(text); },
+                // same grace as the dialog flow: both streams must settle alike
+                finishDelayMs: 3000,
+                display: function(text) {
+                    self.scriptDone = false;
+                    self.displayLog(text);
+                },
+                // listeners read the session through ocStatusSessionStart, so the stamp must
+                // land before the reset notify or the dialog re-anchors on the previous run
+                onSession: function(info) {
+                    var reset = !!info.reset;
+                    if (reset) {
+                        self.logLines = [];
+                        self.endAt = 0;
+                        self.sessionEnd = 0;
+                    }
+                    self.sessionStart = Date.now() - info.age * 1000;
+                    self.scriptDone = false;
+                    if (reset) self.notifyLog([], true);
+                },
+                onEnd: function(duration) {
+                    self.sessionEnd = self.sessionStart + duration * 1000;
+                },
                 onFinish: function() {
                     self.stream = null;
                     self.scriptDone = true;
+                    self.endAt = self.sessionEnd || (stream.endTime ? stream.endTime() : Date.now());
                     setTimeout(function() {
                         if (!DOMCache.oclog) return;
                         if (!self.stream || !self.stream.isRunning()) {
@@ -2025,14 +2066,28 @@ var ocLang = window.ocLang || '';
                 }
             });
             this.stream = stream;
+            stream.start();
+        },
 
-            if (skipClearLog) {
-                stream.start();
-            } else {
-                XHR.get('<%=url("admin", "services", "openclash", "del_start_log")%>', null, function() {
-                    stream.start();
-                });
-            }
+        // A settings change restarts only a core that is already running; with the plugin
+        // stopped the backend just writes uci, so no line ever reaches the start log and the
+        // caller's "saving" wording would wait for the fallback timeout. Skip the box then.
+        startSettingLog: function(initialMessage, scriptName) {
+            var status = StateManager.current_status || {};
+            if (!status.running) return;
+            this.startLogDisplay(initialMessage, false, scriptName);
+            if (this.stream) this.stream.settingLog = true;
+        },
+
+        // The action answered and the stream saw no line at all: nothing more will be written,
+        // so retire the box instead of leaving the caller's line until the fallback fires. The
+        // check waits a moment because a restart can cut the event stream and its replay lands
+        // on the reconnected one, not on this already-open page.
+        endSettingLog: function() {
+            var self = this;
+            setTimeout(function() {
+                if (self.stream && self.stream.settingLog && !self.stream.hasSession()) self.stopLogDisplay();
+            }, 3000);
         },
 
         stopLogDisplay: function() {
@@ -2057,17 +2112,19 @@ var ocLang = window.ocLang || '';
 
         displayLog: function(logContent) {
             if (!this.stream || !this.stream.isRunning() || !DOMCache.oclog) return;
-            var lines = logContent.split('\n');
-            var allLines = [];
-            for (var i = 0; i < lines.length; i++) {
-                var t = lines[i].replace(/##FINISHED##|##CONTINUE##|##FINISH##/g, '').trim().replace(/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*/, '');
-                if (t) allLines.push(t);
-            }
+            // the buffer feeds the dialog too, so it keeps the date column; the box strips it
+            var allLines = ocCleanLogLines(logContent, true);
             if (allLines.length === 0) return;
             this.logLines = this.logLines.concat(allLines);
+            this.notifyLog(allLines, false);
+            this.renderLogBox(allLines.length);
+        },
 
+        // the 10-row box is rebuilt from the buffer; addedRows only drives the glide distance
+        renderLogBox: function(addedRows) {
             var maxLines = 10;
             var el = DOMCache.oclog;
+            if (!el) return;
 
             if (!el.wheelBlocked) {
                 el.addEventListener('wheel', function(e) { e.preventDefault(); }, { passive: false });
@@ -2081,10 +2138,15 @@ var ocLang = window.ocLang || '';
             var keepOffset = el.scrollTop;
             el.innerHTML = '';
             for (var j = 0; j < merged.length; j++) {
-                var color = ocGetLogColor(merged[j]);
+                var text = ocStripLogTime(merged[j]);
                 var div = document.createElement('div');
                 div.style.whiteSpace = 'nowrap';
-                div.innerHTML = '<b style="color:' + color + '">' + merged[j] + '</b>';
+                // textContent, not markup: a subscription name or URL in a log line must not
+                // be parsed as HTML; the <b> wrapper is what the box CSS styles
+                var b = document.createElement('b');
+                b.style.color = ocGetLogColor(text);
+                b.textContent = text;
+                div.appendChild(b);
                 el.appendChild(div);
             }
             while (el.children.length < maxLines) {
@@ -2099,16 +2161,54 @@ var ocLang = window.ocLang || '';
             el.classList.remove('oc-hidden');
             el.scrollTop = keepOffset;
             el.style.willChange = 'scroll-position';
-            ocAnimateScroll(el, Math.min(maxLines, allLines.length));
+            ocAnimateScroll(el, Math.min(maxLines, addedRows || 1));
+        },
+
+        // the failure keeps the console history: replacing the box with a single red line
+        // throws away what led there, so the reason is appended like a log line
+        pushIssue: function(message) {
+            if (!message) return;
+            var line = '[<%:Error%>] ' + message;
+            this.logLines = this.logLines.concat([line]);
+            this.notifyLog([line], false);
+            this.renderLogBox(1);
+        },
+
+        // drops the mirrored lines of a finished run so no later dialog can replay them
+        resetLogBox: function() {
+            this.logLines = [];
+            this.endAt = 0;
+            this.sessionStart = 0;
+            this.sessionEnd = 0;
+            this.notifyLog([], true);
+            if (DOMCache.oclog) {
+                DOMCache.oclog.classList.add('oc-hidden');
+                DOMCache.oclog.innerHTML = '';
+            }
         }
     };
 
     // the start-flow dialog reuses this stream instead of opening a second one
     window.ocStatusLogLines = function() { return LogManager.logLines || []; };
     window.ocStatusScriptDone = function() { return !!LogManager.scriptDone; };
+    window.ocStatusLogLive = function() {
+        var stream = LogManager.stream;
+        // the stream's end event is final even while the delayed onFinish is still pending
+        return !LogManager.scriptDone && !(stream && stream.endTime && stream.endTime());
+    };
+    window.ocStatusCoreEndAt = function() { return LogManager.endAt || 0; };
+    window.ocStatusSessionStart = function() { return LogManager.sessionStart || 0; };
+    window.ocStatusSessionEnd = function() { return LogManager.sessionEnd || 0; };
+    window.ocStatusResetLog = function() { LogManager.resetLogBox(); };
+    window.ocStatusWatchLog = function(fn) {
+        if (typeof fn === 'function' && LogManager.listeners.indexOf(fn) < 0) LogManager.listeners.push(fn);
+    };
+    window.ocStatusUnwatchLog = function(fn) {
+        var i = LogManager.listeners.indexOf(fn);
+        if (i >= 0) LogManager.listeners.splice(i, 1);
+    };
     // dialog-started switches register like the page's own restart buttons (stamp + init watch)
     window.ocStatusMarkCoreStart = function() {
-        LogManager.markCoreStart();
         LogManager.startLogDisplay('<%:Switching Config...%>', false, 'init');
     };
 
@@ -2228,6 +2328,7 @@ var ocLang = window.ocLang || '';
         retryCount: 0,
         maxRetries: 3,
         isEnabled: false,
+        generation: 0,
         lastTotals: null,
         lastTime: 0,
 
@@ -2241,6 +2342,8 @@ var ocLang = window.ocLang || '';
         ],
 
         resetStats: function() {
+            StatsChart.totals = { up: null, down: null };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
             for (var i = 0; i < this.ZERO_STATS.length; i++) {
                 var item = this.ZERO_STATS[i];
                 var el = document.getElementById(item.id);
@@ -2257,6 +2360,9 @@ var ocLang = window.ocLang || '';
 
         stop: function() {
             this.isEnabled = false;
+            this.generation++;
+            this.lastTotals = null;
+            this.lastTime = 0;
             if (this.pollTimer) {
                 clearTimeout(this.pollTimer);
                 this.pollTimer = null;
@@ -2266,8 +2372,9 @@ var ocLang = window.ocLang || '';
         poll: function() {
             if (!this.isEnabled) return;
 
-            var self = this;
-            StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "toolbar_show")%>', function(x, status) {
+            var self = this, generation = this.generation;
+            XHR.get('<%=url("admin", "services", "openclash", "toolbar_show")%>', null, function(x, status) {
+                if (!self.isEnabled || generation !== self.generation) return;
                 if (x && x.status == 200 && x.responseText != "" && status) {
                     self.retryCount = 0;
                     self.updateNetworkStats(status);
@@ -2280,16 +2387,20 @@ var ocLang = window.ocLang || '';
                         self.poll();
                     }, self.pollInterval);
                 }
-            }, true);
+            });
         },
 
         updateNetworkStats: function(status) {
-            var upTotal = Number(status && status.up_total);
-            var downTotal = Number(status && status.down_total);
+            if (!status || status.sample_valid !== true ||
+                !Number.isFinite(status.up_total) || status.up_total < 0 ||
+                !Number.isFinite(status.down_total) || status.down_total < 0) {
+                this.handleError();
+                return;
+            }
+            var upTotal = status.up_total;
+            var downTotal = status.down_total;
             var mem = Number(status && status.mem);
             var connections = Number(status && status.connections);
-            if (!isFinite(upTotal)) upTotal = 0;
-            if (!isFinite(downTotal)) downTotal = 0;
             if (!isFinite(mem)) mem = 0;
             if (!isFinite(connections)) connections = 0;
             // the totals are cumulative, two samples give the average rate since the last poll
@@ -2314,6 +2425,8 @@ var ocLang = window.ocLang || '';
             ];
 
             StateManager.batchUpdateDOM(updates);
+            StatsChart.totals = { up: upTotal, down: downTotal };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
             StatsChart.feed("up", up / 1048576);
             StatsChart.feed("down", down / 1048576);
             StatsChart.feed("mem", mem / 1048576);
@@ -2324,11 +2437,13 @@ var ocLang = window.ocLang || '';
             this.retryCount = 0;
             this.lastTotals = null;
             this.lastTime = 0;
-            this.resetStats();
-            StatsChart.feed("up", 0);
-            StatsChart.feed("down", 0);
-            StatsChart.feed("mem", 0);
-            StatsChart.feed("conn", 0);
+            StatsChart.totals = { up: null, down: null };
+            if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
+            ['up', 'down', 'mem', 'conn'].forEach(function(key) { StatsChart.feed(key, null); });
+            this.ZERO_STATS.forEach(function(item) {
+                var el = document.getElementById(item.id);
+                if (el) el.innerHTML = ocStatHtml('--');
+            });
         },
 
         setPollInterval: function(interval) {
@@ -2439,6 +2554,7 @@ var ocLang = window.ocLang || '';
 
             XHR.get(endpoint, params, function(x, status) {
                 setTimeout(function() {
+                    LogManager.endSettingLog();
                     self.pendingOperations.delete(operationKey);
                     self.pendingSettings.delete(setting);
                     self.pausedPolls.delete(pollName);
@@ -2556,7 +2672,6 @@ var ocLang = window.ocLang || '';
         textarea: null,
         statusEl: null,
         initialized: false,
-        bubbleTimer: null,
 
         init: function() {
             if (this.initialized) return;
@@ -2564,23 +2679,11 @@ var ocLang = window.ocLang || '';
             this.textarea = document.getElementById('usage-help-textarea');
             this.statusEl = document.getElementById('usage-help-status');
 
-            var floatBtn = document.getElementById('usage-help-float');
-            if (floatBtn) {
-                floatBtn.addEventListener('click', function() {
-                    UsageHelpManager.show();
-                });
-                floatBtn.addEventListener('mouseenter', function() {
-                    UsageHelpManager.dismissBubble();
-                });
-            }
-
             document.addEventListener('keydown', function(e) {
                 if (e.key === 'Escape' && UsageHelpManager.overlay && UsageHelpManager.overlay.style.display === 'flex') {
                     UsageHelpManager.hide();
                 }
             });
-
-            this.startBubbleTimer();
 
             this.initialized = true;
         },
@@ -2616,6 +2719,7 @@ var ocLang = window.ocLang || '';
                     var container = document.getElementById('usage-help-editor');
                     var isDark = isDarkBackground(document.body);
                     var exts = [CM6.lineNumbers(), CM6.EditorView.lineWrapping, CM6.themeExtension(isDark), CM6.markdown()];
+                    if (CM6.scrollbarDragFix) exts.push(CM6.scrollbarDragFix());
                     var view = new CM6.EditorView({
                         state: CM6.EditorState.create({ doc: prompt, extensions: exts })
                     });
@@ -2661,32 +2765,67 @@ var ocLang = window.ocLang || '';
                 if (btn) { btn.innerHTML = origHTML; btn.disabled = false; }
                 self.hide();
             }, 2000);
+        }
+    };
+
+    var FloatHintManager = {
+        bubbles: [],
+        timer: null,
+        started: false,
+
+        init: function() {
+            var stack = document.getElementById('oc-float-stack');
+            if (!stack || this.started) return;
+            this.started = true;
+            // the tour hint is noise for someone who already walked through it
+            var ids = ['usage-help-bubble'];
+            if (localStorage.getItem('oc_guide_done') !== '1') ids.unshift('guide-bubble');
+            for (var i = 0; i < ids.length; i++) {
+                var el = document.getElementById(ids[i]);
+                if (!el) continue;
+                this.bubbles.push(el);
+                this.bindOwner(el);
+            }
+            this.startTimer();
         },
 
-        startBubbleTimer: function() {
-            var bubble = document.getElementById('usage-help-bubble');
-            if (!bubble) return;
-
-            var delay = Math.random() * 60000;
-            if (delay > 20000) return;
-
+        // a bubble sits inside its own button, so only that button hides it
+        bindOwner: function(bubble) {
+            var btn = bubble.parentNode;
+            if (!btn || !btn.addEventListener) return;
             var self = this;
-            this.bubbleTimer = setTimeout(function() {
-                bubble.classList.add('show');
+            var hide = function() { self.dismiss(bubble); };
+            btn.addEventListener('mouseenter', hide);
+            btn.addEventListener('click', hide);
+        },
+
+        startTimer: function() {
+            if (!this.bubbles.length) return;
+            var delay = Math.random() * 60000;
+            // skip most visits so the hint stays an occasional nudge
+            if (delay > 20000) return;
+            var self = this;
+            this.timer = setTimeout(function() {
+                self.timer = null;
+                for (var i = 0; i < self.bubbles.length; i++) {
+                    if (self.bubbles[i].dataset.dismissed !== '1') self.bubbles[i].classList.add('show');
+                }
             }, Math.min(delay, 5000));
         },
 
-        dismissBubble: function() {
-            var bubble = document.getElementById('usage-help-bubble');
-            if (!bubble) return;
-            bubble.classList.remove('show');
-            if (this.bubbleAutoHide) {
-                clearTimeout(this.bubbleAutoHide);
-                this.bubbleAutoHide = null;
+        dismiss: function(bubble) {
+            if (bubble) {
+                bubble.dataset.dismissed = '1';
+                bubble.classList.remove('show');
+                return;
             }
-            if (this.bubbleTimer) {
-                clearTimeout(this.bubbleTimer);
-                this.bubbleTimer = null;
+            if (this.timer) {
+                clearTimeout(this.timer);
+                this.timer = null;
+            }
+            for (var i = 0; i < this.bubbles.length; i++) {
+                this.bubbles[i].dataset.dismissed = '1';
+                this.bubbles[i].classList.remove('show');
             }
         }
     };
@@ -3015,6 +3154,7 @@ var ocLang = window.ocLang || '';
         },
 
         formatLegendValue: function(key, val) {
+            if (val == null) return '--';
             if (key === 'mem') return Math.round(val) + ' MB';
             if (key === 'cpu' || key === 'load') return ocFormatOneDecimal(val) + ' %';
             if (key === 'conn') return String(Math.round(val));
@@ -3026,11 +3166,11 @@ var ocLang = window.ocLang || '';
                 var upEl = document.getElementById('legend_val_uptotal');
                 var downEl = document.getElementById('legend_val_downtotal');
                 if (upEl) {
-                    var upText = this.totals.up != null ? bytesToSize(this.totals.up) : '0 KB';
+                    var upText = this.totals.up != null ? bytesToSize(this.totals.up) : '--';
                     if (upEl.textContent !== upText) upEl.textContent = upText;
                 }
                 if (downEl) {
-                    var downText = this.totals.down != null ? bytesToSize(this.totals.down) : '0 KB';
+                    var downText = this.totals.down != null ? bytesToSize(this.totals.down) : '--';
                     if (downEl.textContent !== downText) downEl.textContent = downText;
                 }
                 return;
@@ -3253,10 +3393,10 @@ var ocLang = window.ocLang || '';
             var el = document.getElementById('stats-chart');
             if (!el) return;
             if (typeof Chart === 'undefined') {
-                if (!this.chartLoadPending && window.ocChartUrl) {
+                if (!this.chartLoadPending) {
                     this.chartLoadPending = true;
                     var self = this;
-                    ocRequireScript(window.ocChartUrl, function() {
+                    ocRequireChart(function() {
                         self.chartLoadPending = false;
                         if (self.view === 'chart') self.render();
                     });
@@ -3318,7 +3458,11 @@ var ocLang = window.ocLang || '';
     }
 
     function acEscape(s) {
-        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        return ocEscapeHtml(s);
+    }
+
+    function acRateBucket(v) {
+        return v > 0 ? Math.round(Math.log(v)) : 0;
     }
 
     /* wordmarks render as wide, short ink; sizing by ink height keeps their visual weight even,
@@ -3357,6 +3501,7 @@ var ocLang = window.ocLang || '';
         histLen: 20,
         sortKey: null,
         sortDir: 0,
+        pinHold: {},
         statsIdle: 0,
         lastSig: null,
         lastStruct: null,
@@ -3368,6 +3513,7 @@ var ocLang = window.ocLang || '';
         envFails: 0,
         envRetryTimer: null,
         probeTimer: null,
+        hintTimer: null,
         statsTs: 0,
         lastCost: 0,
         pollSeq: 0,
@@ -3519,6 +3665,46 @@ var ocLang = window.ocLang || '';
             } catch (e) { }
         },
 
+        // pinned devices stay above the rest whichever column is sorted
+        pinRank: function(a, b) {
+            return (b.pin ? 1 : 0) - (a.pin ? 1 : 0);
+        },
+
+        // the flag lives in the router's device meta file so every browser sees the same order
+        togglePin: function(d, btn) {
+            if (!d || !d.mac) return;
+            var self = this;
+            var next = !d.pin;
+            var paint = function(on) {
+                if (!btn) return;
+                btn.classList.toggle('on', on);
+                btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                btn.setAttribute('title', on ? '<%:Unpin%>' : '<%:Pin to top%>');
+            };
+            d.pin = next;
+            self.pinHold[d.key] = { v: next, t: Date.now() };
+            paint(next);
+            if (btn) btn.focus({ preventScroll: true });
+            // the list reorders once the glyph swap has played, otherwise the row jumps out from under the pointer
+            setTimeout(function() {
+                self.lastStruct = null;
+                self.renderList();
+                var moved = document.querySelector('#ac-list .ac-row[data-dev="' + d.key + '"] .ac-pin');
+                if (moved) moved.focus({ preventScroll: true });
+            }, 260);
+            XHR.get(this.endpoints.meta, { mac: d.mac, pin: next ? '1' : '0' }, function(x, data) {
+                if (!(x && x.status == 200 && data && data.ok)) {
+                    d.pin = !next;
+                    delete self.pinHold[d.key];
+                    self.lastStruct = null;
+                    self.renderList();
+                    self.acErrorToast(x, data);
+                    return;
+                }
+                self.refreshEnv();
+            });
+        },
+
         bindBrandIcons: function() {
             if (!window.ocBrandLogos || this.brandIconsBound) return;
             this.brandIconsBound = true;
@@ -3549,10 +3735,14 @@ var ocLang = window.ocLang || '';
         },
 
         stopTimers: function() {
+            var hint;
             if (this.envTimer) { clearInterval(this.envTimer); this.envTimer = null; }
             if (this.statsTimer) { clearInterval(this.statsTimer); this.statsTimer = null; }
             if (this.envRetryTimer) { clearTimeout(this.envRetryTimer); this.envRetryTimer = null; }
             if (this.probeTimer) { clearTimeout(this.probeTimer); this.probeTimer = null; }
+            if (this.hintTimer) { clearTimeout(this.hintTimer); this.hintTimer = null; }
+            hint = document.getElementById('ac-dns-hint');
+            if (hint) hint.classList.add('oc-hidden');
             if (this.statsAbort) { this.statsAbort.abort(); this.statsAbort = null; }
             this.prevFlows = null;
             this.statsTs = 0;
@@ -3599,7 +3789,7 @@ var ocLang = window.ocLang || '';
                     self.applyEnvUI();
                     if (!self.busy) self.renderList();
                     if (data.probing) {
-                        // the ping batch writes the neighbour state back within a couple of seconds
+                        // kernel neighbour probes settle within a few seconds; keep polling until they do
                         if (self.probeTimer) clearTimeout(self.probeTimer);
                         self.probeTimer = setTimeout(function() { self.probeTimer = null; self.refreshEnv(); }, 3000);
                     }
@@ -3800,6 +3990,13 @@ var ocLang = window.ocLang || '';
                 d.hostname = s.hostname || '';
                 d.name = s.name || '';
                 d.icon = s.icon || '';
+                d.pin = !!s.pin;
+                // a poll that started before the write can still carry the old flag
+                var hold = this.pinHold[key];
+                if (hold) {
+                    if (hold.v === d.pin || Date.now() - hold.t > 8000) delete this.pinHold[key];
+                    else d.pin = hold.v;
+                }
                 d.online = !!s.online;
                 d.dir = s.dir === 'direct' ? 'direct' : 'proxy';
                 d.listed = !!s.listed;
@@ -3937,6 +4134,7 @@ var ocLang = window.ocLang || '';
                 self.busy--;
                 if (x && x.status == 200 && data && data.ok) {
                     d.dir = dir;
+                    self.showDnsHint(dir);
                     ocToast(!data.core_running ? '<%:Saved; applies at the next start%>'
                         : (dir === 'direct' ? '<%:Set as Direct%>' : '<%:Set as Proxy%>'), 'success');
                 } else {
@@ -3966,6 +4164,7 @@ var ocLang = window.ocLang || '';
                         self.env.default_dir = dir;
                         self.env.ac_mode = dir === 'proxy' ? 0 : 1;
                     }
+                    self.showDnsHint(dir);
                     ocToast(!data.core_running ? '<%:Saved; applies at the next start%>'
                         : (dir === 'proxy' ? '<%:All set to Proxy%>' : '<%:All set to Direct%>'), 'success');
                 } else {
@@ -4005,6 +4204,32 @@ var ocLang = window.ocLang || '';
             if (fixEl) fixEl.classList.toggle('oc-hidden', !env.need_fix);
         },
 
+        // with DNS hijack disabled the client DNS path is the user's own setup;
+        // redir-host keeps real addresses, so only fake-ip needs the direct-side reminder
+        showDnsHint: function(dir) {
+            var env = this.env, self = this, el, txt, show;
+            show = !!env && !env.need_fix && Number(env.redirect_dns) === 0
+                && (dir !== 'direct' || (!!env.en_mode && env.en_mode.indexOf('fake-ip') >= 0));
+            el = document.getElementById('ac-dns-hint');
+            if (!el) return;
+            if (!show) {
+                if (this.hintTimer) { clearTimeout(this.hintTimer); this.hintTimer = null; }
+                el.classList.add('oc-hidden');
+                return;
+            }
+            txt = document.getElementById('ac-dns-hint-text');
+            if (!txt) return;
+            txt.textContent = dir === 'direct'
+                ? '<%:Ensure DNS queries of direct devices bypass the core%>'
+                : '<%:Ensure DNS queries of proxy devices go through the core%>';
+            el.classList.remove('oc-hidden');
+            if (this.hintTimer) clearTimeout(this.hintTimer);
+            this.hintTimer = setTimeout(function() {
+                self.hintTimer = null;
+                el.classList.add('oc-hidden');
+            }, 6000);
+        },
+
         syncCounts: function() {
             var proxy = 0, direct = 0;
             for (var i = 0; i < this.devices.length; i++) {
@@ -4042,6 +4267,23 @@ var ocLang = window.ocLang || '';
             }
         },
 
+        // activity first: devices with live traffic or open flows float to the top,
+        // idle ones stay in name order so the list does not reshuffle on its own
+        liveOrder: function(a, b) {
+            if (a.online !== b.online) return a.online ? -1 : 1;
+            var aa = this.isActive(a) ? 1 : 0, ab = this.isActive(b) ? 1 : 0;
+            if (aa !== ab) return ab - aa;
+            if (aa) {
+                var ra = acRateBucket(this.rateOf(a)), rb = acRateBucket(this.rateOf(b));
+                if (rb !== ra) return rb - ra;
+                var ca = this.connsOf(a), cb = this.connsOf(b);
+                if (cb !== ca) return cb - ca;
+                var ea = a.ema || 0, eb = b.ema || 0;
+                if (eb !== ea) return eb - ea;
+            }
+            return this.displayName(a).localeCompare(this.displayName(b));
+        },
+
         sortDevices: function() {
             var arr = this.devices.slice();
             var key = this.sortKey, dir = this.sortDir;
@@ -4058,30 +4300,18 @@ var ocLang = window.ocLang || '';
             }
             var self = this;
             if (!key || !dir) {
-                // activity first: devices with live traffic or open flows float to the top,
-                // idle ones stay in name order so the list does not reshuffle on its own
-                var bucket = function(v) { return v > 0 ? Math.round(Math.log(v)) : 0; };
-                arr.sort(function(a, b) {
-                    if (a.online !== b.online) return a.online ? -1 : 1;
-                    var aa = self.isActive(a) ? 1 : 0, ab = self.isActive(b) ? 1 : 0;
-                    if (aa !== ab) return ab - aa;
-                    if (aa) {
-                        var ra = bucket(self.rateOf(a)), rb = bucket(self.rateOf(b));
-                        if (rb !== ra) return rb - ra;
-                        var ca = self.connsOf(a), cb = self.connsOf(b);
-                        if (cb !== ca) return cb - ca;
-                        var ea = a.ema || 0, eb = b.ema || 0;
-                        if (eb !== ea) return eb - ea;
-                    }
-                    return self.displayName(a).localeCompare(self.displayName(b));
-                });
+                arr.sort(function(a, b) { return self.pinRank(a, b) || self.liveOrder(a, b); });
                 return arr;
             }
             arr.sort(function(a, b) {
-                if (key === 'name' || key === 'dir') {
-                    var sa = key === 'name' ? self.displayName(a) : a.dir;
-                    var sb = key === 'name' ? self.displayName(b) : b.dir;
-                    return sa.localeCompare(sb) * dir;
+                var pin = self.pinRank(a, b);
+                if (pin) return pin;
+                if (key === 'name') {
+                    return self.displayName(a).localeCompare(self.displayName(b)) * dir;
+                }
+                if (key === 'dir') {
+                    var sign = a.dir === b.dir ? 0 : (a.dir < b.dir ? -1 : 1);
+                    return sign ? sign * dir : self.liveOrder(a, b);
                 }
                 var va, vb;
                 if (key === 'conns') { va = self.connsOf(a); vb = self.connsOf(b); }
@@ -4121,7 +4351,7 @@ var ocLang = window.ocLang || '';
             var parts = [];
             for (var i = 0; i < arr.length; i++) {
                 var d = arr[i];
-                parts.push([d.key, d.name, d.hostname, d.ip, d.ip6, d.mac, d.vendor, d.autoType, d.dir, d.icon, d.online ? 1 : 0].join('~'));
+                parts.push([d.key, d.name, d.hostname, d.ip, d.ip6, d.mac, d.vendor, d.autoType, d.dir, d.icon, d.online ? 1 : 0, d.pin ? 1 : 0].join('~'));
             }
             return parts.join('|') + '#' + ((this.env && this.env.need_fix) ? 1 : 0) + '#' + this.query;
         },
@@ -4136,10 +4366,10 @@ var ocLang = window.ocLang || '';
         },
 
         loadChartLib: function() {
-            if (this.chartLoading || typeof Chart !== 'undefined' || !window.ocChartUrl) return;
+            if (this.chartLoading || typeof Chart !== 'undefined') return;
             this.chartLoading = true;
             var self = this;
-            ocRequireScript(window.ocChartUrl, function() {
+            ocRequireChart(function() {
                 self.chartLoading = false;
                 self.lastStruct = null;
                 if (self.active) self.renderList();
@@ -4275,7 +4505,8 @@ var ocLang = window.ocLang || '';
 
             var name = this.displayName(d);
             var ipLine = [d.ip, d.ip6].filter(Boolean).join(' · ');
-            var tipParts = [name];
+            var tipParts = [];
+            if (d.name || d.hostname) tipParts.push(name);
             if (d.vendor) tipParts.push(d.vendor);
             if (d.ip) tipParts.push(d.ip);
             if (d.ip6) tipParts.push(d.ip6);
@@ -4300,6 +4531,16 @@ var ocLang = window.ocLang || '';
                 avatarInner = '<span class="ac-brand-mark">' + acEscape(d.vendor.charAt(0).toUpperCase()) + '</span>';
             } else {
                 avatarInner = '<svg><use href="#' + this.deviceIcon(d) + '"/></svg>';
+            }
+            var isPinned = !!d.pin;
+            if (d.mac) {
+                out += '<button type="button" class="ac-pin' + (isPinned ? ' on' : '') + '" aria-pressed="' + (isPinned ? 'true' : 'false') + '" title="' + (isPinned ? '<%:Unpin%>' : '<%:Pin to top%>') + '">'
+                    + '<svg class="ac-pin-a" width="13" height="13" aria-hidden="true"><use href="#oc-icon-pin"/></svg>'
+                    + '<svg class="ac-pin-b" width="13" height="13" aria-hidden="true"><use href="#oc-icon-pinned"/></svg>'
+                    + '</button>';
+            } else {
+                // ip-only rows cannot store meta on the router, keep their width aligned
+                out += '<span class="ac-pin ac-pin-empty" aria-hidden="true"></span>';
             }
             out += '<span class="ac-avatar' + (brandWordmark ? ' wordmark' : '') + '">' + avatarInner + '<span class="ac-status"></span></span>';
             out += '<div class="ac-id"><span class="ac-name" title="<%:Click to set name and icon%>"><span class="ac-name-text">' + acEscape(name) + '</span>';
@@ -4560,6 +4801,12 @@ var ocLang = window.ocLang || '';
             if (listEl) {
                 listEl.addEventListener('click', function(e) {
                     var t = e.target;
+                    var pinBtn = t.closest ? t.closest('.ac-pin') : null;
+                    if (pinBtn) {
+                        var pinRow = pinBtn.closest('.ac-row');
+                        if (pinRow) self.togglePin(self.deviceByKey(pinRow.getAttribute('data-dev')), pinBtn);
+                        return;
+                    }
                     var hit = t.closest ? t.closest('.ac-name, .ac-avatar') : null;
                     if (hit) {
                         var row = hit.closest('.ac-row');
@@ -4833,8 +5080,9 @@ var ocLang = window.ocLang || '';
             }
 
             if (status.clash && status.daip) {
+                // keep the start log so a page opened from another tab shows the run already in progress
                 if (!WSManager.hasActiveConnections()) {
-                    LogManager.startLogDisplay(null, false, 'view');
+                    LogManager.startLogDisplay(null, true, 'view', true);
                 }
                 initializeWebSocketConnections(status);
             } else {
@@ -4843,6 +5091,9 @@ var ocLang = window.ocLang || '';
                 if (status.clash) {
                     syncDataSource();
                 } else {
+                    StatsWSMeta.probed = false;
+                    StatsWSMeta.available = null;
+                    StatsWSMeta.retryAfter = 0;
                     NetworkStatsManager.stop();
                     NetworkStatsManager.resetStats();
                 }
@@ -4862,12 +5113,8 @@ var ocLang = window.ocLang || '';
         OverwriteSubscribeManager.init();
         SubscriptionManager.init();
         UsageHelpManager.init();
+        FloatHintManager.init();
         loadAnnouncement();
-        var guideBubble = document.getElementById('guide-bubble');
-        if (guideBubble && localStorage.getItem('oc_guide_done') !== '1') {
-            guideBubble.classList.add('show');
-            setTimeout(function() { guideBubble.classList.remove('show'); }, 6000);
-        }
     }, 300);
 
     setTimeout(function() { check_core(); }, 1000);
@@ -4887,6 +5134,9 @@ var ocLang = window.ocLang || '';
     var StatsWSMeta = {
         protocol: null,
         token: null,
+        available: null,
+        probed: false,
+        retryAfter: 0,
         endpoints: {
             traffic: '/traffic',
             connections: '/connections',
@@ -4899,11 +5149,10 @@ var ocLang = window.ocLang || '';
         }
     };
 
-    function syncDataSource() {
+    function syncDataSource(skipConnect) {
         var status = StateManager.current_status;
         var req = (typeof StatsChart !== 'undefined' && StatsChart.requiredSources) ? StatsChart.requiredSources() : { ws: [], sys: true };
-        var needsNetworkFallback = status && status.clash && status.daip && !StatsWSMeta.protocol &&
-            (StatsChart.view === 'cards' || req.ws.length > 0);
+        var wantsStats = !!(status && status.clash && status.daip && (StatsChart.view === 'cards' || req.ws.length > 0));
 
         if (status && status.clash && req.sys) {
             if (!SystemStatusManager.isEnabled) SystemStatusManager.start();
@@ -4911,13 +5160,24 @@ var ocLang = window.ocLang || '';
             SystemStatusManager.stop();
         }
 
-        if (needsNetworkFallback) {
+        // every required socket must be up, otherwise its card would stop updating
+        var wsActive = req.ws.length > 0;
+        for (var j = 0; j < req.ws.length; j++) {
+            var live = WSManager.connections[req.ws[j]];
+            if (!live || live.state !== WSManager.connectionStates.CONNECTED) {
+                wsActive = false;
+                break;
+            }
+        }
+
+        // polling is the baseline and only yields once a socket is really connected
+        if (wantsStats && !wsActive) {
             if (!NetworkStatsManager.isEnabled) NetworkStatsManager.start();
         } else {
             NetworkStatsManager.stop();
         }
 
-        if (!StatsWSMeta.protocol) return;
+        if (skipConnect || !StatsWSMeta.protocol || StatsWSMeta.available === false || Date.now() < (StatsWSMeta.retryAfter || 0)) return;
 
         var types = ['traffic', 'connections', 'memory'];
         for (var i = 0; i < types.length; i++) {
@@ -4925,8 +5185,10 @@ var ocLang = window.ocLang || '';
             if (req.ws.indexOf(t) >= 0) {
                 var conn = WSManager.connections[t];
                 var active = conn && (conn.state === WSManager.connectionStates.CONNECTED || conn.state === WSManager.connectionStates.CONNECTING);
-                if (!active) {
-                    var url = StatsWSMeta.protocol + StatsWSMeta.endpoints[t] + (StatsWSMeta.token ? '?token=' + StatsWSMeta.token : '');
+                // a pending backoff timer owns the next attempt; do not race it here
+                var pending = !!(WSManager.pendingReconnect && WSManager.pendingReconnect[t]);
+                if (!active && !pending) {
+                    var url = StatsWSMeta.protocol + StatsWSMeta.endpoints[t] + (StatsWSMeta.token ? '?token=' + encodeURIComponent(StatsWSMeta.token) : '');
                     WSManager.createConnection(t, url, StatsWSMeta.handlers[t]);
                 }
             } else {
@@ -4942,10 +5204,67 @@ var ocLang = window.ocLang || '';
             return false;
         }
 
+        if (StatsWSMeta.available === false) {
+            StatsWSMeta.protocol = null;
+            syncDataSource();
+            return false;
+        }
+
         StatsWSMeta.protocol = getDashboardWebSocketOrigin(status);
         StatsWSMeta.token = status.dase;
+        if (!StatsWSMeta.probed) {
+            var apiOrigin = ocGetDashboardApiOrigin(status);
+            // only the same-origin proxy needs the check; a direct core origin works as before
+            if (apiOrigin.indexOf('/oc-api') > 0) ocProbeStatsWs(apiOrigin, StatsWSMeta.token);
+        }
         syncDataSource();
         return true;
+    }
+
+    // The same-origin /oc-api only exists behind the nginx proxy; probe it once instead
+    // of retrying sockets that can only answer 404 (uHTTPd has no reverse proxy).
+    function ocProbeStatsWs(apiOrigin, token) {
+        var settled = false;
+        var finish = function(available) {
+            if (settled) return;
+            settled = true;
+            StatsWSMeta.probed = true;
+            if (available !== null) StatsWSMeta.available = available;
+            if (available === false) {
+                StatsWSMeta.protocol = null;
+                WSManager.closeAll();
+            }
+            if (typeof syncDataSource === 'function') syncDataSource();
+        };
+        if (typeof window.fetch !== 'function') {
+            finish(null);
+            return;
+        }
+        var headers = {};
+        if (token) headers.Authorization = 'Bearer ' + token;
+        var timer = setTimeout(function() { finish(null); }, 4000);
+        window.fetch(apiOrigin + '/version', {
+            method: 'GET',
+            redirect: 'manual',
+            cache: 'no-store',
+            credentials: 'omit',
+            headers: headers
+        }).then(function(res) {
+            clearTimeout(timer);
+            // only a 404 proves the proxy is missing; 502/503 and other codes stay unknown
+            if (res.status === 404) {
+                finish(false);
+                return;
+            }
+            if (res.status === 200 || res.status === 401) {
+                finish(true);
+                return;
+            }
+            finish(null);
+        }).catch(function() {
+            clearTimeout(timer);
+            finish(null);
+        });
     }
 
     function AnnouncementAnimator(config) {
@@ -5143,20 +5462,7 @@ var ocLang = window.ocLang || '';
             init: init,
             pause: pause,
             resume: resume,
-            destroy: destroy,
-            updateAnnouncements: function(newList, newRandomFlag) {
-                announcements = newList || announcements;
-                isRandomTips = (newRandomFlag !== undefined) ? newRandomFlag : isRandomTips;
-                currentIndex = 0;
-                if (pauseTimeout) clearTimeout(pauseTimeout);
-                if (nextAnimationTimeout) clearTimeout(nextAnimationTimeout);
-                if (animationEndHandler) {
-                    contentElement.removeEventListener('animationend', animationEndHandler);
-                    animationEndHandler = null;
-                }
-                contentElement.classList.remove('scrolling');
-                startSingleScroll();
-            }
+            destroy: destroy
         };
     }
 
@@ -5235,8 +5541,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_run_mode(value) {
-        LogManager.markCoreStart();
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'init');
+        LogManager.startSettingLog('<%:Saving...%>', 'init');
         return SettingsManager.switchSetting(
             'run_mode',
             value,
@@ -5274,8 +5579,7 @@ var ocLang = window.ocLang || '';
 
         var previous = currentDnsMode;
 
-        LogManager.markCoreStart();
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'init');
+        LogManager.startSettingLog('<%:Saving...%>', 'init');
         setDnsModeUI(value);
         if (DOMCache.dns_fakeip) DOMCache.dns_fakeip.disabled = true;
         if (DOMCache.dns_redirhost) DOMCache.dns_redirhost.disabled = true;
@@ -5293,6 +5597,7 @@ var ocLang = window.ocLang || '';
         }
 
         function finish(success) {
+            LogManager.endSettingLog();
             SettingsManager.pendingOperations.delete(opKey);
             SettingsManager.pendingSettings.delete('dns_mode');
             if (DOMCache.dns_fakeip) DOMCache.dns_fakeip.disabled = false;
@@ -5367,7 +5672,7 @@ var ocLang = window.ocLang || '';
             }
         ];
         StateManager.batchUpdateDOM(updates);
-        StatsChart.totals = { up: data.uploadTotal || null, down: data.downloadTotal || null };
+        StatsChart.totals = { up: data.uploadTotal == null ? null : data.uploadTotal, down: data.downloadTotal == null ? null : data.downloadTotal };
         if (StatsChart.metric === 'traffic') StatsChart.updateLegendValues();
         StatsChart.feed("conn", data.connections ? Object.keys(data.connections).length : 0);
     }
@@ -5732,8 +6037,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_oc_setting_oversea(value) {
-        LogManager.markCoreStart();
-        LogManager.startLogDisplay('<%:Saving...%>', false, 'view');
+        LogManager.startSettingLog('<%:Saving...%>', 'view');
         return SettingsManager.switchSetting(
             'oversea',
             value,
@@ -5842,7 +6146,6 @@ var ocLang = window.ocLang || '';
             }
         }
 
-        if (isEnabled) LogManager.markCoreStart();
         LogManager.startLogDisplay(isEnabled ? '<%:Starting...%>' : '<%:Stopping...%>', false, 'init');
         XHR.get('<%=url("admin", "services", "openclash", "action")%>', requestParams, function(x, status) {
             if (x && x.status == 200 && status && status.status === 'success') {
@@ -5857,7 +6160,7 @@ var ocLang = window.ocLang || '';
                 var errorMessage = isEnabled ?
                     '<%:Failed to start OpenClash%>' :
                     '<%:Failed to stop OpenClash%>';
-                ocAlert(errorMessage);
+                ocAlert((status && status.message) || errorMessage);
 
                 if (DOMCache.clash) {
                     DOMCache.clash.innerHTML = '<b style="color:var(--error-color)"><%:Operation Failed%></b>';
@@ -5896,25 +6199,22 @@ var ocLang = window.ocLang || '';
 
         pluginToggleUserAction = true;
 
-        LogManager.markCoreStart();
         LogManager.startLogDisplay('<%:Switching Config...%>', false, 'init');
 
         XHR.get('<%=url("admin", "services", "openclash", "switch_config")%>', {
             config_file: currentConfig
         }, function(x, status) {
-            if (x && x.status == 200 && status.status === 'success') {
+            var ok = x && x.status == 200 && status && status.status === 'success';
+            if (ok) {
                 ConfigFileManager.refreshConfigList();
                 setTimeout(function() {
                     pluginToggleUserAction = false;
-                    updatePluginToggleState(StateManager.current_status.clash || false);
+                    updatePluginToggleState((StateManager.current_status && StateManager.current_status.clash) || false);
                 }, 2000);
             } else {
-                ocAlert('<%:Failed to switch config file:%> ' + (status.message || '<%:Unknown error%>'));
-
-                if (DOMCache.oclog) {
-                    DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Switch Failed%></b>';
-                }
-
+                var reason = (status && status.message) || '<%:Unknown error%>';
+                ocAlert('<%:Failed to switch config file:%> ' + reason);
+                LogManager.pushIssue('<%:Switch Failed%> · ' + reason);
                 pluginToggleUserAction = false;
             }
         });
@@ -5937,14 +6237,14 @@ var ocLang = window.ocLang || '';
 
         pluginToggleUserAction = true;
 
-        LogManager.markCoreStart();
         LogManager.startLogDisplay('<%:Updating Config...%>', false, 'openclash.sh');
 
         XHR.get('<%=url("admin", "services", "openclash", "update_config")%>', {
-            filename: filename
+            filename: filename,
+            config_file: currentConfig
         }, function(x, status) {
             if (x && x.status == 200) {
-                if (status.status === 'success') {
+                if (status && status.status === 'success') {
                     setTimeout(function() {
 
                         refreshSubscriptionInfo();
@@ -5957,18 +6257,14 @@ var ocLang = window.ocLang || '';
                 } else {
                     pluginToggleUserAction = false;
 
-                    if (DOMCache.oclog) {
-                        DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Update Failed%></b>';
-                    }
-
-                    ocAlert('<%:Failed to update config file:%> ' + (status.message || status.error || '<%:Unknown error%>'));
+                    var reason = (status && (status.message || status.error)) || '<%:Unknown error%>';
+                    LogManager.pushIssue('<%:Update Failed%> · ' + reason);
+                    ocAlert('<%:Failed to update config file:%> ' + reason);
                 }
             } else {
                 pluginToggleUserAction = false;
 
-                if (DOMCache.oclog) {
-                    DOMCache.oclog.innerHTML = '<b style="color:var(--error-color)"><%:Update Failed%></b>';
-                }
+                LogManager.pushIssue('<%:Update Failed%>');
 
                 ocAlert('<%:Failed to update config file, please try again later%>');
             }
@@ -6004,7 +6300,6 @@ var ocLang = window.ocLang || '';
             requestParams.config_file = selectedConfig;
         }
 
-        LogManager.markCoreStart();
         LogManager.startLogDisplay('<%:Restarting...%>', false, 'init');
 
         XHR.get('<%=url("admin", "services", "openclash", "action")%>', requestParams, function(x, status) {
@@ -6014,14 +6309,14 @@ var ocLang = window.ocLang || '';
             if (x && x.status == 200 && status && status.status === 'success') {
                 setTimeout(function() {
                     pluginToggleUserAction = false;
-                    updatePluginToggleState(StateManager.current_status.clash || false);
+                    updatePluginToggleState((StateManager.current_status && StateManager.current_status.clash) || false);
                 }, 2000);
                 ConfigFileManager.refreshConfigList();
             } else {
                 if (toggleElement) {
                     toggleElement.disabled = false;
                 }
-                ocAlert('<%:Failed to restart core%>');
+                ocAlert((status && status.message) || '<%:Failed to restart core%>');
 
                 pluginToggleUserAction = false;
             }
@@ -6039,8 +6334,7 @@ var ocLang = window.ocLang || '';
         SubscriptionManager.currentConfigFile = currentConfig;
         SubscriptionManager.retryCount = 0;
 
-        var filename = SubscriptionManager.extractFilename(currentConfig);
-        localStorage.removeItem('sub_info_' + filename);
+        localStorage.removeItem('oc_sub_info_by_file_' + currentConfig.split('/').pop());
         SubscriptionManager.getSubscriptionInfo();
         OverwriteSubscribeManager.load(true);
         return false;
@@ -6084,7 +6378,7 @@ var ocLang = window.ocLang || '';
 
         requireEditorScript('config_upload.js', 'ConfigUploader', function() {
             if (typeof SubscriptionUrlSetter !== 'undefined' && SubscriptionUrlSetter.show) {
-                SubscriptionUrlSetter.show(filename, "refreshSubscriptionInfo()");
+                SubscriptionUrlSetter.show(filename, "refreshSubscriptionInfo()", currentConfig);
             } else {
                 ocAlert('<%:Failed to load the interface, please refresh the page and try again%>');
             }
@@ -6133,7 +6427,7 @@ var ocLang = window.ocLang || '';
                         ocToast('<%:Backup File Restore Successful!%>', 'success');
                         setTimeout(function() { window.location.reload(); }, 1200);
                     } else {
-                        ocToast('<%:Backup File Restore Failed!%>', 'error');
+                        ocToast('<%:Backup File Restore Failed!%> <%:Restore settings from a full backup or a backup excluding cores%>', 'error');
                     }
                 }).catch(function() {
                     ocToast('<%:Backup File Restore Failed!%>', 'error');
@@ -6161,7 +6455,7 @@ var ocLang = window.ocLang || '';
 
         function openSummary() {
             if (typeof ConfigUploader !== 'undefined' && ConfigUploader.showSummary) {
-                ConfigUploader.showSummary(filename, "ConfigFileManager.refreshConfigList()");
+                ConfigUploader.showSummary(currentConfig, "ConfigFileManager.refreshConfigList()");
             } else {
                 ocAlert('<%:Failed to load the interface, please refresh the page and try again%>');
             }
@@ -6191,7 +6485,8 @@ var ocLang = window.ocLang || '';
         }
 
         XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_data")%>', {
-            filename: filename
+            filename: filename,
+            config_file: currentConfig
         }, function(x, status) {
             if (x.status == 200) {
                     requireEditorScript('config_upload.js', 'ConfigUploader', function() {
@@ -6300,7 +6595,7 @@ var ocLang = window.ocLang || '';
 
         panel.innerHTML = '<div class="tp-head">'
             + '<div class="tp-title"><%:Switch Theme%></div>'
-            + '<button type="button" class="icon-btn" id="tp-close" title="<%:Close%>"><svg width="14" height="14"><use href="#oc-icon-close"/></svg></button>'
+            + ocIconButtonHtml('close', '<%:Close%>', 'id="tp-close"')
             + '</div>'
             + '<div class="tp-label"><%:Mode%></div>'
             + '<div class="tp-seg" id="tp-modes">'

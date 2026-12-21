@@ -4,16 +4,18 @@ local openclash = "openclash"
 local uci = luci.model.uci.cursor()
 local fs = require "luci.openclash"
 local sys = require "luci.sys"
+local UTIL = require "luci.util"
 local json = require "luci.jsonc"
 local HTTP = require "luci.http"
 local DISP = require "luci.dispatcher"
 local sid = arg[1]
-local age_section
+local age_values = {}
+local save_subscription
 local profiles = require "luci.openclash_profiles"
 local file_path = HTTP.formvalue("file", true)
 local unified = file_path ~= nil
 local profile = unified and profiles.find(file_path, fs, uci)
-local source_content, stream, stream_error, commit_requested, apply_requested
+local source_content, stream, stream_complete, stream_error, commit_requested, apply_requested
 if unified then
 	if not profile or profile.ambiguous then
 		HTTP.status(409, "Conflicting or invalid configuration")
@@ -22,11 +24,14 @@ if unified then
 	sid = profile.sid
 	HTTP.setfilehandler(function(meta, chunk, eof)
 		if not meta or meta.name ~= "oc_editor_content" then return end
-		if not profile.editable then stream_error = true; return end
+		if not profile.editable or stream_complete then stream_error = true; return end
 		if not stream and chunk then stream = io.tmpfile() end
 		if not stream then stream_error = true; return end
 		if chunk and not stream:write(chunk) then stream_error = true end
-		if eof then stream:flush() end
+		if eof then
+			stream_complete = true
+			if not stream:flush() then stream_error = true end
+		end
 	end)
 end
 
@@ -111,11 +116,16 @@ end
 
 ---- UA
 o = s:option(Value, "sub_ua", "User-Agent")
-o.default = "clash-verge/v2.4.5"
-o.description = translate("Used for Downloading Subscriptions, Defaults to").." "..o.default
-o:value("clash-verge/v2.4.5")
-o:value("clash.meta/1.19.20")
-o:value("Clash")
+local sub_ua_preset_list = fs.sub_ua_presets()
+o.default = sub_ua_preset_list[1] or "auto"
+o.description = translate("Subscription download User-Agent. Default:").." "..o.default..". "..translate("Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA.")
+for _, value in ipairs(sub_ua_preset_list) do
+        if value == "auto" then
+                o:value(value, translate("Auto"))
+        else
+                o:value(value)
+        end
+end
 o.rmempty = true
 
 ---- automatic update participation
@@ -160,12 +170,14 @@ for l in file:lines() do
 	end
 end
 file:close()
+o:value("", translate("Default Template"))
 o:value("0", translate("Custom Template"))
 
 ---- Custom Template
 o = s:option(Value, "custom_template_url", translate("Custom Template URL"))
 o.rmempty = true
-o.placeholder = translate("Not Null")
+o.placeholder = translate("Optional")
+o.description = translate("Leave this field blank to use subconverter's default configuration")
 o.datatype = "or(host, string)"
 o:depends("template", "0")
 
@@ -263,127 +275,54 @@ o.rmempty = true
 o.placeholder = "x-hwid: my-device-id"
 o:depends("ad_option", "1")
 
+local function age_field(option, key)
+	function option.cfgvalue(self, section)
+		local name = m.uci:get(openclash, section, "name") or section
+		local keys = fs.get_age_keys(name, m.uci)
+		return keys[key] or ""
+	end
+	function option.write(self, section, value)
+		age_values[key] = value
+	end
+	function option.remove(self, section)
+		age_values[key] = ""
+	end
+end
+
+save_subscription = function()
+	local name = m.uci:get(openclash, sid, "name") or sid
+	if not fs.is_safe_filename(name) then return false end
+	local current, err = fs.get_age_keys(name, m.uci)
+	if err then return false end
+	if current.hidden or not next(age_values) then
+		return fs.commit_config_change(m.uci, function() return true end, sid)
+	end
+	local secret = age_values.secret or current.secret
+	local public = age_values.public or current.public
+	local proposed, failure = fs.validate_age_keys(secret, public, age_values.algo or current.algo)
+	if failure then return false end
+	return fs.change_age_keys(m.uci, name, proposed, current, nil, sid)
+end
+
 o = s:option(ListValue, "config_age_algo", translate("Age Key Type"))
 o:depends("ad_option", "1")
 o.description = translate("Age Encryption For Config, Click For More:").." ".."<a href='javascript:void(0)' onclick='javascript:return winOpen(\"https://wiki.metacubex.one/config/proxy-providers/?age-secret-key#age-secret-key\")'>"..translate("Age Encryption Introduce").."</a>"
 o:value("keygen", "x25519")
 o:value("pq", "PQ (mlkem768-x25519)")
 o.rmempty = true
-function o.cfgvalue(self, section)
-	local name = m.uci:get(openclash, section, "name") or section
-	local v = ""
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		if s.name == name then
-			v = s.algo or ""
-			age_section = s['.name']
-			return false
-		end
-	end)
-	return v
-end
-function o.write(self, section, value)
-	local name = m.uci:get(openclash, section, "name") or section
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		if s.name == name then
-			age_section = s['.name']
-			return false
-		end
-	end)
-	if not age_section and value and value ~= "" then
-		age_section = m.uci:add(openclash, "config_age_secret")
-		if age_section then m.uci:set(openclash, age_section, "name", name) end
-	end
-	if age_section then
-		if value and value ~= "" then
-			m.uci:set(openclash, age_section, "algo", value)
-		else
-			m.uci:delete(openclash, age_section, "algo")
-		end
-	end
-end
-function o.remove(self, section)
-	self:write(section, "")
-end
+age_field(o, "algo")
 
 o = s:option(Value, "config_age_secret", translate("Secret Key"))
 o.rmempty = true
 o:depends("ad_option", "1")
 o.placeholder = "AGE-SECRET-KEY-..."
-function o.cfgvalue(self, section)
-	local name = m.uci:get(openclash, section, "name") or section
-	local v = ""
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		if s.name == name then
-			v = s.secret or ""
-			age_section = s['.name']
-			return false
-		end
-	end)
-	return v
-end
-function o.write(self, section, value)
-	local name = m.uci:get(openclash, section, "name") or section
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		if s.name == name then
-			age_section = s['.name']
-			return false
-		end
-	end)
-	if not age_section and value and value ~= "" then
-		age_section = m.uci:add(openclash, "config_age_secret")
-		if age_section then m.uci:set(openclash, age_section, "name", name) end
-	end
-	if age_section then
-		if value and value ~= "" then
-			m.uci:set(openclash, age_section, "secret", value)
-		else
-			m.uci:delete(openclash, age_section, "secret")
-		end
-	end
-end
-function o.remove(self, section)
-	self:write(section, "")
-end
+age_field(o, "secret")
 
 o = s:option(Value, "config_age_public", translate("Public Key"))
 o.rmempty = true
 o:depends("ad_option", "1")
 o.placeholder = "age..."
-function o.cfgvalue(self, section)
-	local name = m.uci:get(openclash, section, "name") or section
-	local v = ""
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		if s.name == name then
-			v = s.public or ""
-			age_section = s['.name']
-			return false
-		end
-	end)
-	return v
-end
-function o.write(self, section, value)
-	local name = m.uci:get(openclash, section, "name") or section
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		if s.name == name then
-			age_section = s['.name']
-			return false
-		end
-	end)
-	if not age_section and value and value ~= "" then
-		age_section = m.uci:add(openclash, "config_age_secret")
-		if age_section then m.uci:set(openclash, age_section, "name", name) end
-	end
-	if age_section then
-		if value and value ~= "" then
-			m.uci:set(openclash, age_section, "public", value)
-		else
-			m.uci:delete(openclash, age_section, "public")
-		end
-	end
-end
-function o.remove(self, section)
-	self:write(section, "")
-end
+age_field(o, "public")
 
 o = s:option(DummyValue, "_generate_age_btn", "")
 o:depends("ad_option", "1")
@@ -395,6 +334,23 @@ if unified then
 	o.confirm_overwrite = true
 	o.reload_after_update = true
 	o.no_restart = true
+end
+
+---- Dedicated Overwrite Module
+o = s:option(Value, "sub_overwrite_url", translate("Dedicated Module"))
+o.template = "openclash/sub_overwrite_url"
+o.rows = 5
+o.wrap = "off"
+o.rmempty = true
+o:depends("ad_option", "1")
+o.placeholder = translate("One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash")
+o.description = translate("OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.")
+function o.validate(self, value)
+	if value then
+		value = value:gsub("\r\n?", "\n")
+		value = value:gsub("%c*$", "")
+	end
+	return value
 end
 end
 
@@ -435,77 +391,77 @@ end
 
 m.commit_handler = function(self)
 	if not commit_requested then return end
-	if stream_error then
-		if stream then stream:close(); stream = nil end
-		self.message = translate("Failed to save config file to disk")
+	if stream then
+		if not stream_complete then stream_error = true end
+		if not stream_error then
+			stream_error = not stream:seek("set")
+			if not stream_error then
+				source_content = stream:read("*a")
+				stream_error = source_content == nil
+			end
+		end
+		stream:close()
+		stream = nil
+	end
+
+	local finish_source, overwrite_url, sub_name, sub_ua
+	local subscription_saved
+	local function save()
+		local current = profiles.find(file_path, fs, luci.model.uci.cursor())
+		if not current or current.ambiguous or current.sid ~= sid then return false end
+		local schedule = sid and fs.config_subscribe_schedule(sid, m.uci)
+		if profile.editable and source_content and (not schedule or schedule.auto_update ~= "1") and source_content ~= fs.readfile(file_path) then
+			if not current.editable then return false end
+			local upload = fs.stage_upload(file_path, true)
+			if not upload then return false end
+			upload:write(source_content, true)
+			local failure
+			failure, finish_source = upload:finish(true, function(stage)
+				return fs.prepare_config_edit(file_path, stage)
+			end, fs.install_file)
+			if failure then return false end
+		end
+
+		if sid then
+			sub_name = m.uci:get(openclash, sid, "name") or ""
+			sub_ua = m.uci:get(openclash, sid, "sub_ua") or ""
+			local sub_address = m.uci:get(openclash, sid, "address") or ""
+			overwrite_url = m.uci:get(openclash, sid, "sub_overwrite_url") or ""
+			if m.uci:get(openclash, sid, "ad_option") ~= "1" then
+				overwrite_url = ""
+				m.uci:delete(openclash, sid, "sub_overwrite_url")
+			end
+			m.uci:delete(openclash, sid, "sub_overwrite_option")
+			if not save_subscription() then return false end
+			subscription_saved = true
+			fs.sync_sub_overwrite_modules(m.uci, {
+				raw = overwrite_url,
+				sub_name = sub_name,
+				fallback_name = fs.resolve_sub_overwrite_name(sub_name, sub_address),
+				config_path = fs.config_file_path(sub_name)
+			})
+			return m.uci:commit(openclash)
+		end
+		return fs.commit_config_change(m.uci, function() return true end)
+	end
+	local saved = not stream_error and fs.with_config_lock(function()
+		local ok, result = pcall(save)
+		if finish_source then finish_source(subscription_saved or (ok and result)) end
+		return ok and result
+	end)
+	if not saved then
+		if sid then m.uci:revert(openclash, sid) end
+		self.message = translate("Failed to save")
 		return
 	end
-	if unified and profile.editable and (stream or source_content) then
-		if stream then stream:seek("set"); source_content = stream:read("*a"); stream:close(); stream = nil end
-		local scheduled = sid and profiles.auto_update({auto_update=m.uci:get(openclash, sid, "auto_update")}, m.uci:get(openclash, "config", "auto_update"))
-		if source_content and not scheduled and source_content ~= fs.readfile(file_path) then
-			if not profiles.writable(file_path, fs, luci.model.uci.cursor()) then
-				self.message = translate("Disable automatic updates and save before editing this configuration")
-				return
-			end
-			if not fs.writefile(file_path, source_content) then
-				self.message = translate("Failed to save config file to disk")
-				return
-			end
-		end
-	end
-	local to_delete = {}
-	m.uci:foreach(openclash, "config_age_secret", function(s)
-		local sec = m.uci:get(openclash, s['.name'], "secret") or ""
-		if (not unified or s.name == fs.filename(profile.name)) and (sec == "" or sec == nil) then
-			table.insert(to_delete, { sid = s['.name'], name = s.name or "" })
-		end
-	end)
-	-- Before removing the age keys, decrypt each affected config file so it
-	-- stays readable after the keys are gone. The field writes above have
-	-- already dropped the secret in the working cursor, so read the previous
-	-- value from a fresh cursor (the change is not committed to disk yet).
-	local old_uci = luci.model.uci.cursor()
-	for _, d in ipairs(to_delete) do
-		local old_secret = old_uci:get(openclash, d.sid, "secret") or ""
-		local can_delete = true
-		if old_secret ~= "" and d.name and d.name ~= "" then
-			local config_paths = {
-				"/etc/openclash/config/" .. d.name .. ".yaml",
-				"/etc/openclash/" .. d.name .. ".yaml",
-			}
-			for _, config_path in ipairs(config_paths) do
-				if fs.access(config_path) then
-					local fp = io.open(config_path, "rb")
-					if fp then
-						local content = fp:read("*a")
-						fp:close()
-						if content and content:find("BEGIN AGE ENCRYPTED FILE", 1, true) then
-							local plain = fs.age_decrypt(old_secret, content)
-							if plain and plain ~= "" then
-								local fo = io.open(config_path, "wb")
-								if fo then
-									fo:write(plain)
-									fo:close()
-								end
-							else
-								can_delete = false
-							end
-						end
-					end
-				end
-			end
-		end
-		if can_delete then
-			m.uci:delete(openclash, d.sid)
-		end
-	end
-	m.uci:commit(openclash)
 	sys.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
-	if apply_requested and unified and profile.exists then
-		m.uci:set(openclash, "config", "config_path", file_path)
-		m.uci:set(openclash, "config", "enable", "1")
-		m.uci:commit(openclash)
+	if overwrite_url and #fs.parse_sub_overwrite_links(overwrite_url) > 0 and fs.access("/usr/share/openclash/openclash_sub_overwrite.sh") then
+		sys.call(string.format("sh /usr/share/openclash/openclash_sub_overwrite.sh sync %s %s %s >/dev/null 2>&1",
+			UTIL.shellquote(sid), UTIL.shellquote(sub_name), UTIL.shellquote(sub_ua)))
+	end
+	if apply_requested and profile.exists then
+		local selected, message = fs.save_config_selection(m.uci, file_path, "1")
+		if not selected then self.message = message; return end
 		sys.call("/etc/init.d/openclash restart >/dev/null 2>&1 &")
 	end
 	HTTP.redirect(m.redirect)
@@ -523,9 +479,6 @@ o.inputstyle = "reset"
 if unified then o.template = "openclash/config_back" end
 o.write = function()
 	if sid then m.uci:revert(openclash, sid) end
-	if age_section then
-		m.uci:revert(openclash, age_section)
-	end
 	HTTP.redirect(DISP.build_url("admin/services/openclash/config"))
 end
 

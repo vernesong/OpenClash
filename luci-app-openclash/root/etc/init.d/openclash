@@ -10,6 +10,8 @@ USE_PROCD=1
 . $IPKG_INSTROOT/usr/share/openclash/log.sh
 . $IPKG_INSTROOT/usr/share/openclash/uci.sh
 . $IPKG_INSTROOT/usr/share/openclash/openclash_curl.sh
+. $IPKG_INSTROOT/usr/share/openclash/openclash_direct_download.sh
+. $IPKG_INSTROOT/usr/share/openclash/openclash_quick.sh
 
 [ -f /etc/openwrt_release ] && {
 FW4=$(command -v fw4)
@@ -24,13 +26,26 @@ DNSMASQ_CONF_DIR=${DNSMASQ_CONF_DIR%*/}
 CLASH="/etc/openclash/clash"
 CLASH_CONFIG="/etc/openclash"
 CRON_FILE="/etc/crontabs/root"
+OVERWRITE_CRON_FILE="/tmp/openclash_overwrite_cron"
 CACHE_PATH="/etc/openclash/cache.db"
+CUSTOM_DIR="/etc/openclash/custom"
+SYSTEM_HOSTS_FILE="$CUSTOM_DIR/openclash_custom_system_hosts.list"
+SYSTEM_HOSTS_TAG="#openclash-system-hosts"
+LOCAL_NETWORK_FILE="$CUSTOM_DIR/openclash_custom_localnetwork_ipv4.list"
+LOCAL_NETWORK_FILE6="$CUSTOM_DIR/openclash_custom_localnetwork_ipv6.list"
+CHNROUTE_PASS_FILE="$CUSTOM_DIR/openclash_custom_chnroute_pass.list"
+CHNROUTE_PASS_FILE6="$CUSTOM_DIR/openclash_custom_chnroute6_pass.list"
+CUSTOM_FIREWALL_FILE="$CUSTOM_DIR/openclash_custom_firewall_rules.sh"
+CUSTOM_OVERWRITE_FILE="$CUSTOM_DIR/openclash_custom_overwrite.sh"
+CHNROUTE_IPSET="$CLASH_CONFIG/china_ip_route.ipset"
+CHNROUTE_IPSET6="$CLASH_CONFIG/china_ip6_route.ipset"
+HOSTS_FILE="/etc/hosts"
+FIREWALL_INCLUDE="/var/etc/openclash.include"
 LOG_FILE="/tmp/openclash.log"
 START_LOG="/tmp/openclash_start.log"
 PROXY_FWMARK="0x162"
 PROXY_ROUTE_TABLE="0x162"
-PROXY_THROW_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16"
-QUICK_START_CHECK=false
+PROXY_THROW_NETS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
 QUICK_START=true
 
 # Escape hatch for the proxy routing table when source validation uses the fwmark.
@@ -39,24 +54,29 @@ QUICK_START=true
 # applied. Marked proxy traffic then resolves its source inside the proxy table,
 # whose only route is "local default dev lo": the kernel classes it as a martian
 # source and drops every packet without any log or counter. The throw entries make
-# that lookup fall through to the main table. Ranges that overlap the fake-ip
-# range prefix are skipped so fake-ip routing stays intact.
+# that lookup fall through to the main table. They follow the local network bypass
+# list, because a throw route also matches destination lookups and would otherwise
+# pull the remote private ranges that must be proxied back out to the WAN; ranges
+# overlapping the fake-ip prefix are skipped so fake-ip routing stays intact.
 proxy_throw_route_add()
 {
-   local cidr fakeprefix
+   local cidr fakeprefix nets
    fakeprefix=$(echo "$1" | cut -d'/' -f1 | cut -d'.' -f1,2)
-   for cidr in $PROXY_THROW_NETS; do
+   if [ -f "$LOCAL_NETWORK_FILE" ]; then
+      nets=$(sed 's/#.*//' "$LOCAL_NETWORK_FILE")
+   else
+      nets=$PROXY_THROW_NETS
+   fi
+   for cidr in $nets; do
       [ "$(echo "$cidr" | cut -d'.' -f1,2)" = "$fakeprefix" ] && continue
       ip route replace throw "$cidr" table "$PROXY_ROUTE_TABLE" 2>/dev/null
    done
 }
 
+# flush by type: the list may have been edited since the routes were added
 proxy_throw_route_del()
 {
-   local cidr
-   for cidr in $PROXY_THROW_NETS; do
-      ip route del throw "$cidr" table "$PROXY_ROUTE_TABLE" 2>/dev/null
-   done
+   ip route flush table "$PROXY_ROUTE_TABLE" type throw 2>/dev/null
 }
 
 cron_quote()
@@ -141,7 +161,7 @@ add_subscribe_cron()
       fi
    else
       config_get "week" "$section" "config_update_week_time" "$(uci_get_config "config_update_week_time" || echo 0)"
-      config_get "hour" "$section" "auto_update_time" "$(uci_get_config "auto_update_time" || echo 1)"
+      config_get "hour" "$section" "auto_update_time" "$(uci_get_config "auto_update_time" || echo 0)"
       case "$week" in
          "*"|[0-6]) ;;
          *) week=0 ;;
@@ -161,6 +181,32 @@ add_subscribe_cron()
    fi
 }
 
+# Accept LuCI selections and handwritten lists, ranges and steps.
+valid_cron_field()
+{
+   local value item
+   case "$1:$2" in
+      hour:[0-9]|hour:[01][0-9]|hour:2[0-3]|weekday:[0-6]|hour:"*"|weekday:"*") return 0 ;;
+      *:|*:*[!A-Za-z0-9*,/-]*) return 1 ;;
+      hour:*) value='0*([0-9]|1[0-9]|2[0-3])' ;;
+      weekday:*) value='(sun|mon|tue|wed|thu|fri|sat|0*[0-6])' ;;
+      *) return 1 ;;
+   esac
+   item="([*]|$value(-$value)?)(/0*[1-9][0-9]*)?"
+   printf '%s\n' "$2" | LC_ALL=C grep -Eiq "^$item(,$item)*$"
+}
+
+add_config_cron()
+{
+   local enable_opt="$1" day_opt="$2" week_opt="$3" cmd="$4" day week
+   [ "$(uci_get_config "$enable_opt")" = "1" ] || return 0
+   day=$(uci_get_config "$day_opt")
+   week=$(uci_get_config "$week_opt")
+   valid_cron_field hour "$day" || day=1
+   valid_cron_field weekday "$week" || week=0
+   cron_append "0 $day * * $week $cmd #openclash-cron-task"
+}
+
 add_cron()
 {
    touch "$CRON_FILE"
@@ -171,13 +217,16 @@ add_cron()
    config_load "openclash"
    config_foreach add_subscribe_cron "config_subscribe"
 
-   [ "$(uci_get_config "geo_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geo_update_day_time" || 1) * * $(uci_get_config "geo_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh ipdb #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geosite_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geosite_update_day_time" || 1) * * $(uci_get_config "geosite_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geosite #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geoip_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoip_update_day_time" || 1) * * $(uci_get_config "geoip_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoip #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "geoasn_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "geoasn_update_day_time" || 1) * * $(uci_get_config "geoasn_update_week_time" || 0) /usr/share/openclash/openclash_geo.sh geoasn #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "chnr_auto_update")" -eq 1 ] && echo "0 $(uci_get_config "chnr_update_day_time" || 1) * * $(uci_get_config "chnr_update_week_time" || 0) /usr/share/openclash/openclash_chnroute.sh #openclash-cron-task" >> "$CRON_FILE"
-   [ "$(uci_get_config "auto_restart")" -eq 1 ] && echo "0 $(uci_get_config "auto_restart_day_time" || 1) * * $(uci_get_config "auto_restart_week_time" || 0) /etc/init.d/openclash restart #openclash-cron-task" >> "$CRON_FILE"
+   add_config_cron "geo_auto_update" "geo_update_day_time" "geo_update_week_time" "/usr/share/openclash/openclash_geo.sh ipdb"
+   add_config_cron "geosite_auto_update" "geosite_update_day_time" "geosite_update_week_time" "/usr/share/openclash/openclash_geo.sh geosite"
+   add_config_cron "geoip_auto_update" "geoip_update_day_time" "geoip_update_week_time" "/usr/share/openclash/openclash_geo.sh geoip"
+   add_config_cron "geoasn_auto_update" "geoasn_update_day_time" "geoasn_update_week_time" "/usr/share/openclash/openclash_geo.sh geoasn"
+   add_config_cron "chnr_auto_update" "chnr_update_day_time" "chnr_update_week_time" "/usr/share/openclash/openclash_chnroute.sh"
+   add_config_cron "auto_restart" "auto_restart_day_time" "auto_restart_week_time" "/etc/init.d/openclash restart"
 
+   if [ -s "$OVERWRITE_CRON_FILE" ]; then
+      sed -n '/ #openclash-overwrite-download$/p' "$OVERWRITE_CRON_FILE" >> "$CRON_FILE"
+   fi
    config_foreach add_overwrite_cron "config_overwrite"
 
    crontab "$CRON_FILE"
@@ -190,10 +239,11 @@ del_cron()
    # restarting crond would cgroup-kill every running cron job, including the
    # caller of a cron triggered stop, crontab only makes crond reload the file
    crontab $CRON_FILE
+   rm -f "$OVERWRITE_CRON_FILE"
 } >/dev/null 2>&1
 
 save_dnsmasq_server() {
-   if [ -z "$1" ] || [ "$1" == "127.0.0.1#${dns_port}" ]; then
+   if [ -z "$1" ] || [ "$1" = "127.0.0.1#${dns_port}" ]; then
      return
    fi
 
@@ -201,7 +251,7 @@ save_dnsmasq_server() {
 }
 
 set_dnsmasq_server() {
-   if [ -z "$1" ] || [ "$1" == "127.0.0.1#${dns_port}" ]; then
+   if [ -z "$1" ] || [ "$1" = "127.0.0.1#${dns_port}" ]; then
      return
    fi
 
@@ -226,7 +276,7 @@ load_ip_route_pass() {
             else
                ipset -! create china_ip_route_pass hash:net family inet hashsize 1024 maxelem 1000000
             fi
-            awk '!/^$/&&!/^#/&&!/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("'${settype}'=/%s/'${nftflag}'china_ip_route_pass'" "'\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute_pass.list >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf
+            awk '!/^$/&&!/^#/&&!/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("'${settype}'=/%s/'${nftflag}'china_ip_route_pass'" "'\n",$0)}' "$CHNROUTE_PASS_FILE" >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf
             for ip in $(uci_get_config "china_ip_route_pass"); do
                [ -z "$ip" ] && continue
                echo "$ip" | awk '!/^$/&&!/^#/&&!/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("'${settype}'=/%s/'${nftflag}'china_ip_route_pass'" "'\n",$0)}'
@@ -243,7 +293,7 @@ load_ip_route_pass() {
                else
                   ipset -! create china_ip6_route_pass hash:net family inet6 hashsize 1024 maxelem 1000000
                fi
-               awk '!/^$/&&!/^#/&&/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("'${settype}'=/%s/'${nftflag}'china_ip_route_pass'" "'\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute6_pass.list >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf
+               awk '!/^$/&&!/^#/&&/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("'${settype}'=/%s/'${nftflag}'china_ip_route_pass'" "'\n",$0)}' "$CHNROUTE_PASS_FILE6" >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf
                for ip in $(uci_get_config "china_ip6_route_pass"); do
                   [ -z "$ip" ] && continue
                   echo "$ip" | awk '!/^$/&&!/^#/&&/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("'${settype}'=/%s/'${nftflag}'china_ip_route_pass'" "'\n",$0)}'
@@ -272,7 +322,7 @@ load_ip_route_pass() {
          if [ "$enable_redirect_dns" != "2" ]; then
             mkdir -p ${DNSMASQ_CONF_DIR}
             ipset -! create china_ip_route_pass hash:net family inet hashsize 1024 maxelem 1000000
-            awk '!/^$/&&!/^#/&&!/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("ipset=/%s/china_ip_route_pass'" "'\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute_pass.list >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf
+            awk '!/^$/&&!/^#/&&!/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("ipset=/%s/china_ip_route_pass'" "'\n",$0)}' "$CHNROUTE_PASS_FILE" >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf
             for ip in $(uci_get_config "china_ip_route_pass"); do
                [ -z "$ip" ] && continue
                echo "$ip" | awk '!/^$/&&!/^#/&&!/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("ipset=/%s/china_ip_route_pass'" "'\n",$0)}'
@@ -285,7 +335,7 @@ load_ip_route_pass() {
             if [ "$enable_redirect_dns" != "2" ]; then
                mkdir -p ${DNSMASQ_CONF_DIR}
                ipset -! create china_ip6_route_pass hash:net family inet6 hashsize 1024 maxelem 1000000
-               awk '!/^$/&&!/^#/&&/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("ipset=/%s/china_ip_route_pass'" "'\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute6_pass.list >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf
+               awk '!/^$/&&!/^#/&&/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("ipset=/%s/china_ip_route_pass'" "'\n",$0)}' "$CHNROUTE_PASS_FILE6" >>${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf
                for ip in $(uci_get_config "china_ip6_route_pass"); do
                   [ -z "$ip" ] && continue
                   echo "$ip" | awk '!/^$/&&!/^#/&&/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("ipset=/%s/china_ip_route_pass'" "'\n",$0)}'
@@ -302,6 +352,45 @@ load_ip_route_pass() {
       fi
    fi
 }
+
+# Drop only the tagged lines: the system hosts file is also written by other
+# services, a read-modify-write of the whole file would race with them.
+restore_system_hosts()
+{
+   [ -f "$HOSTS_FILE" ] || return 0
+   sed -i "/$SYSTEM_HOSTS_TAG/d" "$HOSTS_FILE"
+}
+
+apply_system_hosts()
+{
+   local enabled valid
+
+   enabled="$custom_system_host"
+   # an overwrite module entry is enough to enable the feature
+   [ -n "$system_host" ] && enabled=1
+   valid=""
+   if [ "$enabled" = "1" ]; then
+      valid=$({
+         [ -s "$SYSTEM_HOSTS_FILE" ] && sed 's/\r$//' "$SYSTEM_HOSTS_FILE"
+         # overwrite module entries are comma separated
+         [ -n "$system_host" ] && printf '%s\n' "$system_host" | tr ',' '\n'
+      } | awk -v tag="$SYSTEM_HOSTS_TAG" '{
+         sub(/\r$/, "")
+         sub(/^[[:space:]]+/, "")
+         if ($0 ~ /^#/ || NF < 2) next
+         # a hex-only token such as "bad" must not pass as an address
+         is4 = ($1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)
+         is6 = ($1 ~ /:/ && $1 ~ /^[0-9A-Fa-f:.]+$/)
+         if (!is4 && !is6) next
+         entry = $0 " " tag
+         if (seen[entry]++) next
+         print entry
+      }')
+   fi
+   restore_system_hosts
+   [ -n "$valid" ] && printf '%s\n' "$valid" >> "$HOSTS_FILE"
+   [ -n "$(pidof dnsmasq)" ] && kill -HUP "$(pidof dnsmasq)" 2>/dev/null
+} >/dev/null 2>&1
 
 change_dnsmasq() {
    if ! /etc/init.d/dnsmasq enabled; then
@@ -375,7 +464,7 @@ restore_dnsmasq()
          config_load "openclash"
          config_list_foreach "config" "dnsmasq_server" set_dnsmasq_server
       }
-      if [ "$dnsmasq_noresolv" == "0" ] || [ -z "$dnsmasq_noresolv" ] || [ -z "$(uci -q show dhcp.@dnsmasq[0].server)" ]; then
+      if [ "$dnsmasq_noresolv" = "0" ] || [ -z "$dnsmasq_noresolv" ] || [ -z "$(uci -q show dhcp.@dnsmasq[0].server)" ]; then
          uci -q set dhcp.@dnsmasq[0].noresolv=0
          if [ -n "$dnsmasq_resolvfile" ] && [ -n "$(grep nameserver $dnsmasq_resolvfile)" ]; then
             uci -q set dhcp.@dnsmasq[0].resolvfile="$dnsmasq_resolvfile"
@@ -428,8 +517,11 @@ revert_dnsmasq()
    uci -q commit dhcp
    uci -q commit openclash
 
+   /etc/init.d/dnsmasq restart
+
    masq_port=$(uci -q get dhcp.@dnsmasq[0].port)
-   if [ "$(nslookup www.apple.com 127.0.0.1:${masq_port} >/dev/null 2>&1 || echo $?)" = "1" ]; then
+   [ -z "$masq_port" ] && masq_port="53"
+   if [ "$masq_port" != "0" ] && ! nslookup www.apple.com "127.0.0.1:${masq_port}" >/dev/null 2>&1; then
       resolv_file=$(uci -q get dhcp.@dnsmasq[0].resolvfile)
       [ -z "$resolv_file" ] && resolv_file="/tmp/resolv.conf.d/resolv.conf.auto"
       wan_dns=$(/usr/share/openclash/openclash_get_network.lua "dns")
@@ -456,9 +548,8 @@ nameserver 119.29.29.29
 nameserver 8.8.8.8
 EOF
       fi
+      /etc/init.d/dnsmasq reload
    fi
-
-   /etc/init.d/dnsmasq restart
 
 } >/dev/null 2>&1
 
@@ -479,13 +570,11 @@ sub_info_set()
       return
    fi
 
-   if [ "$name" == "$2" ] && [ -n "$3" ]; then
-      if [ "$sub_info_setted" != "1" ]; then
-         uci -q delete openclash.$section.url
-      fi
+   if [ "$name" = "$2" ] && [ -n "$3" ]; then
+      sub_info_setted=1
+      uci -q get openclash.$section.url | tr ' ' '\n' | grep -Fxq -- "$3" && return
       uci -q add_list openclash.$section.url="$3"
       uci -q commit openclash
-      sub_info_setted=1
    fi
 }
 
@@ -500,7 +589,7 @@ sub_info_get()
       return
    fi
 
-   if [ -z "$address" ]; then
+   if [ -z "$address" ] || { [ "$address" = "oixcloud://managed" ] && [ -z "$(uci_get_config "oix_token")" ]; }; then
       return
    fi
 
@@ -561,14 +650,14 @@ config_check()
 #rm -rf "/etc/openclash/*.y*" 2>/dev/null
 cp "$RAW_CONFIG_FILE" "$TMP_CONFIG_FILE"
 
-ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
+OC_RAW_CONFIG_FILE="$RAW_CONFIG_FILE" OC_TMP_CONFIG_FILE="$TMP_CONFIG_FILE" ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
 begin
-   config = YAML.load_file('$RAW_CONFIG_FILE');
+   config = YAML.load_file(ENV['OC_RAW_CONFIG_FILE']);
    # A file without a document still needs a mapping for the overwrite stage
-   YAML.dump({}, '$TMP_CONFIG_FILE') if config == {};
+   YAML.dump({}, ENV['OC_TMP_CONFIG_FILE']) if config == {};
 rescue Exception => e
    YAML.LOG_ERROR('Unable To Parse Config File,【' + e.message + '】');
-   system 'rm -rf ${TMP_CONFIG_FILE}';
+   system('rm', '-rf', ENV['OC_TMP_CONFIG_FILE']);
 end
 " 2>/dev/null >> $LOG_FILE
 if [ $? -ne 0 ]; then
@@ -579,42 +668,6 @@ elif [ ! -f "$TMP_CONFIG_FILE" ] || [ ! -s "$TMP_CONFIG_FILE" ]; then
    start_fail
 fi
 }
-
-check_run_quick()
-{
-   if $QUICK_START_CHECK; then
-      return
-   fi
-
-   QUICK_START_CHECK=true
-
-   cat "/tmp/openclash.change" | while read -r i; do
-      file_path=$(echo "$i" |awk -F ' #edited time# ' '{print $1}')
-      if [ -z "$(grep "$file_path #edited time# $(date -r "$file_path")$" "/tmp/openclash.change")" ]; then
-         LOG_TIP "Because of the file【 $file_path 】modificated, Pause quick start..."
-         rm -rf /tmp/openclash.change
-         break
-      fi
-   done
-
-   if [ ! -f "/tmp/openclash.change" ]; then
-      QUICK_START=false
-   fi
-} >/dev/null 2>&1
-
-write_run_quick()
-{
-   : > "/tmp/openclash.change"
-   {
-      echo "/etc/config/openclash"
-      echo "$RAW_CONFIG_FILE"
-      echo "$CONFIG_FILE"
-      ls -d /etc/openclash/custom/* 2>/dev/null
-      ls -d /etc/openclash/overwrite/* 2>/dev/null
-   } | while read -r file; do
-      echo "$file #edited time# $(date -r "$file")" >> "/tmp/openclash.change"
-   done
-} >/dev/null 2>&1
 
 #运行模式处理
 do_run_mode()
@@ -642,12 +695,34 @@ do_run_mode()
    fi
 }
 
+# An update may have installed a new file in the selected location before startup.
+migrate_resource()
+{
+   local source="$2" target="$1"
+   if [ "$small_flash_memory" = "1" ]; then
+      source="$1"
+      target="$2"
+   fi
+   [ -f "$source" ] && [ ! -L "$source" ] || return 0
+   # A forced overwrite download can replace the flash symlink with a newer file.
+   if [ ! -s "$source" ]; then
+      [ -f "$target" ] && [ -s "$target" ] && [ ! -L "$target" ] || return 1
+   elif [ ! -f "$target" ] || [ ! -s "$target" ] || [ -L "$target" ] || [ "$source" -nt "$target" ]; then
+      replace_openclash_file cp "$source" "$target" || return 1
+   fi
+   if [ "$small_flash_memory" = "1" ]; then
+      ln -sf "$target" "$source"
+   else
+      rm -f "$source"
+   fi
+}
+
 do_run_file()
 {
 
    #Some MIPS devices file system cound not use db
-   source "/etc/openwrt_release"
-   [ "$small_flash_memory" == "1" ] || [ -n "$(echo $core_version |grep mips)" ] || [ -n "$(echo $DISTRIB_ARCH |grep mips)" ] || [ -n "$(opkg status libc 2>/dev/null |grep 'Architecture' |awk -F ': ' '{print $2}' |grep mips)" ] || [ -n "$(apk list libc 2>/dev/null |grep mips)" ] && mkdir -p /tmp/etc/openclash && CACHE_PATH="/tmp/etc/openclash/cache.db"
+   . "/etc/openwrt_release"
+   [ "$small_flash_memory" = "1" ] || [ -n "$(echo $core_version |grep mips)" ] || [ -n "$(echo $DISTRIB_ARCH |grep mips)" ] || [ -n "$(opkg status libc 2>/dev/null |grep 'Architecture' |awk -F ': ' '{print $2}' |grep mips)" ] || [ -n "$(apk list libc 2>/dev/null |grep mips)" ] && mkdir -p /tmp/etc/openclash && CACHE_PATH="/tmp/etc/openclash/cache.db"
 
    [ -f "/etc/openclash/geosite.dat" ] && {
       mv "/etc/openclash/geosite.dat" "/etc/openclash/GeoSite.dat"
@@ -657,24 +732,25 @@ do_run_file()
       mv "/etc/openclash/geoip.dat" "/etc/openclash/GeoIP.dat"
    }
 
+   local resource migration_failed=0
+   for resource in Country.mmdb GeoSite.dat GeoIP.dat ASN.mmdb Model.bin china_ip_route.ipset china_ip6_route.ipset; do
+      if ! migrate_resource "$CLASH_CONFIG/$resource" "/tmp/etc/openclash/$resource"; then
+         LOG_WARN "Unable to move $resource, retaining the original file"
+         migration_failed=1
+      fi
+   done
+
    if [ "$small_flash_memory" != "1" ]; then
       meta_core_path="/etc/openclash/core/clash_meta"
       ipdb_path="/etc/openclash/Country.mmdb"
-      chnr_path="/etc/openclash/china_ip_route.ipset"
-      chnr6_path="/etc/openclash/china_ip6_route.ipset"
+      chnr_path="$CHNROUTE_IPSET"
+      chnr6_path="$CHNROUTE_IPSET6"
       geosite_path="/etc/openclash/GeoSite.dat"
       geoip_path="/etc/openclash/GeoIP.dat"
       asn_path="/etc/openclash/ASN.mmdb"
       lgbm_path="/etc/openclash/Model.bin"
-      mv "/tmp/etc/openclash/Country.mmdb" "$ipdb_path"
-      mv "/tmp/etc/openclash/china_ip_route.ipset" "$chnr_path"
-      mv "/tmp/etc/openclash/china_ip6_route.ipset" "$chnr6_path"
-      mv "/tmp/etc/openclash/GeoSite.dat" "$geosite_path"
-      mv "/tmp/etc/openclash/GeoIP.dat" "$geoip_path"
-      mv "/tmp/etc/openclash/ASN.mmdb" "$asn_path"
-      mv "/tmp/etc/openclash/Model.bin" "$lgbm_path"
       mv "/tmp/etc/openclash/core/" "/etc/openclash"
-      if [ "$CACHE_PATH" != "/tmp/etc/openclash/cache.db" ]; then
+      if [ "$CACHE_PATH" != "/tmp/etc/openclash/cache.db" ] && [ "$migration_failed" = 0 ]; then
          rm -rf "/tmp/etc/openclash"
       fi
    else
@@ -686,13 +762,6 @@ do_run_file()
       geoip_path="/tmp/etc/openclash/GeoIP.dat"
       asn_path="/tmp/etc/openclash/ASN.mmdb"
       lgbm_path="/tmp/etc/openclash/Model.bin"
-      [ ! -h "/etc/openclash/Country.mmdb" ] && mv "/etc/openclash/Country.mmdb" "$ipdb_path"
-      [ ! -h "/etc/openclash/china_ip_route.ipset" ] && mv "/etc/openclash/china_ip_route.ipset" "$chnr_path"
-      [ ! -h "/etc/openclash/china_ip6_route.ipset" ] && mv "/etc/openclash/china_ip6_route.ipset" "$chnr6_path"
-      [ ! -h "/etc/openclash/GeoSite.dat" ] && mv "/etc/openclash/GeoSite.dat" "$geosite_path"
-      [ ! -h "/etc/openclash/GeoIP.dat" ] && mv "/etc/openclash/GeoIP.dat" "$geoip_path"
-      [ ! -h "/etc/openclash/ASN.mmdb" ] && mv "/etc/openclash/ASN.mmdb" "$asn_path"
-      [ ! -h "/etc/openclash/Model.bin" ] && mv "/etc/openclash/Model.bin" "$lgbm_path"
       mv "/etc/openclash/core/" "/tmp/etc/openclash"
    fi
 
@@ -703,7 +772,7 @@ do_run_file()
 
    if [ -n "$OIX_TOKEN" ]; then
       core_type="Oix"
-   elif [ "$smart_enable" -eq 1 ] || [ "$core_type" == "Smart" ]; then
+   elif [ "$smart_enable" -eq 1 ] || [ "$core_type" = "Smart" ]; then
       core_type="Smart"
    else
       core_type="Meta"
@@ -768,11 +837,11 @@ do_run_file()
    }
 
    [ -f "$chnr_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$chnr_path" /etc/openclash/china_ip_route.ipset
+      ln -s "$chnr_path" "$CHNROUTE_IPSET"
    }
 
    [ -f "$chnr6_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$chnr6_path" /etc/openclash/china_ip6_route.ipset
+      ln -s "$chnr6_path" "$CHNROUTE_IPSET6"
    }
 
    [ -f "$asn_path" ] && [ "$small_flash_memory" = "1" ] && {
@@ -791,7 +860,7 @@ do_run_file()
       fi
    fi
 
-   if [ "$CACHE_PATH" == "/tmp/etc/openclash/cache.db" ]; then
+   if [ "$CACHE_PATH" = "/tmp/etc/openclash/cache.db" ]; then
       [ ! -f "$CACHE_PATH" ] && touch "$CACHE_PATH"
       ln -s "$CACHE_PATH" /etc/openclash/cache.db
    else
@@ -927,15 +996,15 @@ check_core_status()
          done
          if [ "$ipv6_mode" -eq 2 ] || [ "$ipv6_mode" -eq 3 ]; then
             ip -6 route add default dev utun table "$PROXY_ROUTE_TABLE"
-            ip -6 rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 1888
+            ip -6 rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             # the router's own fake-ip6 packets need a route before the output marking, forwarded packets still use the main table
             if [ "$fake_ip_range6_enable" = "1" ] && { [ "$router_self_proxy" = "1" ] || ([ "$enable_redirect_dns" != "2" ] && [ "$en_mode" = "fake-ip" ]); }; then
-               ip -6 rule add iif lo to "$fakeip_range6" lookup "$PROXY_ROUTE_TABLE" pref 1887
+               ip -6 rule add iif lo to "$fakeip_range6" lookup "$PROXY_ROUTE_TABLE" pref 998
             fi
          fi
          if [ -n "$en_mode_tun" ]; then
             ip route add default dev utun table "$PROXY_ROUTE_TABLE"
-            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 1888
+            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             proxy_throw_route_add "$fakeip_range"
          fi
       fi
@@ -962,17 +1031,17 @@ check_core_status()
    fi
 
    # dns redirect is set after the core started to avoid its own lookup failure
-   if [ "$1" == "start" ]; then
+   if [ "$1" = "start" ]; then
       refresh_empty_providers
       change_dnsmasq "$enable_redirect_dns"
       set_firewall
+      apply_system_hosts
       LOG_TIP "OpenClash Start Successful!"
+      quick_state_commit
    else
       set_firewall
       LOG_TIP "Firewall Reload Successful!"
    fi
-
-   write_run_quick
 } >/dev/null 2>&1
 
 start_run_core()
@@ -992,11 +1061,24 @@ start_run_core()
       rm -rf "$TMP_CONFIG_FILE"
    fi
    chown root:root "$CLASH"
+   if [ -n "$OIX_TEAM_MEMBER_ID" ]; then
+      # A core without the oix dispatcher treats the subcommand as a config path and starts a server
+      case "$("$CLASH" -v 2>/dev/null)" in
+         *oix*) ;;
+         *) LOG_ERROR "Team plans require an updated oixCloud core"; start_fail ;;
+      esac
+      if ! "$CLASH" oix team --check >/dev/null 2>&1; then
+         LOG_ERROR "Team plans require an updated oixCloud core"
+         start_fail
+      fi
+   fi
    procd_open_instance "openclash"
    procd_set_param env SAFE_PATHS=/usr/share/openclash:/etc/ssl
    procd_append_param env CLASH_AGE_SECRET_KEY="$SECRET_KEY"
    procd_append_param env OIX_TOKEN="$OIX_TOKEN"
-   procd_set_param command /bin/sh -c "exec $CLASH -d $CLASH_CONFIG -f \"$CONFIG_FILE\" >> $LOG_FILE 2>&1"
+   procd_append_param env OIX_TEAM_MEMBER_ID="$OIX_TEAM_MEMBER_ID"
+   procd_append_param env OIX_DEVICE_KEY_DIR=/etc/openclash
+   procd_set_param command /bin/sh -c 'exec "$0" -d "$1" -f "$2" >> "$3" 2>&1' "$CLASH" "$CLASH_CONFIG" "$CONFIG_FILE" "$LOG_FILE"
    procd_set_param user "root"
    procd_set_param group "nogroup"
    procd_set_param limits nproc="unlimited" as="unlimited" memlock="unlimited" nofile="1000000 1000000"
@@ -1013,9 +1095,18 @@ nft_ac_add()
       return
    fi
 
-   nft add element inet fw4 "$2" { "$1" }
-   [ -n "$3" ] && nft add element inet fw4 "$3" { "$1" }
+   local set="$2"
+   case "$1" in *:*) set="${3:-$2}" ;; esac
+   nft add element inet fw4 "$set" { "$1" }
 } >/dev/null 2>&1
+
+# Merge AC list values from the UCI config and the overwrite module (@overwrite[0]).
+ac_combined_values()
+{
+   for ac_value in $(uci -q get openclash.config."$1" 2>/dev/null) $(uci -q get openclash.@overwrite[0]."$1" 2>/dev/null); do
+      printf '%s\n' "$ac_value"
+   done | tr ',' '\n' | sed '/^[[:space:]]*$/d' | sort -u
+}
 
 ac_add()
 {
@@ -1023,8 +1114,9 @@ ac_add()
       return
    fi
 
-   ipset add "$2" "$1"
-   [ -n "$3" ] && ipset add "$3" "$1"
+   local set="$2"
+   case "$1" in *:*) set="${3:-$2}" ;; esac
+   ipset add "$set" "$1"
 } >/dev/null 2>&1
 
 wan_name_add()
@@ -1232,11 +1324,11 @@ fw4_has_dns_hijack_rule()
    esac
 }
 
-# Keep the router's own DNS traffic on OpenClash for local and Tailscale private targets,
-# including the Tailscale DNS stub, whose names are answered back by the ts.net nameserver-policy.
+# Keep the router's own DNS traffic on OpenClash for local and Tailscale private targets.
+# In dnsmasq redirect mode, the forwarder's own private DNS is left direct (uid 0 stays hijacked).
 add_router_dns_hijack_nft()
 {
-   local family="$1" dnsport dnsproto daddr_match router_dns_rules handle
+   local family="$1" dnsport dnsproto daddr_match local_match router_dns_rules handle dnsmasq_uid
 
    if [ "$router_self_proxy" != 1 ]; then
       return
@@ -1249,6 +1341,12 @@ add_router_dns_hijack_nft()
       return
    fi
 
+   dnsmasq_uid=""
+   if [ "$enable_redirect_dns" -eq 1 ]; then
+      dnsmasq_uid=$(id -u dnsmasq 2>/dev/null)
+      [ "$dnsmasq_uid" = "0" ] && dnsmasq_uid=""
+   fi
+
    if [ "$family" = "ipv6" ]; then
       dnsproto="meta nfproto {ipv6} ip6 nexthdr {tcp,udp}"
       daddr_match="ip6 daddr fd7a:115c:a1e0::/48"
@@ -1259,19 +1357,39 @@ add_router_dns_hijack_nft()
       router_dns_rules=$(nft -a list chain inet fw4 nat_output 2>/dev/null |grep 'OpenClash Router DNS Hijack' |grep -v 'ip6 nexthdr')
    fi
 
+   local_match="fib daddr type local"
+   if [ -n "$dnsmasq_uid" ]; then
+      local_match="$local_match meta skuid != $dnsmasq_uid"
+      daddr_match="$daddr_match meta skuid != $dnsmasq_uid"
+   fi
+
+   if [ "$family" = "ipv6" ]; then
+      for handle in $(nft -a list chain inet fw4 input 2>/dev/null |grep 'OpenClash Tailscale Stub Accept' |grep 'ip6 saddr' |awk -F '# handle ' '{print$2}'); do
+         nft delete rule inet fw4 input handle "$handle"
+      done
+      nft insert rule inet fw4 input position 0 iifname \"lo\" ip6 saddr fd7a:115c:a1e0::53 udp sport 53 counter accept comment \"OpenClash Tailscale Stub Accept\"
+      nft insert rule inet fw4 input position 0 iifname \"lo\" ip6 saddr fd7a:115c:a1e0::53 tcp sport 53 counter accept comment \"OpenClash Tailscale Stub Accept\"
+   else
+      for handle in $(nft -a list chain inet fw4 input 2>/dev/null |grep 'OpenClash Tailscale Stub Accept' |grep -v 'ip6 saddr' |awk -F '# handle ' '{print$2}'); do
+         nft delete rule inet fw4 input handle "$handle"
+      done
+      nft insert rule inet fw4 input position 0 iifname \"lo\" ip saddr 100.100.100.100 udp sport 53 counter accept comment \"OpenClash Tailscale Stub Accept\"
+      nft insert rule inet fw4 input position 0 iifname \"lo\" ip saddr 100.100.100.100 tcp sport 53 counter accept comment \"OpenClash Tailscale Stub Accept\"
+   fi
+
    nft 'add chain inet fw4 nat_output { type nat hook output priority -1; }'
 
    for handle in $(echo "$router_dns_rules" |awk -F '# handle ' '{print$2}'); do
       nft delete rule inet fw4 nat_output handle "$handle"
    done
 
-   nft insert rule inet fw4 nat_output position 0 $dnsproto th dport 53 fib daddr type local meta skgid != 65534 counter redirect to "$dnsport" comment \"OpenClash Router DNS Hijack\"
+   nft insert rule inet fw4 nat_output position 0 $dnsproto th dport 53 $local_match meta skgid != 65534 counter redirect to "$dnsport" comment \"OpenClash Router DNS Hijack\"
    nft insert rule inet fw4 nat_output position 0 $dnsproto th dport 53 $daddr_match meta skgid != 65534 counter redirect to "$dnsport" comment \"OpenClash Router DNS Hijack\"
 } >/dev/null 2>&1
 
 add_router_dns_hijack_iptables()
 {
-   local command="$1" dnsport daddr_target stub_addr proto target
+   local command="$1" dnsport daddr_target stub_addr proto target dnsmasq_uid private_owner
 
    if [ "$router_self_proxy" != 1 ]; then
       return
@@ -1293,9 +1411,29 @@ add_router_dns_hijack_iptables()
    fi
 
    for proto in udp tcp; do
+      while $command -t filter -C INPUT -i lo -s "$stub_addr" -p "$proto" --sport 53 -j ACCEPT -m comment --comment "OpenClash Tailscale Stub Accept" 2>/dev/null; do
+         $command -t filter -D INPUT -i lo -s "$stub_addr" -p "$proto" --sport 53 -j ACCEPT -m comment --comment "OpenClash Tailscale Stub Accept"
+      done
+      $command -t filter -I INPUT 1 -i lo -s "$stub_addr" -p "$proto" --sport 53 -j ACCEPT -m comment --comment "OpenClash Tailscale Stub Accept"
+   done
+
+   dnsmasq_uid=""
+   private_owner=""
+   # iptables_compat builds have no owner match, a uid condition would make the whole
+   # rule fail to load and drop the local/private hijack, so probe before using it.
+   if [ "$enable_redirect_dns" -eq 1 ] && $command -m owner -h 2>/dev/null | grep -q 'uid-owner'; then
+      dnsmasq_uid=$(id -u dnsmasq 2>/dev/null)
+      if [ -n "$dnsmasq_uid" ] && [ "$dnsmasq_uid" != "0" ]; then
+         private_owner="-m owner ! --uid-owner $dnsmasq_uid"
+      fi
+   fi
+
+   $command -t nat -S OUTPUT 2>/dev/null |grep 'OpenClash Router DNS Hijack' |grep -F -e "$daddr_target" |sed "s|^-A |$command -t nat -D |" |sh
+
+   for proto in udp tcp; do
       for target in "$daddr_target" "-m addrtype --dst-type LOCAL"; do
-         if ! $command -t nat -C OUTPUT -p "$proto" $target --dport 53 $noowner -j REDIRECT --to-ports "$dnsport" -m comment --comment "OpenClash Router DNS Hijack" 2>/dev/null; then
-            $command -t nat -I OUTPUT -p "$proto" $target --dport 53 $noowner -j REDIRECT --to-ports "$dnsport" -m comment --comment "OpenClash Router DNS Hijack"
+         if ! $command -t nat -C OUTPUT -p "$proto" $target --dport 53 $noowner $private_owner -j REDIRECT --to-ports "$dnsport" -m comment --comment "OpenClash Router DNS Hijack" 2>/dev/null; then
+            $command -t nat -I OUTPUT -p "$proto" $target --dport 53 $noowner $private_owner -j REDIRECT --to-ports "$dnsport" -m comment --comment "OpenClash Router DNS Hijack"
          fi
       done
    done
@@ -1309,7 +1447,7 @@ add_router_dns_hijack_iptables()
 
 firewall_lan_ac_traffic()
 {
-   local src_port sport_rule dscp_rule sport_ipt dscp_ipt src_ip src_ip_v6 proto target target_ enabled family dscp rule output_rule comment
+   local src_port sport_rule dscp_rule sport_ipt dscp_ipt src_ip src_ip_v6 proto target target_ enabled family dscp rule output_rule comment user_owner_probe
    config_get "src_port" "$section" "src_port" "0-65535"
    config_get "src_ip" "$section" "src_ip" ""
    config_get "proto" "$section" "proto" "both"
@@ -1321,18 +1459,18 @@ firewall_lan_ac_traffic()
    config_get "user" "$section" "user" ""
    config_get "comment" "$section" "comment" "lan_ac_traffic"
 
-   if [ "${enabled}" == "0" ]; then
+   if [ "${enabled}" = "0" ]; then
       return
    fi
 
    local e_udp=false
    local e_tcp=false
-   if [ "${proto}" == "tcp" ]; then e_tcp=true; fi
-   if [ "${proto}" == "udp" ]; then e_udp=true; fi
-   if [ "${proto}" == "both" ]; then e_tcp=true; e_udp=true; fi
+   if [ "${proto}" = "tcp" ]; then e_tcp=true; fi
+   if [ "${proto}" = "udp" ]; then e_udp=true; fi
+   if [ "${proto}" = "both" ]; then e_tcp=true; e_udp=true; fi
 
    if [ -n "$FW4" ]; then
-      if [ "${src_ip}" == "localnetwork" ]; then
+      if [ "${src_ip}" = "localnetwork" ]; then
          src_ip="ip saddr @localnetwork"
          src_ip_v6="ip6 saddr @localnetwork6"
       else
@@ -1358,7 +1496,7 @@ firewall_lan_ac_traffic()
          dscp_rule="ip dscp ${dscp}"
       fi
 
-      if [ "${target}" == "drop" ]; then
+      if [ "${target}" = "drop" ]; then
          target_="return"
       else
          target_="${target}"
@@ -1374,7 +1512,7 @@ firewall_lan_ac_traffic()
       rule_target_v6="${sport_rule} ${interface_rule} ${dscp_rule} meta nfproto {ipv6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target} comment ${comment}"
       output_rule_target_v6="${sport_rule} ${user_rule} ${interface_rule} ${dscp_rule} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target} comment ${comment}"
 
-      if [ "${family}" == "both" ] || [ "${family}" == "ipv4" ]; then
+      if [ "${family}" = "both" ] || [ "${family}" = "ipv4" ]; then
          if [ -z "${en_mode_tun}" ] || [ "${en_mode_tun}" -eq 2 ]; then
             if $e_tcp ; then
                nft insert rule inet fw4 openclash_output position 0 tcp ${output_rule_target_v4_}
@@ -1403,7 +1541,7 @@ firewall_lan_ac_traffic()
       fi
 
       if [ "${ipv6_enable}" -eq 1 ]; then
-         if [ "${family}" == "both" ] || [ "${family}" == "ipv6" ]; then
+         if [ "${family}" = "both" ] || [ "${family}" = "ipv6" ]; then
             if $e_tcp ; then
                [ -z "${user_rule}" ] && nft insert rule inet fw4 openclash_v6 position 0 tcp ${rule_target_v6_}
                nft insert rule inet fw4 openclash_output_v6 position 0 tcp ${output_rule_target_v6_}
@@ -1419,7 +1557,7 @@ firewall_lan_ac_traffic()
          fi
       fi
    else
-      if [ "${src_ip}" == "localnetwork" ]; then
+      if [ "${src_ip}" = "localnetwork" ]; then
          src_ip="-m set --match-set localnetwork src"
          src_ip_v6="-m set --match-set localnetwork6 src"
       else
@@ -1434,16 +1572,28 @@ firewall_lan_ac_traffic()
          sport_ipt="--sport ${src_port}"
       fi
 
-      if [ "${target}" == "accept" ]; then target="ACCEPT" target_="ACCEPT"; fi
-      if [ "${target}" == "return" ]; then target="RETURN" target_="RETURN"; fi
-      if [ "${target}" == "drop" ]; then target="DROP" target_="RETURN"; fi
+      if [ "${target}" = "accept" ]; then target="ACCEPT" target_="ACCEPT"; fi
+      if [ "${target}" = "return" ]; then target="RETURN" target_="RETURN"; fi
+      if [ "${target}" = "drop" ]; then target="DROP" target_="RETURN"; fi
 
       if [ -n "${interface}" ]; then
          interface_rule="-i ${interface}"
       fi
 
       if [ -n "${user}" ]; then
-         user_rule="-m owner --uid-owner ${user}"
+         if [ "${family}" = "ipv6" ]; then
+            user_owner_probe="ip6tables"
+         else
+            user_owner_probe="iptables"
+         fi
+         # iptables_compat builds have no owner match, dropping the uid condition would
+         # apply the rule to every user, so skip it instead.
+         if $user_owner_probe -m owner -h 2>/dev/null | grep -q 'uid-owner'; then
+            user_rule="-m owner --uid-owner ${user}"
+         else
+            LOG_WARN "iptables owner match is not available, skip the【${comment}】rule"
+            return
+         fi
       fi
 
       if [ -n "${dscp}" ]; then
@@ -1464,7 +1614,7 @@ firewall_lan_ac_traffic()
       rule_target_v6="! -d ${fakeip_range6} ${src_ip_v6} ${sport_ipt} ${interface_rule} ${dscp_ipt} -j ${target} -m comment --comment ${comment}"
       output_rule_target_v6="! -d ${fakeip_range6} ${src_ip_v6} ${sport_ipt} ${user_rule} ${interface_rule} ${dscp_ipt} -j ${target} -m comment --comment ${comment}"
 
-      if [ "${family}" == "both" ] || [ "${family}" == "ipv4" ]; then
+      if [ "${family}" = "both" ] || [ "${family}" = "ipv4" ]; then
          if [ -z "${en_mode_tun}" ] || [ "${en_mode_tun}" -eq 2 ]; then
             if $e_tcp ; then
                iptables -t nat -I openclash_output -p tcp ${output_rule_target_v4_}
@@ -1493,7 +1643,7 @@ firewall_lan_ac_traffic()
       fi
 
       if [ "${ipv6_enable}" -eq 1 ]; then
-         if [ "${family}" == "both" ] || [ "${family}" == "ipv6" ]; then
+         if [ "${family}" = "both" ] || [ "${family}" = "ipv6" ]; then
             if $e_tcp ; then
                [ -z "${user_rule}" ] && ip6tables -t nat -I openclash -p tcp ${rule_target_v6_}
                ip6tables -t nat -I openclash_output -p tcp ${output_rule_target_v6_}
@@ -1514,15 +1664,30 @@ firewall_lan_ac_traffic()
 set_firewall()
 {
 
-# Keep Docker bridge hooks scoped to IP families using UDP TProxy.
-if [ -e /proc/sys/net/bridge/bridge-nf-call-iptables ] && [ -z "$en_mode_tun" ] && [ "$enable_udp_proxy" -eq 1 ] && ip link show dev docker0 >/dev/null 2>&1; then
-   if ip link set dev docker0 type bridge nf_call_iptables 1 >/dev/null 2>&1; then
+# br_netfilter bridge hooks drop the socket TPROXY assigned, so proxied packets are
+# delivered locally by their original port (certificate error or connection timeout).
+# Disable them whenever TPROXY is in use; a bridge that still needs L2 iptables
+# filtering can opt in per bridge: ip link set dev <bridge> type bridge nf_call_iptables 1
+if [ -e /proc/sys/net/bridge/bridge-nf-call-iptables ] && [ -z "$en_mode_tun" ] && { [ "$enable_udp_proxy" -eq 1 ] || [ "$en_mode" = "fake-ip" ]; }; then
+   brnf_iptables="$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null)"
+   if [ "$brnf_iptables" != "0" ]; then
       printf '0\n' > /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null
+      if [ "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null)" = "0" ]; then
+         LOG_WARN "br_netfilter: Set bridge-nf-call-iptables To 0 For TPROXY, Enable It Per Bridge If That Bridge Needs iptables: ip link set dev <bridge> type bridge nf_call_iptables 1【Previous Value: ${brnf_iptables:-unknown}】"
+      else
+         LOG_WARN "br_netfilter: Can't Set bridge-nf-call-iptables To 0, TPROXY For Bridge Traffic May Fail, Run: sysctl -w net.bridge.bridge-nf-call-iptables=0 And Restart The Plugin【Current Value: ${brnf_iptables:-unknown}】"
+      fi
    fi
 fi
-if [ -e /proc/sys/net/bridge/bridge-nf-call-ip6tables ] && [ "$ipv6_enable" -eq 1 ] && [ "$enable_v6_udp_proxy" -eq 1 ] && { [ "$ipv6_mode" -eq 0 ] || [ "$ipv6_mode" -eq 1 ]; } && ip link show dev docker0 >/dev/null 2>&1; then
-   if ip link set dev docker0 type bridge nf_call_ip6tables 1 >/dev/null 2>&1; then
+if [ -e /proc/sys/net/bridge/bridge-nf-call-ip6tables ] && [ "$ipv6_enable" -eq 1 ] && { [ "$ipv6_mode" -eq 0 ] || { [ "$ipv6_mode" -eq 1 ] && [ "$enable_v6_udp_proxy" -eq 1 ]; }; }; then
+   brnf_ip6tables="$(cat /proc/sys/net/bridge/bridge-nf-call-ip6tables 2>/dev/null)"
+   if [ "$brnf_ip6tables" != "0" ]; then
       printf '0\n' > /proc/sys/net/bridge/bridge-nf-call-ip6tables 2>/dev/null
+      if [ "$(cat /proc/sys/net/bridge/bridge-nf-call-ip6tables 2>/dev/null)" = "0" ]; then
+         LOG_WARN "br_netfilter: Set bridge-nf-call-ip6tables To 0 For IPv6 TPROXY, Enable It Per Bridge If That Bridge Needs ip6tables: ip link set dev <bridge> type bridge nf_call_ip6tables 1【Previous Value: ${brnf_ip6tables:-unknown}】"
+      else
+         LOG_WARN "br_netfilter: Can't Set bridge-nf-call-ip6tables To 0, IPv6 TPROXY For Bridge Traffic May Fail, Run: sysctl -w net.bridge.bridge-nf-call-ip6tables=0 And Restart The Plugin【Current Value: ${brnf_ip6tables:-unknown}】"
+      fi
    fi
 fi
 
@@ -1534,13 +1699,13 @@ if [ -z "$(uci -q get firewall.openclash)" ] || [ -z "$(uci -q get ucitrack.@ope
    uci -q delete firewall.openclash
    uci -q set firewall.openclash=include
    uci -q set firewall.openclash.type=script
-   uci -q set firewall.openclash.path=/var/etc/openclash.include
+   uci -q set firewall.openclash.path="$FIREWALL_INCLUDE"
    [ -n "$FW4" ] || uci -q set firewall.openclash.reload=1
    uci -q commit firewall
 fi
 
 mkdir -p /var/etc
-cat > "/var/etc/openclash.include" <<-EOF
+cat > "$FIREWALL_INCLUDE" <<-EOF
 /etc/init.d/openclash reload "firewall"
 EOF
 
@@ -1587,20 +1752,20 @@ if [ -n "$FW4" ]; then
    #china ip route
    if [ "$china_ip_route" != "0" ] || [ "$disable_udp_quic" = "1" ]; then
       nft 'flush set inet fw4 china_ip_route'
-      nft -f '/etc/openclash/china_ip_route.ipset'
+      nft -f "$CHNROUTE_IPSET"
       CHNROUTE_WAIT=0
       while ( [ -z "$(nft list sets |grep "set china_ip_route {")" ] && [ "$CHNROUTE_WAIT" -le 3 ] )
       do
          sleep 3
-         nft -f '/etc/openclash/china_ip_route.ipset'
+         nft -f "$CHNROUTE_IPSET"
          let CHNROUTE_WAIT++
       done
 
       if [ "$enable_redirect_dns" != "2" ]; then
          echo "add set inet fw4 china_ip_route_pass { type ipv4_addr; flags interval; auto-merge; }" >/tmp/openclash_china_ip_route_pass.list
-         [ -z `(awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute_pass.list)` ] || {
+         [ -z `(awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s\n",$0)}' "$CHNROUTE_PASS_FILE")` ] || {
             echo "define china_ip_route_pass = {" >>/tmp/openclash_china_ip_route_pass.list
-            awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute_pass.list |sed '$ s/.$//' >>/tmp/openclash_china_ip_route_pass.list 2>/dev/null
+            awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' "$CHNROUTE_PASS_FILE" |sed '$ s/.$//' >>/tmp/openclash_china_ip_route_pass.list 2>/dev/null
             for ip in $(uci_get_config "china_ip_route_pass"); do
                [ -z "$ip" ] && continue
                echo "$ip" | awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' |sed '$ s/.$//'
@@ -1622,44 +1787,42 @@ if [ -n "$FW4" ]; then
    nft 'add set inet fw4 lan_ac_white_ipv6s { type ipv6_addr; flags interval; auto-merge; }'
    nft 'add set inet fw4 lan_ac_white_macs { type ether_addr; }'
    if [ "$lan_ac_mode" = "0" ]; then
-      if [ -n "$(uci_get_config "lan_ac_black_ips")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_black_ips" nft_ac_add "lan_ac_black_ips" "lan_ac_black_ipv6s"
-      fi
-      if [ -n "$(uci_get_config "lan_ac_black_macs")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_black_macs" nft_ac_add "lan_ac_black_macs"
-      fi
+      for lan_ac_value in $(ac_combined_values "lan_ac_black_ips"); do
+         nft_ac_add "$lan_ac_value" "lan_ac_black_ips" "lan_ac_black_ipv6s"
+      done
+      for lan_ac_value in $(ac_combined_values "lan_ac_black_macs"); do
+         nft_ac_add "$lan_ac_value" "lan_ac_black_macs"
+      done
    elif [ "$lan_ac_mode" = "1" ]; then
-      if [ -n "$(uci_get_config "lan_ac_white_ips")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_white_ips" nft_ac_add "lan_ac_white_ips" "lan_ac_white_ipv6s"
-      fi
-      if [ -n "$(uci_get_config "lan_ac_white_macs")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_white_macs" nft_ac_add "lan_ac_white_macs"
-      fi
+      for lan_ac_value in $(ac_combined_values "lan_ac_white_ips"); do
+         nft_ac_add "$lan_ac_value" "lan_ac_white_ips" "lan_ac_white_ipv6s"
+      done
+      for lan_ac_value in $(ac_combined_values "lan_ac_white_macs"); do
+         nft_ac_add "$lan_ac_value" "lan_ac_white_macs"
+      done
    fi
 
    #wan ac
-   if [ -n "$(uci_get_config "wan_ac_black_ips")" ]; then
+   if [ -n "$(ac_combined_values "wan_ac_black_ips")" ]; then
       nft 'add set inet fw4 wan_ac_black_ips { type ipv4_addr; flags interval; auto-merge; }'
       nft 'add set inet fw4 wan_ac_black_ipv6s { type ipv6_addr; flags interval; auto-merge; }'
-      config_load "openclash"
-      config_list_foreach "config" "wan_ac_black_ips" nft_ac_add "wan_ac_black_ips" "wan_ac_black_ipv6s"
+      for wan_ac_value in $(ac_combined_values "wan_ac_black_ips"); do
+         nft_ac_add "$wan_ac_value" "wan_ac_black_ips" "wan_ac_black_ipv6s"
+      done
    fi
 
-   if [ -n "$(uci_get_config "wan_ac_black_ports")" ]; then
+   if [ -n "$(ac_combined_values "wan_ac_black_ports")" ]; then
       nft 'add set inet fw4 wan_ac_black_ports { type inet_service; flags interval; }'
-      config_load "openclash"
-      config_list_foreach "config" "wan_ac_black_ports" nft_ac_add "wan_ac_black_ports"
+      for wan_ac_value in $(ac_combined_values "wan_ac_black_ports"); do
+         nft_ac_add "$wan_ac_value" "wan_ac_black_ports"
+      done
    fi
 
    #local
    nft 'add set inet fw4 localnetwork { type ipv4_addr; flags interval; auto-merge; }'
    #nft 'delete set inet fw4 localnetwork'
-   if [ -f "/etc/openclash/custom/openclash_custom_localnetwork_ipv4.list" ]; then
-      for line in `sed 's/#.*//' "/etc/openclash/custom/openclash_custom_localnetwork_ipv4.list"`
+   if [ -f "$LOCAL_NETWORK_FILE" ]; then
+      for line in `sed 's/#.*//' "$LOCAL_NETWORK_FILE"`
       do
          nft add element inet fw4 localnetwork { "$line" }
       done
@@ -1726,7 +1889,7 @@ if [ -n "$FW4" ]; then
       for handle in $(nft -a list chain inet fw4 "input_$zone" 2>/dev/null |grep 'OpenClash Proxy Accept' |awk -F '# handle ' '{print$2}'); do
          nft delete rule inet fw4 "input_$zone" handle "$handle"
       done
-      nft insert rule inet fw4 "input_$zone" position 0 ct status dnat meta l4proto {tcp,udp} th dport {$accept_ports} counter accept comment \"OpenClash Proxy Accept\"
+      nft insert rule inet fw4 "input_$zone" position 0 ct status dnat meta l4proto '{tcp,udp}' th dport {$accept_ports} counter accept comment \"OpenClash Proxy Accept\"
       nft insert rule inet fw4 "input_$zone" position 0 meta mark "$PROXY_FWMARK" counter accept comment \"OpenClash Proxy Accept\"
    done
 
@@ -1735,8 +1898,8 @@ if [ -n "$FW4" ]; then
       nft 'add chain inet fw4 openclash_wan_input'
       nft 'flush chain inet fw4 openclash_wan_input'
       nft add rule inet fw4 openclash_wan_input meta mark "$PROXY_FWMARK" counter reject
-      nft add rule inet fw4 openclash_wan_input ct status dnat meta l4proto {tcp,udp} th dport {$accept_ports} counter reject
       if [ "$intranet_allowed" -eq 1 ]; then
+         nft add rule inet fw4 openclash_wan_input ct status dnat meta l4proto '{tcp,udp}' th dport {$accept_ports} counter reject
          nft add rule inet fw4 openclash_wan_input th dport {$proxy_ports} counter reject
       fi
       for chain in $wan_zone_chains; do
@@ -1754,10 +1917,10 @@ if [ -n "$FW4" ]; then
       if ! fw4_has_dns_hijack_rule dstnat ipv4; then
          if [ "$lan_ac_mode" != "1" ]; then
             ACBLACKDNSFILTER="ip saddr != @lan_ac_black_ips ether saddr != @lan_ac_black_macs"
-            nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+            nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto '{tcp,udp}' th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
          else
-            nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
-            nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+            nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto '{tcp,udp}' th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+            nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto '{tcp,udp}' th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
          fi
       fi
    elif [ "$enable_redirect_dns" -eq 2 ]; then
@@ -1765,10 +1928,10 @@ if [ -n "$FW4" ]; then
       nft 'flush chain inet fw4 openclash_dns_redirect'
       if [ "$lan_ac_mode" != "1" ]; then
          ACBLACKDNSFILTER="ip saddr != @lan_ac_black_ips ether saddr != @lan_ac_black_macs"
-         nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+         nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto '{tcp,udp}' th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
       else
-         nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
-         nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+         nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto '{tcp,udp}' th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+         nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto '{tcp,udp}' th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
       fi
       nft "insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 counter jump openclash_dns_redirect"
    fi
@@ -1810,7 +1973,8 @@ if [ -n "$FW4" ]; then
          #udp
          if [ "$enable_udp_proxy" -eq 1 ]; then
             check_mod "nft_tproxy"
-            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
+            # keep the proxy mark routable ahead of mwan3 policy rules and below its 1000-3999 cleanup range
+            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             ip route add local 0.0.0.0/0 dev lo table "$PROXY_ROUTE_TABLE"
             proxy_throw_route_add "$fakeip_range"
             nft 'add chain inet fw4 openclash_mangle'
@@ -1821,7 +1985,7 @@ if [ -n "$FW4" ]; then
             nft 'add rule inet fw4 openclash_mangle ip daddr @localnetwork counter return'
             nft 'add rule inet fw4 openclash_mangle ct direction reply counter return'
             if [ "$en_mode" = "fake-ip" ]; then
-               nft add rule inet fw4 openclash_mangle meta l4proto { udp } ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" tproxy ip to 127.0.0.1:"$tproxy_port" counter accept
+               nft add rule inet fw4 openclash_mangle meta l4proto { udp } ip daddr { "$fakeip_range" } tproxy ip to 127.0.0.1:"$tproxy_port" mark set "$PROXY_FWMARK" counter accept
             fi
             nft 'add rule inet fw4 openclash_mangle ip daddr @wan_ac_black_ips counter return'
             nft 'add rule inet fw4 openclash_mangle th dport @wan_ac_black_ports counter return'
@@ -1845,17 +2009,17 @@ if [ -n "$FW4" ]; then
             fi
 
             nft 'add rule inet fw4 openclash_mangle ip protocol udp counter jump openclash_upnp'
-            nft add rule inet fw4 openclash_mangle meta l4proto { udp } mark set "$PROXY_FWMARK" tproxy ip to 127.0.0.1:"$tproxy_port" counter accept
+            nft add rule inet fw4 openclash_mangle meta l4proto { udp } tproxy ip to 127.0.0.1:"$tproxy_port" mark set "$PROXY_FWMARK" counter accept
             nft add rule inet fw4 mangle_prerouting meta nfproto {ipv4} $wan_guard ip protocol udp counter jump openclash_mangle
          fi
          if [ "$enable_udp_proxy" -ne 1 ] && [ "$en_mode" = "fake-ip" ]; then
             check_mod "nft_tproxy"
-            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
+            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             ip route add local 0.0.0.0/0 dev lo table "$PROXY_ROUTE_TABLE"
             proxy_throw_route_add "$fakeip_range"
             nft 'add chain inet fw4 openclash_mangle'
             nft 'flush chain inet fw4 openclash_mangle'
-            nft add rule inet fw4 openclash_mangle meta l4proto { udp } ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" tproxy ip to 127.0.0.1:"$tproxy_port" counter accept
+            nft add rule inet fw4 openclash_mangle meta l4proto { udp } ip daddr { "$fakeip_range" } tproxy ip to 127.0.0.1:"$tproxy_port" mark set "$PROXY_FWMARK" counter accept
             nft add rule inet fw4 mangle_prerouting meta nfproto {ipv4} $wan_guard ip protocol udp counter jump openclash_mangle
          fi
 
@@ -1945,7 +2109,7 @@ if [ -n "$FW4" ]; then
          nft 'add rule inet fw4 openclash_mangle_output ip daddr @localnetwork counter return'
          nft 'add rule inet fw4 openclash_mangle_output ct direction reply counter return'
          if [ "$en_mode_tun" -eq 1 ]; then
-            nft add rule inet fw4 openclash_mangle_output meta l4proto {tcp,udp} ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" counter
+            nft add rule inet fw4 openclash_mangle_output meta l4proto '{tcp,udp}' ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" counter
          else
             nft add rule inet fw4 openclash_mangle_output meta l4proto { udp } ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" counter
          fi
@@ -1969,7 +2133,7 @@ if [ -n "$FW4" ]; then
             nft add rule inet fw4  openclash_mangle_output meta nfproto {ipv4} ip protocol icmp icmp type echo-request mark set "$PROXY_FWMARK" counter accept comment \"OpenClash ICMP Mark\"
 
             if [ "$en_mode_tun" -eq 1 ]; then
-               nft add rule inet fw4 openclash_mangle_output meta l4proto {tcp,udp} meta mark set "$PROXY_FWMARK" counter
+               nft add rule inet fw4 openclash_mangle_output meta l4proto '{tcp,udp}' meta mark set "$PROXY_FWMARK" counter
             else
                nft add rule inet fw4 openclash_mangle_output meta l4proto { udp } meta mark set "$PROXY_FWMARK" counter
             fi
@@ -1993,7 +2157,7 @@ if [ -n "$FW4" ]; then
       nft 'add rule inet fw4 openclash_mangle ip saddr @lan_ac_black_ips counter return'
       nft 'add rule inet fw4 openclash_mangle ether saddr @lan_ac_black_macs counter return'
       if [ "$en_mode_tun" -eq 1 ]; then
-         nft add rule inet fw4 openclash_mangle meta l4proto {tcp,udp} ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" counter
+         nft add rule inet fw4 openclash_mangle meta l4proto '{tcp,udp}' ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" counter
       else
          nft add rule inet fw4 openclash_mangle meta l4proto { udp } ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" counter
       fi
@@ -2049,20 +2213,20 @@ if [ -n "$FW4" ]; then
       #china ip route
       if [ "$china_ip6_route" != "0" ] || [ "$disable_udp_quic" = "1" ]; then
          nft 'flush set inet fw4 china_ip6_route'
-         nft -f '/etc/openclash/china_ip6_route.ipset'
+         nft -f "$CHNROUTE_IPSET6"
          CHNROUTE_WAIT=0
          while ( [ -z "$(nft list sets |grep "set china_ip6_route {")" ] && [ "$CHNROUTE_WAIT" -le 3 ] )
          do
             sleep 3
-            nft -f '/etc/openclash/china_ip6_route.ipset'
+            nft -f "$CHNROUTE_IPSET6"
             let CHNROUTE_WAIT++
          done
 
          if [ "$enable_redirect_dns" != "2" ]; then
             echo "add set inet fw4 china_ip6_route_pass { type ipv6_addr; flags interval; auto-merge; }" >/tmp/openclash_china_ip6_route_pass.list
-            [ -z `(awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute6_pass.list)` ] || {
+            [ -z `(awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' "$CHNROUTE_PASS_FILE6")` ] || {
                echo "define china_ip6_route_pass = {" >>/tmp/openclash_china_ip6_route_pass.list
-               awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute6_pass.list |sed '$ s/.$//' >>/tmp/openclash_china_ip6_route_pass.list 2>/dev/null
+               awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' "$CHNROUTE_PASS_FILE6" |sed '$ s/.$//' >>/tmp/openclash_china_ip6_route_pass.list 2>/dev/null
                for ip in $(uci_get_config "china_ip6_route_pass"); do
                   [ -z "$ip" ] && continue
                   echo "$ip" | awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("    %s,\n",$0)}' |sed '$ s/.$//'
@@ -2080,18 +2244,18 @@ if [ -n "$FW4" ]; then
          if [ "$enable_redirect_dns" -eq 1 ]; then
             if [ "$lan_ac_mode" != "1" ]; then
                ACBLACKDNSFILTER="ip6 saddr != @lan_ac_black_ipv6s ether saddr != @lan_ac_black_macs"
-               nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+               nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr '{tcp,udp}' th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
             else
-               nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
-               nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+               nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr '{tcp,udp}' th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+               nft insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr '{tcp,udp}' th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
             fi
          elif [ "$enable_redirect_dns" -eq 2 ]; then
             if [ "$lan_ac_mode" != "1" ]; then
                ACBLACKDNSFILTER="ip6 saddr != @lan_ac_black_ipv6s ether saddr != @lan_ac_black_macs"
-               nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+               nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr '{tcp,udp}' th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
             else
-               nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
-               nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+               nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr '{tcp,udp}' th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+               nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr '{tcp,udp}' th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
             fi
             nft "insert rule inet fw4 dstnat position 0 $wan_guard meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 counter jump openclash_dns_redirect"
          fi
@@ -2102,8 +2266,8 @@ if [ -n "$FW4" ]; then
       #local
       nft 'add set inet fw4 localnetwork6 { type ipv6_addr; flags interval; auto-merge; }'
       #nft 'delete set inet fw4 localnetwork6'
-      if [ -f "/etc/openclash/custom/openclash_custom_localnetwork_ipv6.list" ]; then
-         for line in `sed 's/#.*//' "/etc/openclash/custom/openclash_custom_localnetwork_ipv6.list"`
+      if [ -f "$LOCAL_NETWORK_FILE6" ]; then
+         for line in `sed 's/#.*//' "$LOCAL_NETWORK_FILE6"`
          do
             nft add element inet fw4 localnetwork6 { "$line" }
          done
@@ -2168,7 +2332,7 @@ if [ -n "$FW4" ]; then
          nft 'add rule inet fw4 openclash_mangle_v6 ether saddr @lan_ac_black_macs counter return'
          if [ "$ipv6_mode" -ne 1 ] && [ "$ipv6_mode" -ne 3 ]; then
             if [ "$ipv6_mode" -eq 0 ]; then
-               nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {tcp} ip6 daddr { "$fakeip_range6" } mark set "$PROXY_FWMARK" tproxy ip6 to :"$tproxy_port" counter accept
+               nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {tcp} ip6 daddr { "$fakeip_range6" } tproxy ip6 to :"$tproxy_port" mark set "$PROXY_FWMARK" counter accept
             else
                nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {tcp} ip6 daddr { "$fakeip_range6" } mark set "$PROXY_FWMARK" counter
             fi
@@ -2178,12 +2342,12 @@ if [ -n "$FW4" ]; then
             nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {udp} ip6 daddr { "$fakeip_range6" } mark set "$PROXY_FWMARK" counter
          else
             if [ "$enable_v6_udp_proxy" -eq 1 ]; then
-               nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {udp} ip6 daddr { "$fakeip_range6" } mark set "$PROXY_FWMARK" tproxy ip6 to :"$tproxy_port" counter accept
+               nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {udp} ip6 daddr { "$fakeip_range6" } tproxy ip6 to :"$tproxy_port" mark set "$PROXY_FWMARK" counter accept
             fi
          fi
          nft 'add rule inet fw4 openclash_mangle_v6 ip6 daddr @wan_ac_black_ipv6s counter return'
          nft 'add rule inet fw4 openclash_mangle_v6 th dport @wan_ac_black_ports counter return'
-         if [ "$en_mode" == "redir-host" ]; then
+         if [ "$en_mode" = "redir-host" ]; then
             nft 'add rule inet fw4 openclash_mangle_v6 th dport != @common_ports counter return'
          fi
 
@@ -2206,7 +2370,7 @@ if [ -n "$FW4" ]; then
       #tcp Tproxy && TUN
       if [ "$ipv6_mode" -ne 1 ] && [ "$ipv6_mode" -ne 3 ]; then
          if [ "$ipv6_mode" -eq 0 ]; then
-            nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {tcp} mark set "$PROXY_FWMARK" tproxy ip6 to :"$tproxy_port" counter accept comment \"OpenClash TCP Tproxy\"
+            nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {tcp} tproxy ip6 to :"$tproxy_port" mark set "$PROXY_FWMARK" counter accept comment \"OpenClash TCP Tproxy\"
          else
             nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {tcp} mark set "$PROXY_FWMARK" counter
          fi
@@ -2217,7 +2381,7 @@ if [ -n "$FW4" ]; then
          nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {udp} mark set "$PROXY_FWMARK" counter
       else
          if [ "$enable_v6_udp_proxy" -eq 1 ]; then
-            nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {udp} mark set "$PROXY_FWMARK" tproxy ip6 to :"$tproxy_port" counter accept comment \"OpenClash UDP Tproxy\"
+            nft add rule inet fw4 openclash_mangle_v6 ip6 nexthdr {udp} tproxy ip6 to :"$tproxy_port" mark set "$PROXY_FWMARK" counter accept comment \"OpenClash UDP Tproxy\"
          fi
       fi
 
@@ -2267,7 +2431,7 @@ if [ -n "$FW4" ]; then
          fi
          if ([ "$ipv6_mode" -eq 0 ] && [ "$enable_v6_udp_proxy" -eq 1 ]) || [ "$ipv6_mode" -eq 2 ]; then
             if [ "$en_mode" = "fake-ip" ]; then
-               nft add rule inet fw4 openclash_mangle_output_v6 ip6 nexthdr {tcp,udp} ip6 daddr { "$fakeip_range6" } mark set "$PROXY_FWMARK" counter
+               nft add rule inet fw4 openclash_mangle_output_v6 ip6 nexthdr '{tcp,udp}' ip6 daddr { "$fakeip_range6" } mark set "$PROXY_FWMARK" counter
             fi
          fi
          if [ "$ipv6_mode" -eq 0 ] && [ "$enable_v6_udp_proxy" -ne 1 ]; then
@@ -2300,7 +2464,7 @@ if [ -n "$FW4" ]; then
             nft add rule inet fw4 openclash_mangle_output_v6 ip6 nexthdr {udp} mark set "$PROXY_FWMARK" counter
          fi
          if ([ "$ipv6_mode" -eq 0 ] && [ "$enable_v6_udp_proxy" -eq 1 ]) || [ "$ipv6_mode" -eq 2 ]; then
-            nft add rule inet fw4 openclash_mangle_output_v6 ip6 nexthdr {tcp,udp} mark set "$PROXY_FWMARK" counter
+            nft add rule inet fw4 openclash_mangle_output_v6 ip6 nexthdr '{tcp,udp}' mark set "$PROXY_FWMARK" counter
          fi
          if [ "$ipv6_mode" -eq 0 ] && [ "$enable_v6_udp_proxy" -ne 1 ]; then
             nft add rule inet fw4 openclash_mangle_output_v6 ip6 nexthdr {tcp} mark set "$PROXY_FWMARK" counter
@@ -2312,7 +2476,7 @@ if [ -n "$FW4" ]; then
       if [ "$ipv6_mode" -ne 2 ] && [ "$ipv6_mode" -ne 3 ]; then
          if [ "$enable_v6_udp_proxy" -eq 1 ] || [ "$ipv6_mode" -eq 0 ]; then
             check_mod "nft_tproxy"
-            ip -6 rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
+            ip -6 rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             ip -6 route add local ::/0 dev lo table "$PROXY_ROUTE_TABLE"
          fi
       fi
@@ -2387,11 +2551,11 @@ if [ -z "$FW4" ]; then
    #china ip route
    if [ "$china_ip_route" != "0" ] || [ "$disable_udp_quic" = "1" ]; then
       ipset -! flush china_ip_route
-      ipset -! restore </etc/openclash/china_ip_route.ipset
+      ipset -! restore <"$CHNROUTE_IPSET"
 
       if [ "$enable_redirect_dns" != "2" ]; then
          echo "create china_ip_route_pass hash:net family inet hashsize 1024 maxelem 1000000" >/tmp/openclash_china_ip_route_pass.list
-         awk '!/^$/&&!/^#/&&/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("add china_ip_route_pass %s'" "'\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute_pass.list >>/tmp/openclash_china_ip_route_pass.list
+         awk '!/^$/&&!/^#/&&/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("add china_ip_route_pass %s'" "'\n",$0)}' "$CHNROUTE_PASS_FILE" >>/tmp/openclash_china_ip_route_pass.list
          for ip in $(uci_get_config "china_ip_route_pass"); do
             [ -z "$ip" ] && continue
             echo "$ip" | awk '!/^$/&&!/^#/&&/(^([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.)(([0-9]{1,2}|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){2}([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])((\/[0-9][0-9])?)$/{printf("add china_ip_route_pass %s'" "'\n",$0)}'
@@ -2410,43 +2574,41 @@ if [ -z "$FW4" ]; then
    ipset create lan_ac_white_ipv6s hash:net family inet6
    ipset create lan_ac_white_macs hash:mac
    if [ "$lan_ac_mode" = "0" ]; then
-      if [ -n "$(uci_get_config "lan_ac_black_ips")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_black_ips" ac_add "lan_ac_black_ips" "lan_ac_black_ipv6s"
-      fi
-      if [ -n "$(uci_get_config "lan_ac_black_macs")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_black_macs" ac_add "lan_ac_black_macs"
-      fi
+      for lan_ac_value in $(ac_combined_values "lan_ac_black_ips"); do
+         ac_add "$lan_ac_value" "lan_ac_black_ips" "lan_ac_black_ipv6s"
+      done
+      for lan_ac_value in $(ac_combined_values "lan_ac_black_macs"); do
+         ac_add "$lan_ac_value" "lan_ac_black_macs"
+      done
    elif [ "$lan_ac_mode" = "1" ]; then
-      if [ -n "$(uci_get_config "lan_ac_white_ips")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_white_ips" ac_add "lan_ac_white_ips" "lan_ac_white_ipv6s"
-      fi
-      if [ -n "$(uci_get_config "lan_ac_white_macs")" ]; then
-         config_load "openclash"
-         config_list_foreach "config" "lan_ac_white_macs" ac_add "lan_ac_white_macs"
-      fi
+      for lan_ac_value in $(ac_combined_values "lan_ac_white_ips"); do
+         ac_add "$lan_ac_value" "lan_ac_white_ips" "lan_ac_white_ipv6s"
+      done
+      for lan_ac_value in $(ac_combined_values "lan_ac_white_macs"); do
+         ac_add "$lan_ac_value" "lan_ac_white_macs"
+      done
    fi
 
    #wan ac
-   if [ -n "$(uci_get_config "wan_ac_black_ips")" ]; then
+   if [ -n "$(ac_combined_values "wan_ac_black_ips")" ]; then
       ipset create wan_ac_black_ips hash:net
       ipset create wan_ac_black_ipv6s hash:net family inet6
-      config_load "openclash"
-      config_list_foreach "config" "wan_ac_black_ips" ac_add "wan_ac_black_ips" "wan_ac_black_ipv6s"
+      for wan_ac_value in $(ac_combined_values "wan_ac_black_ips"); do
+         ac_add "$wan_ac_value" "wan_ac_black_ips" "wan_ac_black_ipv6s"
+      done
    fi
 
-   if [ -n "$(uci_get_config "wan_ac_black_ports")" ]; then
+   if [ -n "$(ac_combined_values "wan_ac_black_ports")" ]; then
       ipset create wan_ac_black_ports bitmap:port range 0-65535
-      config_load "openclash"
-      config_list_foreach "config" "wan_ac_black_ports" ac_add "wan_ac_black_ports"
+      for wan_ac_value in $(ac_combined_values "wan_ac_black_ports"); do
+         ac_add "$wan_ac_value" "wan_ac_black_ports"
+      done
    fi
 
    #local
    ipset create localnetwork hash:net
-   if [ -f "/etc/openclash/custom/openclash_custom_localnetwork_ipv4.list" ]; then
-      for line in `sed 's/#.*//' "/etc/openclash/custom/openclash_custom_localnetwork_ipv4.list"`
+   if [ -f "$LOCAL_NETWORK_FILE" ]; then
+      for line in `sed 's/#.*//' "$LOCAL_NETWORK_FILE"`
       do
          ipset add localnetwork "$line"
       done
@@ -2520,9 +2682,9 @@ if [ -z "$FW4" ]; then
       iptables -t filter -N openclash_wan_input
       iptables -t filter -F openclash_wan_input
       iptables -t filter -A openclash_wan_input -m mark --mark "$PROXY_FWMARK" -j REJECT
-      iptables -t filter -A openclash_wan_input -p tcp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
-      iptables -t filter -A openclash_wan_input -p udp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
       if [ "$intranet_allowed" -eq 1 ]; then
+         iptables -t filter -A openclash_wan_input -p tcp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
+         iptables -t filter -A openclash_wan_input -p udp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
          iptables -t filter -A openclash_wan_input -p udp -m multiport --dport "$proxy_ports" -j REJECT
          iptables -t filter -A openclash_wan_input -p tcp -m multiport --dport "$proxy_ports" -j REJECT
       fi
@@ -2603,7 +2765,8 @@ if [ -z "$FW4" ]; then
          #udp
          if [ "$enable_udp_proxy" -eq 1 ]; then
             check_mod "xt_TPROXY"
-            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
+            # keep the proxy mark routable ahead of mwan3 policy rules and below its 1000-3999 cleanup range
+            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             ip route add local 0.0.0.0/0 dev lo table "$PROXY_ROUTE_TABLE"
             proxy_throw_route_add "$fakeip_range"
             iptables -t mangle -N openclash
@@ -2645,7 +2808,7 @@ if [ -z "$FW4" ]; then
 
          if [ "$enable_udp_proxy" -ne 1 ] && [ "$en_mode" = "fake-ip" ]; then
             check_mod "xt_TPROXY"
-            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
+            ip rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             ip route add local 0.0.0.0/0 dev lo table "$PROXY_ROUTE_TABLE"
             proxy_throw_route_add "$fakeip_range"
             iptables -t mangle -N openclash
@@ -2847,10 +3010,10 @@ if [ -z "$FW4" ]; then
       #china ip route
       if [ "$china_ip6_route" != "0" ] || [ "$disable_udp_quic" = "1" ]; then
          ipset -! flush china_ip6_route
-         ipset -! restore </etc/openclash/china_ip6_route.ipset
+         ipset -! restore <"$CHNROUTE_IPSET6"
          if [ "$enable_redirect_dns" != "2" ]; then
             echo "create china_ip6_route_pass hash:net family inet6 hashsize 1024 maxelem 1000000" >/tmp/openclash_china_ip6_route_pass.list
-            awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("add china_ip6_route_pass %s'" "'\n",$0)}' /etc/openclash/custom/openclash_custom_chnroute6_pass.list >>/tmp/openclash_china_ip6_route_pass.list
+            awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("add china_ip6_route_pass %s'" "'\n",$0)}' "$CHNROUTE_PASS_FILE6" >>/tmp/openclash_china_ip6_route_pass.list
             for ip in $(uci_get_config "china_ip6_route_pass"); do
                [ -z "$ip" ] && continue
                echo "$ip" | awk '!/^$/&&!/^#/&&!/([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/{printf("add china_ip6_route_pass %s'" "'\n",$0)}'
@@ -2895,8 +3058,8 @@ if [ -z "$FW4" ]; then
 
       #local
       ipset create localnetwork6 hash:net family inet6
-      if [ -f "/etc/openclash/custom/openclash_custom_localnetwork_ipv6.list" ]; then
-         for line in `sed 's/#.*//' "/etc/openclash/custom/openclash_custom_localnetwork_ipv6.list"`
+      if [ -f "$LOCAL_NETWORK_FILE6" ]; then
+         for line in `sed 's/#.*//' "$LOCAL_NETWORK_FILE6"`
          do
             ipset add localnetwork6 "$line"
          done
@@ -2993,7 +3156,7 @@ if [ -z "$FW4" ]; then
             ip6tables -t mangle -A openclash -m set ! --match-set lan_ac_white_ipv6s src -m set ! --match-set lan_ac_white_macs src -j RETURN
          fi
 
-         if [ "$en_mode" == "redir-host" ]; then
+         if [ "$en_mode" = "redir-host" ]; then
             ip6tables -t mangle -A openclash -m set ! --match-set common_ports dst -j RETURN
          fi
 
@@ -3115,7 +3278,7 @@ if [ -z "$FW4" ]; then
       if [ "$ipv6_mode" -ne 2 ] && [ "$ipv6_mode" -ne 3 ]; then
          if [ "$enable_v6_udp_proxy" -eq 1 ] || [ "$ipv6_mode" -eq 0 ]; then
             check_mod "xt_TPROXY"
-            ip -6 rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
+            ip -6 rule add fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE" pref 999
             ip -6 route add local ::/0 dev lo table "$PROXY_ROUTE_TABLE"
          fi
       fi
@@ -3172,9 +3335,9 @@ if [ -z "$FW4" ]; then
          ip6tables -t filter -N openclash_wan_input
          ip6tables -t filter -F openclash_wan_input
          ip6tables -t filter -A openclash_wan_input -m mark --mark "$PROXY_FWMARK" -j REJECT
-         ip6tables -t filter -A openclash_wan_input -p tcp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
-         ip6tables -t filter -A openclash_wan_input -p udp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
          if [ "$intranet_allowed" -eq 1 ]; then
+            ip6tables -t filter -A openclash_wan_input -p tcp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
+            ip6tables -t filter -A openclash_wan_input -p udp -m conntrack --ctstate DNAT -m multiport --dports "$accept_ports" -j REJECT
             ip6tables -t filter -A openclash_wan_input -p udp -m multiport --dport "$proxy_ports" -j REJECT
             ip6tables -t filter -A openclash_wan_input -p tcp -m multiport --dport "$proxy_ports" -j REJECT
          fi
@@ -3211,16 +3374,16 @@ config_foreach firewall_lan_ac_traffic "lan_ac_traffic"
 
 #Custom
 
-if [ -f "/etc/openclash/custom/openclash_custom_firewall_rules.sh" ]; then
-   chmod +x /etc/openclash/custom/openclash_custom_firewall_rules.sh
-   /etc/openclash/custom/openclash_custom_firewall_rules.sh
+if [ -f "$CUSTOM_FIREWALL_FILE" ]; then
+   chmod +x "$CUSTOM_FIREWALL_FILE"
+   "$CUSTOM_FIREWALL_FILE"
 fi
 
 } >/dev/null 2>&1
 
 revert_firewall()
 {
-   rm -rf /var/etc/openclash.include
+   rm -rf "$FIREWALL_INCLUDE"
 
    ip rule del fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
    ip route del local 0.0.0.0/0 dev lo table "$PROXY_ROUTE_TABLE"
@@ -3234,7 +3397,7 @@ revert_firewall()
    ip route del default dev utun table "$PROXY_ROUTE_TABLE"
    ip -6 rule del fwmark "$PROXY_FWMARK" table "$PROXY_ROUTE_TABLE"
    ip -6 route del default dev utun table "$PROXY_ROUTE_TABLE"
-   ip -6 rule del iif lo to "$fakeip_range6" lookup "$PROXY_ROUTE_TABLE" pref 1887
+   ip -6 rule del iif lo to "$fakeip_range6" lookup "$PROXY_ROUTE_TABLE" pref 998
 
    if [ -n "$FW4" ]; then
       for nft in "input" "forward" "output" "dstnat" "srcnat" "nat_output" "mangle_prerouting" "mangle_output"; do
@@ -3314,23 +3477,35 @@ revert_firewall()
 
 add_overwrite_cron()
 {
-   local section="$1" enable type day hour url name safe_name cron_dest cron_cmd
+   local section="$1" enable type update_days update_hour url name safe_name cron_dest cron_cmd extract ua dedicated
    config_get_bool "enable" "$section" "enable" "1"
    config_get "type" "$section" "type" "file"
    config_get "url" "$section" "url" ""
    config_get "update_days" "$section" "update_days" ""
    config_get "update_hour" "$section" "update_hour" ""
    config_get "name" "$section" "name" ""
+   config_get "extract" "$section" "extract" "0"
+   config_get "ua" "$section" "ua" ""
+   config_get "dedicated" "$section" "dedicated" "0"
 
    if [ "$enable" != "1" ] || [ -z "$name" ] || [ "$type" != "http" ] || [ -z "$url" ] || [ -z "$update_days" ] || [ -z "$update_hour" ] || [ "$update_days" = "off" ] || [ "$update_hour" = "off" ]; then
       return
    fi
 
+   if ! valid_cron_field hour "$update_hour" || ! valid_cron_field weekday "$update_days"; then
+      LOG_WARN "Skipping overwrite download with invalid schedule"
+      return 0
+   fi
+
    safe_name=$(printf '%s' "$name" | md5sum | cut -c1-8)
-   eval "restart_flag=\${OVERWRITE_RESTART_FLAG_${safe_name}}"
    cron_dest="/etc/openclash/overwrite/$name"
-   cron_cmd="source /usr/share/openclash/openclash_curl.sh && DOWNLOAD_FILE_CURL $(cron_quote "$url") $(cron_quote "$cron_dest") $(cron_quote "$cron_dest")"
-   if [ "$restart_flag" = "1" ]; then
+   if [ "$extract" = "1" ] || [ "$dedicated" = "1" ]; then
+      cron_cmd="sh /usr/share/openclash/openclash_sub_overwrite.sh refresh-module $(cron_quote "$name")"
+   else
+      cron_cmd="source /usr/share/openclash/openclash_curl.sh && DOWNLOAD_FILE_CURL $(cron_quote "$url") $(cron_quote "$cron_dest") $(cron_quote "$cron_dest")"
+      [ -n "$ua" ] && cron_cmd="$cron_cmd $(cron_quote "$ua")"
+   fi
+   if grep -Fxq "#restart $safe_name" "$OVERWRITE_CRON_FILE" 2>/dev/null; then
       cron_cmd="$cron_cmd && [ \"\$?\" -eq 0 ] && /etc/init.d/openclash restart"
    fi
    cron_cmd="$cron_cmd #openclash-overwrite-download"
@@ -3352,27 +3527,37 @@ strip_quotes()
 lookup_uci_name()
 {
    #Map an allowed key to its uci option name, $1 must be an upper case allowed key
+   local table=" $allowed_names_map "
+
    OVERWRITE_UCI_NAME=""
-   case " $allowed_names_map " in
+   case "$table" in
       *" $1:"*)
-         OVERWRITE_UCI_NAME="${allowed_names_map#*" $1:"}"
+         OVERWRITE_UCI_NAME="${table#*" $1:"}"
          OVERWRITE_UCI_NAME="${OVERWRITE_UCI_NAME%% *}"
+         ;;
+   esac
+}
+
+#overwrite_key_type sets OVERWRITE_KEY_TYPE from allowed_keys_types, empty when the key is unknown.
+overwrite_key_type()
+{
+   local table=" $allowed_types_map "
+
+   OVERWRITE_KEY_TYPE=""
+   case "$table" in
+      *" $1:"*)
+         OVERWRITE_KEY_TYPE="${table#*" $1:"}"
+         OVERWRITE_KEY_TYPE="${OVERWRITE_KEY_TYPE%% *}"
          ;;
    esac
 }
 
 check_type()
 {
-   local key="$1"
    local value="$2"
-   local type=""
-   case " $allowed_types_map " in
-      *" ${key}:"*)
-         type="${allowed_types_map#*" ${key}:"}"
-         type="${type%% *}"
-         ;;
-   esac
-   case "$type" in
+
+   overwrite_key_type "$1"
+   case "$OVERWRITE_KEY_TYPE" in
       int)
          case "$value" in
             ""|*[!0-9]*) return 1;;
@@ -3387,7 +3572,7 @@ check_type()
          [ "$value" = "true" ] || [ "$value" = "false" ]
          return $?
          ;;
-      string|*)
+      *)
          return 0
          ;;
    esac
@@ -3415,74 +3600,104 @@ overwrite_config_match_item()
 
 expand_env_vars()
 {
-   #Expand $VAR / ${VAR} and ${VAR:-default}, keep all other characters as-is
-   local rest="$1"
-   local out="" head name val c word op
+   #Expand $VAR / ${VAR} and ${VAR:-default}, \$ keeps a literal $, keep all other characters as-is
+   local _env_rest="$1"
+   local _env_out _env_head _env_name _env_val _env_c _env_word _env_op
 
    while :; do
-      case "$rest" in
+      case "$_env_rest" in
          *'$'*) ;;
-         *) out="$out$rest"; break;;
+         *) _env_out="$_env_out$_env_rest"; break;;
       esac
-      head="${rest%%\$*}"
-      out="$out$head"
-      rest="${rest#*\$}"
-      name=""
-      case "$rest" in
+      _env_head="${_env_rest%%\$*}"
+      _env_rest="${_env_rest#*\$}"
+      case "$_env_head" in
+         *'\')
+            _env_out="$_env_out${_env_head%?}\$"
+            continue
+            ;;
+      esac
+      _env_out="$_env_out$_env_head"
+      _env_name=""
+      case "$_env_rest" in
          '{'*)
-            case "${rest#\{}" in
+            case "${_env_rest#\{}" in
                *'}'*)
-                  name="${rest#\{}"; name="${name%%\}*}"
-                  op=""
-                  word=""
-                  case "$name" in
-                     *:-*) op=":-"; word="${name#*:-}"; name="${name%%:-*}";;
+                  _env_name="${_env_rest#\{}"; _env_name="${_env_name%%\}*}"
+                  _env_op=""
+                  _env_word=""
+                  case "$_env_name" in
+                     *:-*) _env_op=":-"; _env_word="${_env_name#*:-}"; _env_name="${_env_name%%:-*}";;
                   esac
-                  case "$name" in
-                     ""|*[!A-Za-z0-9_]*|[0-9]*) out="$out\${$name$op$word}";;
+                  case "$_env_name" in
+                     ""|*[!A-Za-z0-9_]*|[0-9]*) _env_out="$_env_out\${$_env_name$_env_op$_env_word}";;
                      *)
-                        eval "val=\${$name-}"
-                        if [ -n "$op" ] && [ -z "$val" ]; then
-                           out="$out$(expand_env_vars "$word")"
+                        eval "_env_val=\${$_env_name-}"
+                        if [ -n "$_env_op" ] && [ -z "$_env_val" ]; then
+                           _env_out="$_env_out$(expand_env_vars "$_env_word")"
                         else
-                           out="$out$val"
+                           _env_out="$_env_out$_env_val"
                         fi
                         ;;
                   esac
-                  rest="${rest#*\}}"
+                  _env_rest="${_env_rest#*\}}"
                   ;;
-               *) out="$out\$";;
+               *) _env_out="$_env_out\$";;
             esac
             continue
             ;;
          '$'*)
-            out="$out\$\$"
-            rest="${rest#?}"
+            _env_out="$_env_out\$\$"
+            _env_rest="${_env_rest#?}"
             continue
             ;;
       esac
       while :; do
-         c="${rest%"${rest#?}"}"
-         case "$c" in
-            [A-Za-z0-9_]) name="$name$c"; rest="${rest#?}";;
+         _env_c="${_env_rest%"${_env_rest#?}"}"
+         case "$_env_c" in
+            [A-Za-z0-9_]) _env_name="$_env_name$_env_c"; _env_rest="${_env_rest#?}";;
             *) break;;
          esac
       done
-      case "$name" in
-         ""|[0-9]*) out="$out\$$name";;
-         *) eval "val=\${$name-}"; out="$out$val";;
+      case "$_env_name" in
+         ""|[0-9]*) _env_out="$_env_out\$$_env_name";;
+         *) eval "_env_val=\${$_env_name-}"; _env_out="$_env_out$_env_val";;
       esac
    done
 
-   printf '%s' "$out"
+   printf '%s' "$_env_out"
+}
+
+overwrite_module_valid()
+{
+   local file="$1" line trimmed meta
+   [ -r "$file" ] || return 1
+   while IFS= read -r line || [ -n "$line" ]; do
+      trimmed="${line#"${line%%[![:space:]]*}"}"
+      trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+      case "$trimmed" in
+         "[General]"*|"[Overwrite]"*|"[YAML]"*) return 0;;
+         "#!"*)
+            meta="${trimmed#\#!}"
+            meta="${meta#"${meta%%[![:space:]]*}"}"
+            case "$meta" in
+               NAME*|DESC*|CONFIG*|CRON*|ENV*) return 0;;
+            esac
+            ;;
+      esac
+   done < "$file"
+   return 1
 }
 
 overwrite_file()
 {
+   local overwrite_cron_next cron_job
+   overwrite_cron_next=$(mktemp "${OVERWRITE_CRON_FILE}.XXXXXX") || return 1
    clear_overwrite_set
 
    overwrite_lines="/tmp/yaml_openclash_overwrite_lines"
    : > "$overwrite_lines"
+   system_host=""
 
    allowed_keys_types="\
       AGE_SECRET_KEY:string \
@@ -3493,15 +3708,15 @@ overwrite_file()
       BYPASS_GATEWAY_COMPATIBLE:int_bool \
       CHINA_IP_ROUTE:int \
       CHINA_IP_ROUTE_DOMAIN_SOURCE:string \
-      CHINA_IP_ROUTE_PASS:string \
+      CHINA_IP_ROUTE_PASS:list \
       CHINA_IP6_ROUTE:int \
-      CHINA_IP6_ROUTE_PASS:string \
+      CHINA_IP6_ROUTE_PASS:list \
       CHNR_AUTO_UPDATE:int_bool \
       CHNR_CUSTOM_URL:string \
       CHNR6_CUSTOM_URL:string \
       CHNR_UPDATE_DAY_TIME:string \
       CHNR_UPDATE_WEEK_TIME:string \
-      COMMON_PORTS:string \
+      COMMON_PORTS:list \
       CONFIG_FILE:string \
       CORE_TYPE:string \
       CN_PORT:int \
@@ -3555,11 +3770,16 @@ overwrite_file()
       GLOBAL_UA:string \
       HTTP_PORT:int \
       INTRANET_ALLOWED:int_bool \
-      INTRANET_ALLOWED_WAN_NAME:string \
+      INTRANET_ALLOWED_WAN_NAME:list \
       INTERFACE_NAME:string \
       IPV6_DNS:int_bool \
       IPV6_ENABLE:int_bool \
       IPV6_MODE:int \
+      LAN_AC_BLACK_IPS:list \
+      LAN_AC_BLACK_MACS:list \
+      LAN_AC_MODE:int_bool \
+      LAN_AC_WHITE_IPS:list \
+      LAN_AC_WHITE_MACS:list \
       LAN_INTERFACE_NAME:string \
       LGBM_AUTO_UPDATE:int_bool \
       LGBM_CUSTOM_URL:string \
@@ -3586,6 +3806,8 @@ overwrite_file()
       TPROXY_PORT:int \
       URLTEST_ADDRESS_MOD:string \
       URLTEST_INTERVAL_MOD:int \
+      WAN_AC_BLACK_IPS:list \
+      WAN_AC_BLACK_PORTS:list \
       RESTART:bool \
    "
 
@@ -3638,6 +3860,11 @@ overwrite_file()
 
       file="/etc/openclash/overwrite/${name}"
       [ ! -f "$file" ] && continue
+
+      if ! overwrite_module_valid "$file"; then
+         LOG_ERROR "Overwrite Module Content Invalid, Skip Loading【Module => $name】"
+         continue
+      fi
 
       LOG_TIP "Processing Overwrite Module【$name】"
 
@@ -3754,13 +3981,14 @@ overwrite_file()
          fi
          if [ "$cron" != "0" ]; then
             LOG_TIP "Add Cron for【Cron Job => time: $cron, url: $url, path: $path, restart: ${restart:-false}】"
-            if ! grep -qF -- "$url" "$CRON_FILE" 2>/dev/null; then
-               cron_cmd="source /usr/share/openclash/openclash_curl.sh && DOWNLOAD_FILE_CURL $(cron_quote "$url") $(cron_quote "$path") $(cron_quote "$path")"
-               [ -n "$ua" ] && cron_cmd="$cron_cmd $(cron_quote "$ua")"
-               if [ "$restart" = "1" ] || [ "$restart" = "true" ]; then
-                  cron_cmd="$cron_cmd && [ \"\$?\" -eq 0 ] && /etc/init.d/openclash restart"
-               fi
-               cron_append "$cron $cron_cmd #openclash-overwrite-download"
+            cron_cmd="source /usr/share/openclash/openclash_curl.sh && DOWNLOAD_FILE_CURL $(cron_quote "$url") $(cron_quote "$path") $(cron_quote "$path")"
+            [ -n "$ua" ] && cron_cmd="$cron_cmd $(cron_quote "$ua")"
+            if [ "$restart" = "1" ] || [ "$restart" = "true" ]; then
+               cron_cmd="$cron_cmd && /etc/init.d/openclash restart"
+            fi
+            cron_job="$cron $cron_cmd #openclash-overwrite-download"
+            if ! grep -Fxq -- "$cron_job" "$overwrite_cron_next"; then
+               printf '%s\n' "$cron_job" >> "$overwrite_cron_next" || { rm -f "$overwrite_cron_next"; return 1; }
             fi
          fi
       done < "$download_file_lines_tmp"
@@ -3834,6 +4062,7 @@ overwrite_file()
                url_key=$(expand_env_vars "$OVERWRITE_STRIPPED")
                [ -z "$url_key" ] && continue
                config_load "openclash"
+               sub_info_setted=""
                config_foreach sub_info_set "subscribe_info" "${cfg_name%.*}" "$url_key"
                if [ "$sub_info_setted" != "1" ]; then
                   uci -q add openclash subscribe_info
@@ -3848,11 +4077,16 @@ overwrite_file()
                strip_quotes "$val"
                age_public_key=$(expand_env_vars "$OVERWRITE_STRIPPED")
                [ -z "$age_public_key" ] && continue
+            elif [ "$key_u" = "SYSTEM_HOST" ]; then
+               strip_quotes "$val"
+               val_key=$(expand_env_vars "$OVERWRITE_STRIPPED")
+               [ -z "$val_key" ] && continue
+               system_host="${system_host}${val_key}"
             elif [ "$key_u" = "RESTART" ]; then
                strip_quotes "$val"
                val_key=$(expand_env_vars "$OVERWRITE_STRIPPED")
                case "$val_key" in
-                  1|true|yes) eval "OVERWRITE_RESTART_FLAG_${module_flag_name}=1";;
+                  1|true|yes) printf '#restart %s\n' "$module_flag_name" >> "$overwrite_cron_next" || { rm -f "$overwrite_cron_next"; return 1; };;
                esac
             else
                case " $allowed_types_map " in
@@ -3861,6 +4095,19 @@ overwrite_file()
                      val_key=$(expand_env_vars "$OVERWRITE_STRIPPED")
                      if check_type "$key_u" "$OVERWRITE_STRIPPED"; then
                         lookup_uci_name "$key_u"
+                        if [ "$OVERWRITE_KEY_TYPE" = "list" ]; then
+                           val_key=$(printf '%s' "$val_key" | tr ',' ' ' | tr -s ' ')
+                           val_key="${val_key# }"
+                           val_key="${val_key% }"
+                           # list keys union across lines and modules; 0 (and common_ports 1) are sentinels and replace
+                           list_value=$(uci -q get openclash.@overwrite[0]."$OVERWRITE_UCI_NAME")
+                           if [ "$val_key" = "0" ] || { [ "$val_key" = "1" ] && [ "$OVERWRITE_UCI_NAME" = "common_ports" ]; }; then
+                              list_value=""
+                           elif [ -n "$list_value" ] && [ -n "$val_key" ]; then
+                              val_key=$(printf '%s %s\n' "$list_value" "$val_key" | tr ' ' '\n' | awk '!seen[$0]++' | tr '\n' ' ')
+                              val_key="${val_key% }"
+                           fi
+                        fi
                         uci -q set openclash.@overwrite[0]."$OVERWRITE_UCI_NAME"="$val_key"
                      fi
                      ;;
@@ -3886,7 +4133,7 @@ overwrite_file()
       done < "$file"
 
       if [ -n "$age_config_name" ] && { [ -n "$age_secret_key" ] || [ -n "$age_public_key" ]; }; then
-         uci_set_age_keys_by_name "$age_config_name" "$age_secret_key" "$age_public_key"
+         uci_set_age_keys_by_name "$age_config_name" "$age_secret_key" "$age_public_key" "$cfg_name" || return 1
       fi
 
       if [ -n "$yaml_temp_file" ]; then
@@ -3908,7 +4155,7 @@ EOF
          [ -z "$key_clean" ] && continue
          case "$key_clean" in
             [!A-Za-z_]*|*[!A-Za-z0-9_]*) ;;
-            *) eval "$key_clean=\$value_clean";;
+            *) eval "$key_clean=\"\$value_clean\"";;
          esac
          LOG_TIP "Load Overwrite Script【$key_clean => '$value_clean'】"
       done <<EOF
@@ -3917,6 +4164,7 @@ EOF
    else
       clear_overwrite_set
    fi
+   mv -f "$overwrite_cron_next" "$OVERWRITE_CRON_FILE" || { rm -f "$overwrite_cron_next"; return 1; }
 }
 
 clear_overwrite_set()
@@ -3931,9 +4179,9 @@ get_config()
    CFG_NAME=$(basename "$RAW_CONFIG_FILE" 2>/dev/null)
    CONFIG_FILE="/etc/openclash/${CFG_NAME}"
    TMP_CONFIG_FILE="/tmp/${CFG_NAME}"
-   CFG_NO_EXT_NAME="${CFG_NAME%.*}"
-   SECRET_KEY=$(uci_get_age_secret_keys "$CFG_NO_EXT_NAME")
    OIX_TOKEN=$(uci_get_config "oix_token")
+   OIX_TEAM_MEMBER_ID=""
+   [ -z "$OIX_TOKEN" ] || OIX_TEAM_MEMBER_ID=$(uci_get_config "oix_team_member_id")
    enable=$(uci_get_config "enable")
    enable_custom_clash_rules=$(uci_get_config "enable_custom_clash_rules")
    da_password=$(uci_get_config "dashboard_password")
@@ -3948,18 +4196,23 @@ get_config()
    http_port=$(uci_get_config "http_port")
    socks_port=$(uci_get_config "socks_port")
    enable_redirect_dns=$(uci_get_config "enable_redirect_dns" || echo 1)
-   if [ "$(uci_get_config "fakeip_range")"  == "0" ]; then
-      fakeip_range=$(ruby_read "$RAW_CONFIG_FILE" "['dns']['fake-ip-range']")
-   else
-      fakeip_range=$(uci_get_config "fakeip_range")
+   fakeip_range_option=$(uci_get_config "fakeip_range")
+   fakeip_range6_option=$(uci_get_config "fakeip_range6")
+   fakeip_range=""
+   fakeip_range6=""
+   if [ "$fakeip_range_option" = "0" ] || [ "$fakeip_range6_option" = "0" ]; then
+      fakeip_ranges=$(ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e '
+         v = YAML.load_file(ARGV[0]) rescue nil
+         dns = v.is_a?(Hash) && v["dns"].is_a?(Hash) ? v["dns"] : {}
+         puts dns["fake-ip-range"].to_s
+         puts dns["fake-ip-range6"].to_s
+      ' "$RAW_CONFIG_FILE" 2>/dev/null)
+      fakeip_range=$(printf '%s\n' "$fakeip_ranges" | sed -n '1p')
+      fakeip_range6=$(printf '%s\n' "$fakeip_ranges" | sed -n '2p')
    fi
+   [ "$fakeip_range_option" != "0" ] && fakeip_range="$fakeip_range_option"
+   [ "$fakeip_range6_option" != "0" ] && fakeip_range6="$fakeip_range6_option"
    [ -z "$fakeip_range" ] && fakeip_range="198.18.0.1/16"
-
-   if [ "$(uci_get_config "fakeip_range6")"  == "0" ]; then
-      fakeip_range6=$(ruby_read "$RAW_CONFIG_FILE" "['dns']['fake-ip-range6']")
-   else
-      fakeip_range6=$(uci_get_config "fakeip_range6")
-   fi
    if [ -z "$fakeip_range6" ]; then
       fakeip_range6="2001:2::1/64"
       fake_ip_range6_enable=0
@@ -3988,8 +4241,8 @@ get_config()
    enable_rule_proxy=$(uci_get_config "enable_rule_proxy")
    stack_type=$(uci_get_config "stack_type")
    stack_type_v6=$(uci_get_config "stack_type_v6" || echo "mips")
-   china_ip_route=$(uci_get_config "china_ip_route"); [[ "$china_ip_route" != "0" && "$china_ip_route" != "1" && "$china_ip_route" != "2" ]] && china_ip_route=0
-   china_ip6_route=$(uci_get_config "china_ip6_route"); [[ "$china_ip6_route" != "0" && "$china_ip6_route" != "1" && "$china_ip6_route" != "2" ]] && china_ip6_route=0
+   china_ip_route=$(uci_get_config "china_ip_route"); [ "$china_ip_route" != "0" ] && [ "$china_ip_route" != "1" ] && [ "$china_ip_route" != "2" ] && china_ip_route=0
+   china_ip6_route=$(uci_get_config "china_ip6_route"); [ "$china_ip6_route" != "0" ] && [ "$china_ip6_route" != "1" ] && [ "$china_ip6_route" != "2" ] && china_ip6_route=0
    small_flash_memory=$(uci_get_config "small_flash_memory")
    mixed_port=$(uci_get_config "mixed_port")
    interface_name=$(uci_get_config "interface_name" || echo 0)
@@ -3999,6 +4252,7 @@ get_config()
    bypass_gateway_compatible=$(uci_get_config "bypass_gateway_compatible" || echo 0)
    core_version=$(uci_get_config "core_version" || echo 0)
    router_self_proxy=$(uci_get_config "router_self_proxy" || echo 1)
+   custom_system_host=$(uci_get_config "custom_system_host" || echo 0)
    enable_meta_sniffer=$(uci_get_config "enable_meta_sniffer" || echo 0)
    enable_meta_sniffer_custom=$(uci_get_config "enable_meta_sniffer_custom" || echo 0)
    geodata_loader=$(uci_get_config "geodata_loader" || echo 0)
@@ -4021,6 +4275,10 @@ get_config()
    geosite_custom_url=$(uci_get_config "geosite_custom_url" || echo 0)
    geoasn_custom_url=$(uci_get_config "geoasn_custom_url" || echo 0)
    global_ua=$(uci_get_config "global_ua" || echo 0)
+   if [ "$global_ua" = "auto" ]; then
+      global_ua=$(ua_candidates auto | sed -n '1p')
+      [ -n "$global_ua" ] || global_ua=0
+   fi
    auto_smart_switch=$(uci_get_config "auto_smart_switch" || echo 0)
    lgbm_auto_update=$(uci_get_config "lgbm_auto_update" || echo 0)
    lgbm_custom_url=$(uci_get_config "lgbm_custom_url" || echo "https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin")
@@ -4052,10 +4310,11 @@ start_service()
    {
       LOG_OUT "Step 1: Get The Configuration..."
       # Check instead of restart
-      check_run_quick
-      overwrite_file
+      quick_state_check
+      overwrite_file || { LOG_ERROR "Unable To Prepare Overwrite Schedule"; start_fail; }
       get_config
       config_choose
+      SECRET_KEY=$(uci_get_age_secret_keys "${CONFIG_NAME%.*}" "$CONFIG_NAME") || { LOG_ERROR "Ambiguous AGE key"; start_fail; }
       do_run_mode
 
       LOG_OUT "Step 2: Check The Components..."
@@ -4064,6 +4323,11 @@ start_service()
       if ! $QUICK_START; then
          LOG_OUT "Step 3: Modify The Config File..."
          config_check
+         system_hosts_enable=0
+         [ -n "$system_host" ] && system_hosts_enable=1
+         if [ "$custom_system_host" = "1" ] && [ -s "$SYSTEM_HOSTS_FILE" ]; then
+            awk '!/^[[:space:]]*#/ && !/^[[:space:]]*$/ { found = 1; exit } END { exit !found }' "$SYSTEM_HOSTS_FILE" && system_hosts_enable=1
+         fi
          /usr/share/openclash/yml_change.sh \
          "$en_mode" "$da_password" "$cn_port" "$proxy_port" "$TMP_CONFIG_FILE" "$ipv6_enable" "$http_port" "$socks_port"\
          "$log_level" "$proxy_mode" "$en_mode_tun" "$stack_type" "$dns_port" "$mixed_port" "$tproxy_port" "$ipv6_dns"\
@@ -4073,7 +4337,7 @@ start_service()
          "$enable_respect_rules" "$custom_fakeip_filter_mode" "$iptables_compat" "$disable_quic_go_gso" "$cors_allow"\
          "$geo_custom_url" "$geoip_custom_url" "$geosite_custom_url" "$geoasn_custom_url"\
          "$lgbm_auto_update" "$lgbm_custom_url" "$lgbm_update_interval" "$smart_collect" "$smart_collect_size"\
-         "$fakeip_range6" "$fake_ip_range6_enable" "$global_ua"
+         "$fakeip_range6" "$fake_ip_range6_enable" "$global_ua" "$system_hosts_enable"
 
          /usr/share/openclash/yml_rules_change.sh \
          "$enable_custom_clash_rules" "$TMP_CONFIG_FILE"\
@@ -4086,9 +4350,9 @@ start_service()
             rm -rf /tmp/yaml_openclash_override_parts
          fi
 
-         if [ -f "/etc/openclash/custom/openclash_custom_overwrite.sh" ]; then
-            chmod +x /etc/openclash/custom/openclash_custom_overwrite.sh
-            /etc/openclash/custom/openclash_custom_overwrite.sh "$TMP_CONFIG_FILE"
+         if [ -f "$CUSTOM_OVERWRITE_FILE" ]; then
+            chmod +x "$CUSTOM_OVERWRITE_FILE"
+            "$CUSTOM_OVERWRITE_FILE" "$TMP_CONFIG_FILE"
             if [ -f "/tmp/yaml_openclash_custom_calls" ]; then
                ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e 'YAML.overwrite_run_custom(ARGV[0])' "/tmp/yaml_openclash_custom_calls" >> $LOG_FILE 2>&1
                rm -f /tmp/yaml_openclash_custom_calls
@@ -4096,10 +4360,10 @@ start_service()
          fi
 
          #provider path
-         ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
+         OC_TMP_CONFIG_FILE="$TMP_CONFIG_FILE" ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
             begin
                threads = []
-               Value = YAML.load_file('$TMP_CONFIG_FILE')
+               Value = YAML.load_file(ENV['OC_TMP_CONFIG_FILE'])
                provider_configs = {'proxy-providers' => 'proxy_provider', 'rule-providers' => 'rule_provider'}
                provider_configs.each do |provider_type, path_prefix|
                   if Value.is_a?(Hash) && Value.key?(provider_type) && Value[provider_type].is_a?(Hash)
@@ -4120,7 +4384,7 @@ start_service()
                   end
                end
                threads.each(&:join)
-               YAML.dump(Value, '$TMP_CONFIG_FILE')
+               YAML.dump(Value, ENV['OC_TMP_CONFIG_FILE'])
             rescue Exception => e
                YAML.LOG_ERROR('Edit Provider Path Failed,【%s】' % [e.message])
             end
@@ -4142,7 +4406,7 @@ start_service()
          LOG_WARN "Please Note That Network May Abnormal With IPv6's DHCP Server"
       fi
 
-      rm -rf /tmp/yaml_*
+      cleanup_yaml_temps
    }
 
    echo "OpenClash Already Start!"
@@ -4164,7 +4428,9 @@ stop_service()
    LOG_OUT "Step 1: Backup The Current Groups State..."
 
    {
-      /usr/share/openclash/openclash_history_get.sh
+      # Keep the running configuration's name even if UCI now selects another file.
+      local running_config=""
+      running_config=$(unify_ps_cfgname)
 
       LOG_OUT "Step 2: Delete OpenClash Firewall Rules..."
       revert_firewall
@@ -4186,6 +4452,9 @@ stop_service()
       for i in $(seq 1 10); do
          procd_running "openclash" >/dev/null && sleep 1 || break
       done
+      if [ -n "$running_config" ]; then
+         /usr/share/openclash/openclash_history_get.sh after_stop "$running_config"
+      fi
 
       LOG_OUT "Step 4: Restart Dnsmasq..."
       revert_dnsmasq
@@ -4194,9 +4463,9 @@ stop_service()
       LOG_TIP "OpenClash Already Stop!"
 
       if [ "$enable" != "1" ]; then
+         restore_system_hosts
          rm -rf /tmp/openclash_version_history.json \
                 /tmp/openclash_cdn_info.json \
-                /tmp/openclash.change \
                 /tmp/openclash_announcement \
                 /tmp/openclash_tpl_cache \
                 /tmp/openclash_clients.json \
@@ -4210,8 +4479,8 @@ stop_service()
 
       del_cron
       clear_overwrite_set
-      rm -rf /tmp/openclash_jobs
-      rm -rf /tmp/yaml_*
+      rm -rf /tmp/openclash_jobs /tmp/openclash_jobs.d
+      cleanup_yaml_temps
    } >/dev/null 2>&1
 
    echo "OpenClash Already Stop!"
@@ -4227,7 +4496,7 @@ restart()
 {
    echo "OpenClash Restart..."
    LOG_TIP "OpenClash Restart..."
-   check_run_quick
+   quick_state_check
    stop_service
    start
 }
@@ -4246,13 +4515,13 @@ service_started()
 
 reload_service()
 {
-   if [ "$1" == "cron" ]; then
+   if [ "$1" = "cron" ]; then
       add_cron
       exit 0
    fi
    get_config
    MAX_RELOAD=10
-   if pidof clash >/dev/null && [ "$enable" == "1" ] && [ "$1" == "firewall" ]; then
+   if pidof clash >/dev/null && [ "$enable" = "1" ] && [ "$1" = "firewall" ]; then
       #sleep for avoiding system unready
       sleep 5
       NOW_TS=$(date +%s)
@@ -4279,27 +4548,18 @@ reload_service()
       do_run_mode
       check_core_status &
    fi
-   if pidof clash >/dev/null && [ "$enable" == "1" ] && [ "$1" == "manual" ]; then
+   if pidof clash >/dev/null && [ "$enable" = "1" ] && [ "$1" = "manual" ]; then
       LOG_OUT "Manually Reload Firewall Rules..."
       revert_firewall
       do_run_mode
       check_core_status &
    fi
-   if pidof clash >/dev/null && [ "$enable" == "1" ] && [ "$1" == "dns-switch" ]; then
-      LOG_OUT "Switching DNS Hijack Mode Without Restarting The Core..."
+   if pidof clash >/dev/null && [ "$enable" = "1" ] && [ "$1" = "dns-switch" ]; then
+      LOG_OUT "Switching DNS Hijack Mode..."
       revert_dnsmasq
       revert_firewall
       do_run_mode
       check_core_status &
-   fi
-   if pidof clash >/dev/null && [ "$enable" == "1" ] && [ "$1" == "revert" ]; then
-      revert_firewall
-      revert_dnsmasq
-   fi
-   if pidof clash >/dev/null && [ "$enable" == "1" ] && [ "$1" == "restore" ]; then
-      do_run_mode
-      # used for config subscribe, not background for avoiding system unready
-      check_core_status
    fi
 } >/dev/null 2>&1
 
@@ -4307,7 +4567,7 @@ boot()
 {
    delay_start=$(uci_get_config "delay_start" || echo 0)
    enable=$(uci_get_config "enable")
-   if [ "$delay_start" -gt 0 ] && [ "$enable" == "1" ]; then
+   if [ "$delay_start" -gt 0 ] && [ "$enable" = "1" ]; then
       LOG_OUT "Enable Delay Start, OpenClash Will Start After【$delay_start】Seconds..."
       sleep "$delay_start"
    fi

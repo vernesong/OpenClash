@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-openclash
-PKG_VERSION:=0.48.011
+PKG_VERSION:=0.48.024
 PKG_MAINTAINER:=vernesong <https://github.com/vernesong/OpenClash>
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
@@ -53,7 +53,7 @@ define Package/$(PKG_NAME)
 	SUBMENU:=3. Applications
 	TITLE:=LuCI support for clash
 	PKGARCH:=$(if $(CONFIG_LUCI_APP_OPENCLASH_INCLUDE_CORE),$(ARCH_PACKAGES),all)
-	DEPENDS:=+dnsmasq-full +bash +curl +ca-bundle +ip-full \
+	DEPENDS:=+dnsmasq-full +curl +ca-bundle +ip-full \
 	+ruby +ruby-yaml +kmod-tun +unzip
 	MAINTAINER:=vernesong
 endef
@@ -67,7 +67,7 @@ define Build/Prepare
 	$(CP) $(CURDIR)/luasrc $(PKG_BUILD_DIR)
 	# Replace the @OPENCLASH_VERSION@ token with the package version (browser asset cache keys).
 	sed -i 's|@OPENCLASH_VERSION@|$(PKG_VERSION)|g' $(PKG_BUILD_DIR)/luasrc/openclash.lua $(PKG_BUILD_DIR)/luasrc/view/openclash/*.htm
-	$(foreach po,$(wildcard ${CURDIR}/po/zh-cn/*.po), \
+	$(foreach po,$(wildcard ${CURDIR}/po/*/*.po), \
 		po2lmo $(po) $(PKG_BUILD_DIR)/$(patsubst %.po,%.lmo,$(notdir $(po)));)
 	chmod 0755 $(PKG_BUILD_DIR)/root/etc/init.d/openclash
 	chmod -R 0755 $(PKG_BUILD_DIR)/root/usr/share/openclash/
@@ -82,12 +82,15 @@ endef
 
 ifeq ($(CONFIG_LUCI_APP_OPENCLASH_INCLUDE_CORE),y)
 # Keep in sync with the "Set Core Model" mapping in root/etc/uci-defaults/luci-openclash
+# The core is a static Go binary, so the float ABI suffix of ARCH_PACKAGES decides: bare
+# arch strings (arm_cortex-a9 on bcm53xx, arm_cortex-a7 on mt7629/en7523, arm_mpcore) are
+# soft-float and must take armv5, because mihomo armv6/armv7 cores are hard-float.
 define Build/Compile
 	case "$(ARCH_PACKAGES)" in \
 		aarch64_*) CORE_ARCH="linux-arm64" ;; \
 		armeb_*) CORE_ARCH="" ;; \
-		arm_cortex-a5|arm_cortex-a5[^0-9]*|arm_cortex-a7|arm_cortex-a7[^0-9]*|arm_cortex-a8*|arm_cortex-a9*|arm_cortex-a12*|arm_cortex-a15*|arm_cortex-a17*) CORE_ARCH="linux-armv7" ;; \
-		arm_arm1176jzf-s*|arm_arm1136*|arm_mpcore*) CORE_ARCH="linux-armv6" ;; \
+		arm_*_neon*|arm_*_vfpv3*|arm_*_vfpv4*) CORE_ARCH="linux-armv7" ;; \
+		arm_*_vfp*) CORE_ARCH="linux-armv6" ;; \
 		arm*) CORE_ARCH="linux-armv5" ;; \
 		i386_*) CORE_ARCH="linux-386" ;; \
 		mips64el_*) CORE_ARCH="linux-mips64le" ;; \
@@ -145,9 +148,9 @@ endef
 
 define Package/$(PKG_NAME)/postrm
 #!/bin/sh
-	DEFAULT_DNSMASQ_CFGID="$$(uci -q show "dhcp.@dnsmasq[0]" | awk 'NR==1 {split($0, conf, /[.=]/); print conf[2]}' 2>/dev/null)"
-	if [ -f "/tmp/etc/dnsmasq.conf.$DEFAULT_DNSMASQ_CFGID" ]; then
-	   DNSMASQ_CONF_DIR="$$(awk -F '=' '/^conf-dir=/ {print $2}' "/tmp/etc/dnsmasq.conf.$DEFAULT_DNSMASQ_CFGID" 2>/dev/null)"
+    DEFAULT_DNSMASQ_CFGID="$$(uci -q show "dhcp.@dnsmasq[0]" | awk 'NR==1 {split($$0, conf, /[.=]/); print conf[2]}' 2>/dev/null)"
+    if [ -f "/tmp/etc/dnsmasq.conf.$$DEFAULT_DNSMASQ_CFGID" ]; then
+	   DNSMASQ_CONF_DIR="$$(awk -F '=' '/^conf-dir=/ {print $$2}' "/tmp/etc/dnsmasq.conf.$$DEFAULT_DNSMASQ_CFGID" 2>/dev/null)"
 	else
 	   DNSMASQ_CONF_DIR="/tmp/dnsmasq.d"
 	fi
@@ -161,9 +164,9 @@ define Package/$(PKG_NAME)/postrm
 	rm -rf /tmp/openclash_version_history.json >/dev/null 2>&1
 	rm -rf /tmp/openclash_cdn_info.json >/dev/null 2>&1
 	rm -rf /tmp/openclash_tpl_cache >/dev/null 2>&1
-	rm -rf ${DNSMASQ_CONF_DIR}/dnsmasq_openclash_custom_domain.conf >/dev/null 2>&1
-	rm -rf ${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf >/dev/null 2>&1
-	rm -rf ${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf >/dev/null 2>&1
+	rm -rf "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_custom_domain.conf" >/dev/null 2>&1
+	rm -rf "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute_pass.conf" >/dev/null 2>&1
+	rm -rf "$${DNSMASQ_CONF_DIR}/dnsmasq_openclash_chnroute6_pass.conf" >/dev/null 2>&1
 	rm -rf /tmp/etc/openclash >/dev/null 2>&1
 	rm -rf /tmp/openclash_announcement >/dev/null 2>&1
 	rm -f /tmp/openclash_clients.json >/dev/null 2>&1

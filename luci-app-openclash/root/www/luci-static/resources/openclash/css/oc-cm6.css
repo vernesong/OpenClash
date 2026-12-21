@@ -6,13 +6,13 @@
 /* ---- Base typography & layout (port from old CM5 .CodeMirror / .CodeMirror-line) ---- */
 .oc .cm-editor {
     text-align: left !important;
-    font-size: 15px;
+    font-size: var(--oc-px-15);
     line-height: 150%;
     width: 100%;
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    border: 1px solid var(--border-light);
+    border: var(--oc-px-1) solid var(--border-light);
     border-radius: var(--radius-md);
     overflow: hidden;
 }
@@ -26,6 +26,12 @@
     overflow-wrap: break-word !important;
 }
 
+/* Every row height is measured on scroll, so isolate each row: without the containment
+   one row's reflow invalidates the whole content block (551-row render 662ms -> 199ms). */
+.oc .cm-line {
+    contain: layout style;
+}
+
 /* ---- Dark mode: override CM6 editor background via CSS variable ---- */
 html[data-darkmode="true"] .oc .cm-editor {
     background-color: var(--editor-bg) !important;
@@ -33,7 +39,7 @@ html[data-darkmode="true"] .oc .cm-editor {
 
 /* Modal editor override: smaller font */
 .oc .config-editor-model .cm-editor {
-    font-size: 14px;
+    font-size: var(--oc-px-14);
     line-height: 1.5;
 }
 
@@ -43,8 +49,8 @@ html[data-darkmode="true"] .oc .cm-editor {
     top: 0 !important; left: 0 !important;
     right: 0 !important; bottom: 0 !important;
     width: 100% !important; height: 100% !important;
-    z-index: 999999 !important;
-    background: var(--editor-bg, #f5f5f5) !important;
+    z-index: var(--oc-z-999999) !important;
+    background: var(--editor-bg, var(--oc-color-f5f5f5)) !important;
 }
 
 #oc-fullscreen-active.cm-editor > .cm-scroller {
@@ -57,46 +63,60 @@ html[data-darkmode="true"] .oc .cm-editor {
     top: 0 !important; left: 0 !important;
     right: 0 !important; bottom: 0 !important;
     width: 100% !important; height: 100% !important;
-    z-index: 999999 !important;
-    background: var(--editor-bg, #f5f5f5) !important;
-    overflow-y: auto !important;
+    z-index: var(--oc-z-999999) !important;
+    background: var(--editor-bg, var(--oc-color-f5f5f5)) !important;
+    overflow: hidden !important;
 }
 
 /* ---- Cursor gap (visual spacing between cursor and text) ---- */
 .oc .cm-editor.cm-focused { outline: none; }
 
-.oc .cm-editor.cm-focused .cm-cursor { transform: translateX(2px); }
+.oc .cm-editor.cm-focused .cm-cursor { transform: translateX(var(--oc-px-2)); }
 
 /* ---- Search highlights ---- */
 .oc .cm-editor .cm-searchMatch {
     background-color: var(--primary-a20);
     color: inherit;
-    outline: 1px solid var(--primary-a40);
-    border-radius: 2px;
+    outline: var(--oc-px-1) solid var(--primary-a40);
+    border-radius: var(--oc-px-2);
 }
 
 .oc .cm-editor .cm-searchMatch.cm-searchMatch-selected {
     background-color: var(--primary-a40);
     color: var(--text-primary);
-    outline: 2px solid var(--primary-color);
+    outline: var(--oc-px-2) solid var(--primary-color);
 }
 
 .oc .cm-editor .cm-selectionMatch {
     background-color: var(--primary-a10);
     color: inherit;
-    outline: 1px solid var(--primary-a30);
-    border-radius: 2px;
+    outline: var(--oc-px-1) solid var(--primary-a30);
+    border-radius: var(--oc-px-2);
 }
 
-/* MergeView panes are auto-height and never scroll themselves, so the search panel
- * has to stick to the outer .cm-mergeView scrollport instead. */
+/* Each pane scrolls on its own (mirrored by CM6.mergeScrollSync). Scrolling inside the
+ * editor keeps CodeMirror's scroll anchor working, otherwise a row-height correction
+ * during scrolling visibly shifts the rows that are about to enter the viewport. */
 .oc .cm-mergeView .cm-editor,
 .oc .cm-mergeView .cm-mergeViewEditor {
-    overflow: visible !important;
+    overflow: hidden !important;
+    height: 100% !important;
+    min-height: 0 !important;
+}
+
+.oc .cm-mergeView .cm-mergeViewEditors {
+    height: 100% !important;
+    min-height: 0 !important;
+}
+
+.oc .cm-mergeView .cm-scroller {
+    height: 100% !important;
 }
 
 .oc .cm-mergeView .cm-panels-top {
+    position: sticky !important;
     top: 0 !important;
+    z-index: var(--oc-z-5);
 }
 
 /* ---- Hide diff highlights when F10 toggles differences off ---- */
@@ -121,23 +141,23 @@ html[data-darkmode="true"] .oc .cm-editor {
 .oc-diff-hidden .cm-deletedLineGutter { background: transparent !important; }
 
 /* ---- Zoom ---- */
-.oc .cm-editor.zoom-75 { font-size: 10.5px !important; }
+.oc .cm-editor.zoom-75 { font-size: var(--oc-px-10-5) !important; }
 
-.oc .cm-editor.zoom-90 { font-size: 12.6px !important; }
+.oc .cm-editor.zoom-90 { font-size: var(--oc-px-12-6) !important; }
 
-.oc .cm-editor.zoom-110 { font-size: 15.4px !important; }
+.oc .cm-editor.zoom-110 { font-size: var(--oc-px-15-4) !important; }
 
-.oc .cm-editor.zoom-125 { font-size: 17.5px !important; }
+.oc .cm-editor.zoom-125 { font-size: var(--oc-px-17-5) !important; }
 
-.oc .cm-editor.zoom-150 { font-size: 21px   !important; }
+.oc .cm-editor.zoom-150 { font-size: var(--oc-px-21)   !important; }
 
-.oc .cm-editor.zoom-200 { font-size: 28px   !important; }
+.oc .cm-editor.zoom-200 { font-size: var(--oc-px-28)   !important; }
 
 /* ---- Merge View ---- */
 .oc #config-mergeview-container .cm-mergeView,
 .oc .cm-mergeView {
     height: 100% !important;
-    overflow: auto;
+    overflow: hidden;
 }
 
 .oc #config-mergeview-container .cm-mergeViewEditor,
@@ -160,21 +180,21 @@ html[data-darkmode="true"] .oc .cm-editor {
 .cmt-log-level-fatal,
 .cmt-log-level-watchdog {
     font-weight: 500;
-    margin: 2px 0;
-    border-radius: 5px;
+    margin: var(--oc-px-2) 0;
+    border-radius: var(--oc-px-5);
     display: inline-flex;
     align-items: center;
     justify-content: center;
 }
 
 /* Log viewer tokens */
-.cmt-log-timestamp { color: var(--magenta) !important; font-weight: 500; background-color: var(--magenta-a15); padding: 0 5px; margin: 2px 0; border-radius: 5px; display: inline-block; }
+.cmt-log-timestamp { color: var(--magenta) !important; font-weight: 500; background-color: var(--magenta-a15); padding: 0 var(--oc-px-5); margin: var(--oc-px-2) 0; border-radius: var(--oc-px-5); display: inline-block; }
 
 .cmt-log-bracket { color: var(--success-color) !important; font-weight: 600; }
 
 .cmt-log-string { color: var(--cm-log-text) !important; font-weight: 500; }
 
-.cmt-log-category { color: var(--orange) !important; font-weight: 500; background-color: var(--orange-a15); padding: 0 5px; margin: 2px 0; border-radius: 5px; display: inline-block; text-align: center; }
+.cmt-log-category { color: var(--orange) !important; font-weight: 500; background-color: var(--orange-a15); padding: 0 var(--oc-px-5); margin: var(--oc-px-2) 0; border-radius: var(--oc-px-5); display: inline-block; text-align: center; }
 
 .cmt-log-level-info { color: var(--teal) !important; background-color: var(--teal-a15); }
 

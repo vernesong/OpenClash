@@ -1,25 +1,18 @@
-#!/bin/bash
+#!/bin/sh
 . /lib/functions.sh
 . /usr/share/openclash/log.sh
 . /usr/share/openclash/uci.sh
 . /usr/share/openclash/openclash_curl.sh
 . /usr/share/openclash/openclash_ps.sh
 
-set_lock() {
-   exec 872>"/tmp/lock/openclash_core.lock" 2>/dev/null
-   flock -x 872 2>/dev/null
-}
-
-del_lock() {
-   flock -u 872 2>/dev/null
-   rm -rf "/tmp/lock/openclash_core.lock" 2>/dev/null
-}
-
-set_lock
-inc_job_counter
+job_start
+job_lock "/tmp/lock/openclash_core.lock"
 
 restart=0
 UPDATE_SUCCESS=0
+# $4 is an explicit target version for direct core downloads; queued duplicate
+# requests skip the download when the installed core already matches it.
+TARGET_VERSION="${4:-}"
 github_address_mod=$(uci_get_config "github_address_mod" || echo 0)
 DIRECT_CORE_URL=""
 if [ -n "$2" ] && echo "$2" | grep -qE '^https?://'; then
@@ -64,10 +57,36 @@ if [ -z "$DIRECT_CORE_URL" ]; then
    fi
    if [ -z "$CORE_LV" ]; then
       LOG_ERROR "【"$CORE_TYPE"】Core Version Check Error, Please Try Again Later..."
-      dec_job_counter_and_restart 0 "${OIX_INSTALL_ONLY:-0}"
-      del_lock
+      job_done 0 "${OIX_INSTALL_ONLY:-0}"
       exit 1
    fi
+   TARGET_VERSION="$CORE_LV"
+elif [ -z "$TARGET_VERSION" ]; then
+   case "$CORE_TYPE" in
+      Oix)
+         direct_core_name="${DIRECT_CORE_URL%%[?#]*}"
+         direct_core_name="${direct_core_name##*/}"
+         direct_core_prefix="mihomo-${CPU_MODEL}-"
+         case "$direct_core_name" in
+            "$direct_core_prefix"*.gz)
+               TARGET_VERSION="${direct_core_name#"$direct_core_prefix"}"
+               TARGET_VERSION="${TARGET_VERSION%.gz}"
+               ;;
+         esac
+         ;;
+      *)
+         case "$DIRECT_CORE_URL" in
+            *"OpenClash/core/${RELEASE_BRANCH}/"*|*"OpenClash@core/${RELEASE_BRANCH}/"*)
+               lua /usr/share/openclash/openclash_version.lua "$github_address_mod" 2>/dev/null
+               if [ "$CORE_TYPE" = "Smart" ]; then
+                  TARGET_VERSION=$(jsonfilter -i /tmp/openclash_version_history.json -e "@.${RELEASE_BRANCH}.latest.core_smart" 2>/dev/null)
+               else
+                  TARGET_VERSION=$(jsonfilter -i /tmp/openclash_version_history.json -e "@.${RELEASE_BRANCH}.latest.core_meta" 2>/dev/null)
+               fi
+               ;;
+         esac
+         ;;
+   esac
 fi
 
 if [ "$small_flash_memory" != "1" ]; then
@@ -95,7 +114,14 @@ fi
 
 [ "$C_CORE_TYPE" != "$CORE_TYPE" ] || [ -z "$C_CORE_TYPE" ] && restart=1
 
-if [ -n "$DIRECT_CORE_URL" ] || [ "$CORE_CV" != "$CORE_LV" ] || [ -z "$CORE_CV" ]; then
+CORE_UPDATE_NEEDED=1
+if [ -n "$DIRECT_CORE_URL" ] && [ -z "$TARGET_VERSION" ]; then
+   CORE_UPDATE_NEEDED=1
+elif [ -n "$TARGET_VERSION" ] && [ -n "$CORE_CV" ] && [ "$CORE_CV" = "$TARGET_VERSION" ]; then
+   CORE_UPDATE_NEEDED=0
+fi
+
+if [ "$CORE_UPDATE_NEEDED" = "1" ]; then
    if [ "$CPU_MODEL" != 0 ]; then
       LOG_TIP "【"$CORE_TYPE"】Core Downloading, Please Try to Download and Upload Manually If Fails"
       # If $2 is a full download URL, use it directly
@@ -111,7 +137,7 @@ if [ -n "$DIRECT_CORE_URL" ] || [ "$CORE_CV" != "$CORE_LV" ] || [ -z "$CORE_CV" 
          fi
       else
          if [ "$github_address_mod" != "0" ]; then
-            if [ "$github_address_mod" == "https://cdn.jsdelivr.net/" ] || [ "$github_address_mod" == "https://fastly.jsdelivr.net/" ] || [ "$github_address_mod" == "https://testingcf.jsdelivr.net/" ]; then
+            if [ "$github_address_mod" = "https://cdn.jsdelivr.net/" ] || [ "$github_address_mod" = "https://fastly.jsdelivr.net/" ] || [ "$github_address_mod" = "https://testingcf.jsdelivr.net/" ]; then
                DOWNLOAD_URL="${github_address_mod}gh/vernesong/OpenClash@core/${CORE_URL_PATH}/clash-${CPU_MODEL}.tar.gz"
             else
                DOWNLOAD_URL="${github_address_mod}https://raw.githubusercontent.com/vernesong/OpenClash/core/${CORE_URL_PATH}/clash-${CPU_MODEL}.tar.gz"
@@ -166,7 +192,7 @@ if [ -n "$DIRECT_CORE_URL" ] || [ "$CORE_CV" != "$CORE_LV" ] || [ -z "$CORE_CV" 
 
                mv_err=$(mv -f "$TMP_FILE" "$TARGET_CORE_PATH" 2>&1)
 
-               if [ "$?" == "0" ]; then
+               if [ "$?" = "0" ]; then
                   LOG_TIP "【"$CORE_TYPE"】Core Update Successful"
                   UPDATE_SUCCESS=1
                   restart=1
@@ -214,6 +240,5 @@ fi
 rm -rf "$TMP_FILE" >/dev/null 2>&1
 [ "$UPDATE_SUCCESS" = "1" ] && restart=1 || restart=0
 [ "$OIX_INSTALL_ONLY" = "1" ] && restart=0
-dec_job_counter_and_restart "$restart" "${OIX_INSTALL_ONLY:-0}"
-del_lock
-[ "$UPDATE_SUCCESS" = "1" ] || { [ -n "$CORE_LV" ] && [ "$CORE_CV" = "$CORE_LV" ]; }
+job_done "$restart" "${OIX_INSTALL_ONLY:-0}"
+[ "$UPDATE_SUCCESS" = "1" ] || { [ -n "$TARGET_VERSION" ] && [ "$CORE_CV" = "$TARGET_VERSION" ]; }

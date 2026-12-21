@@ -1,3 +1,7 @@
+<%
+local fs = require "luci.openclash"
+local sub_ua_list = fs.sub_ua_presets()
+%>
 <div class="oc">
     <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-common.css?v=@OPENCLASH_VERSION@">
     <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-upload.css?v=@OPENCLASH_VERSION@">
@@ -36,7 +40,7 @@
                             <div class="upload-primary"><%:Click to select file or drag and drop%></div>
                             <div class="upload-secondary"><%:Support YAML file%></div>
                         </div>
-                        <input type="file" id="config-file-input" accept=".yaml,.yml" class="oc-hidden">
+                        <input type="file" id="config-file-input" class="oc-hidden">
                     </div>
 
                     <div class="form-group">
@@ -49,6 +53,14 @@
                     </div>
 
                     <div class="advanced-options-container oc-hidden" id="advanced-options-container-file">
+                        <div class="sub-convert-options" id="sub-overwrite-options-file">
+                            <div class="form-group">
+                                <label for="sub-overwrite-url-input-file"><%:Dedicated Module%></label>
+                                <textarea id="sub-overwrite-url-input-file" placeholder="<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>" class="form-textarea" rows="4"></textarea>
+                                <div class="form-error oc-hidden" id="sub-overwrite-url-error-file"></div>
+                                <div class="form-help"><%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -65,13 +77,14 @@
                             <label for="subscribe-ua-input"><%:User-Agent%>:<span class="guide-tag opt"><%:Optional%></span></label>
                             <div class="form-select-wrapper">
                                 <select id="subscribe-ua-input" class="form-select">
-                                    <option value="clash-verge/v2.4.5">clash-verge/v2.4.5</option>
-                                    <option value="clash.meta/1.19.20">clash.meta/1.19.20</option>
-                                    <option value="Clash">clash</option>
+                                    <% for i, ua in ipairs(sub_ua_list) do %>
+                                    <option value="<%=pcdata(ua)%>"<% if i == 1 then %> selected<% end %>><% if ua == "auto" then %><%:Auto%><% else %><%=pcdata(ua)%><% end %></option>
+                                    <% end %>
                                     <option value="custom"><%:Custom%></option>
                                 </select>
                             </div>
                             <input type="text" id="subscribe-ua-custom" placeholder="<%:Enter custom User-Agent%>" class="form-input oc-hidden" style="margin-top: 8px;" />
+                            <div class="form-help"><%:Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA.%></div>
                         </div>
 
                         <div class="form-group">
@@ -288,7 +301,7 @@
                             <label class="form-checkbox">
                                 <input type="checkbox" id="advanced-options-enable">
                                 <span class="checkmark"></span>
-                                <%:Advanced Subscription Options%>
+                                <%:Advanced Options%>
                             </label>
                             <div class="oc-fold-sum" id="sum-advanced"></div>
                         </div>
@@ -346,13 +359,22 @@
                                 </div>
                                 <div class="form-error oc-hidden" id="age-key-error"></div>
                             </div>
+
+                            <div class="sub-convert-options" id="sub-overwrite-options">
+                                <div class="form-group">
+                                    <label for="sub-overwrite-url-input"><%:Dedicated Module%></label>
+                                    <textarea id="sub-overwrite-url-input" placeholder="<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>" class="form-textarea" rows="4"></textarea>
+                                    <div class="form-error oc-hidden" id="sub-overwrite-url-error"></div>
+                                    <div class="form-help"><%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
                 <div class="filename-input-container">
                     <label for="config-filename-input"><%:Config Name%>:<span class="guide-tag req"><%:Required%></span></label>
-                    <input type="text" id="config-filename-input" placeholder="<%:Enter config name (without extension)%>" class="form-input"/>
-                    <div class="filename-extension">.yaml</div>
+                    <input type="text" id="config-filename-input" placeholder="<%:File Name%>" class="form-input"/>
+                    <div id="config-filename-extension" class="filename-extension">.yaml</div>
                 </div>
                 <div class="form-error oc-hidden" id="config-filename-error"></div>
 
@@ -419,8 +441,8 @@
                 <div class="oc-sub-box" id="sub-groups-box">
                     <div class="oc-sub-sec" id="sub-groups-title"><%:Strategy Groups%></div>
                     <div class="oc-tpl-tabs" id="sub-struct-tabs">
-                        <button type="button" class="oc-tpl-tab active" data-tab="groups"><%:Group Structure%></button>
-                        <button type="button" class="oc-tpl-tab" data-tab="rules"><%:Rule Flow%></button>
+                        <button type="button" class="oc-tpl-tab active" data-tpl-tab="groups"><%:Group Structure%></button>
+                        <button type="button" class="oc-tpl-tab" data-tpl-tab="rules"><%:Rule Flow%></button>
                     </div>
                     <div class="oc-tpl-pane" id="sub-pane-groups"></div>
                     <div class="oc-tpl-pane oc-hidden" id="sub-pane-rules"></div>
@@ -452,7 +474,7 @@
                     <div class="oc-sub-step"><i>4</i><span><%:Start complete%></span></div>
                 </div>
                 <div class="oc-sub-console">
-                    <div class="oc-sub-console-h"><span><%:Log%></span><span class="oc-sub-live"><i></i>LIVE</span></div>
+                    <div class="oc-sub-console-h"><span><%:Log%></span><span class="oc-sub-live" id="sw-live-badge"><i></i>LIVE</span></div>
                     <div class="oc-sub-console-b" id="sw-log-host"></div>
                 </div>
                 <div class="oc-sub-note oc-sub-note-error oc-hidden" id="sw-error-note">
@@ -464,7 +486,7 @@
                 </div>
             </div>
             <div class="config-upload-footer" id="core-start-footer">
-                <div class="config-upload-status"><span id="sw-status"></span></div>
+                <div class="config-upload-status" id="sw-status-box"><span id="sw-status"></span></div>
                 <div class="config-upload-buttons">
                     <button type="button" class="btn upload-btn oc-hidden" id="sw-retry-btn"><%:Retry%></button>
                     <button type="button" class="btn cancel-btn" id="sw-close-btn"><%:Close%></button>
@@ -483,7 +505,7 @@
             <div class="config-upload-content">
                 <div class="form-group">
                     <label class="highlight-label"><%:Paste the new url of subscribe infos sources here:%></label>
-                    <textarea id="subscription-url-textarea" class="form-textarea" placeholder="<%:Enter URLs, one per line, use #name=example end for specifing display name%> (https://example.com#name=example)" rows="5"></textarea>
+                    <textarea id="subscription-url-textarea" class="form-textarea" placeholder="<%:Enter URLs, one per line, use #name=example and &ua=example at the end to set the display name and User-Agent%> (https://example.com#name=example&ua=clash-verge/v2.5.10)" rows="5"></textarea>
                 </div>
             </div>
             <div class="config-upload-footer">
@@ -516,9 +538,9 @@
                 <div class="oc-sub-box">
                     <div class="oc-sub-sec"><%:Template structure%></div>
                     <div class="oc-tpl-tabs" id="tpl-tabs">
-                        <button type="button" class="oc-tpl-tab active" data-tab="groups"><%:Group Structure%></button>
-                        <button type="button" class="oc-tpl-tab" data-tab="rules"><%:Rule Flow%></button>
-                        <button type="button" class="oc-tpl-tab" data-tab="extra"><%:Extra Settings%></button>
+                        <button type="button" class="oc-tpl-tab active" data-tpl-tab="groups"><%:Group Structure%></button>
+                        <button type="button" class="oc-tpl-tab" data-tpl-tab="rules"><%:Rule Flow%></button>
+                        <button type="button" class="oc-tpl-tab" data-tpl-tab="extra"><%:Extra Settings%></button>
                     </div>
                     <div class="oc-tpl-pane" id="tpl-pane-groups"></div>
                     <div class="oc-tpl-pane oc-hidden" id="tpl-pane-rules"></div>

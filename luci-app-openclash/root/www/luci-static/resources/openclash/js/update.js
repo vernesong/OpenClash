@@ -22,7 +22,7 @@
     var hintTimer = null;
     var defaultTipTimer = null;
     var logStream = null;
-    var lastLogLineCount = null;
+    var lastIssue = '';
     var logLines = [];
     var fetchedBranch = null;
     var isOix = false;
@@ -60,7 +60,11 @@
         }, duration || 5000);
     }
 
+    // the note re-arms itself every five seconds and would replace a running log each
+    // time the operation stays quiet (a download prints nothing for minutes), so the log
+    // owns the box until its stream finishes
     function showDefaultNote() {
+        if (logStream && logStream.isRunning()) return;
         var hint = document.getElementById('version-hint');
         if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
         if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
@@ -153,7 +157,7 @@
     }
 
     function escAttr(s) {
-        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        return ocEscapeHtml(s);
     }
 
     function makeVerCell(addrUrl, type, version) {
@@ -970,15 +974,23 @@
             return;
         }
 
+        var targetCoreVer = ver || '';
+        if (type === 'core' && !targetCoreVer) {
+            targetCoreVer = (smart_enable.value === '1' && addrInfo.core_smart_ver)
+                ? addrInfo.core_smart_ver
+                : (addrInfo.core_meta_ver || '');
+        }
+        var targetPluginVer = ver || (addrInfo.plugin_ver || '');
+
         if (type === 'plugin') {
             var installedVer = (document.getElementById('installed-plugin').textContent || '').trim();
-            if (ver && installedVer && installedVer !== '--' && installedVer === ver) {
+            if (targetPluginVer && installedVer && installedVer !== '--' && installedVer === targetPluginVer) {
                 showHint('<%:The selected version is the same as the installed version, no need to update%>');
                 return;
             }
         } else {
             var installedCoreVer = (document.getElementById('installed-core').textContent || '').trim();
-            if (ver && installedCoreVer && installedCoreVer !== '--' && installedCoreVer === ver) {
+            if (targetCoreVer && installedCoreVer && installedCoreVer !== '--' && installedCoreVer === targetCoreVer) {
                 showHint('<%:The selected version is the same as the installed version, no need to update%>');
                 return;
             }
@@ -991,6 +1003,7 @@
 
         if (type === 'core') {
             var params = {download_url: dlUrl};
+            if (targetCoreVer) params.version = targetCoreVer;
             if (addr && addr !== '') params.url = addr;
             XHR.get('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
         } else {
@@ -1168,6 +1181,7 @@
             if (currentDownloadType === 'core_download') {
                 var coreURL = buildDownloadURL(addr, 'core', r, coreVer, coreSHA, arch);
                 var params = {download_url: coreURL};
+                if (coreVer) params.version = coreVer;
                 if (addr && addr !== '') params.url = addr;
                 XHR.get('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
             } else {
@@ -1244,6 +1258,32 @@
         return false;
     }
 
+    function backup_file(btn) {
+        var endpoint = document.getElementById('BACKUP_SELECT').value;
+        var url = '<%=url("admin", "services", "openclash")%>/' + endpoint;
+        ocSetBtnBusy(btn, true, '<%:Backing up...%>');
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', url, true);
+        xhr.responseType = 'blob';
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        xhr.onload = function() {
+            ocSetBtnBusy(btn, false);
+            if (xhr.status == 200 && xhr.response) {
+                var disposition = xhr.getResponseHeader('Content-Disposition') || '';
+                var match = disposition.match(/filename="?([^";]+)"?/);
+                var filename = match ? match[1] : endpoint + '.tar.gz';
+                ocDownloadBlob(xhr.response, filename, 1000);
+            } else {
+                showHint('<%:Backup failed!%>');
+            }
+        };
+        xhr.onerror = function() {
+            ocSetBtnBusy(btn, false);
+            showHint('<%:Backup failed!%>');
+        };
+        xhr.send();
+        return false;
+    }
 
     function restore_config(btn) {
         ocConfirm({
@@ -1280,7 +1320,7 @@
             }
         }
         if (initialMessage) {
-            lastLogLineCount = null;
+            lastIssue = '';
             logLines = [];
             var initialHint = document.getElementById('version-hint');
             if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
@@ -1310,23 +1350,28 @@
         var stream = ocCreateLogStream({
             url: '<%=url("admin", "services", "openclash", "startlog")%>',
             script: scriptName,
-            initialMessage: initialMessage ? '<b style="color:var(--primary-color)">' + initialMessage + '</b>' : '',
-            skipLines: lastLogLineCount,
-            onSkipLines: function(n) { lastLogLineCount = n; },
+            fresh: !!initialMessage,
+            initialMessage: initialMessage || '',
             maxWaitMs: initialMessage ? 600000 : 0,
             display: displayLog,
-            onFinish: function() { logStream = null; resetHint(); },
+            onSession: function(info) {
+                if (!info.reset) return;
+                logLines = [];
+                lastIssue = '';
+                var hint = document.getElementById('version-hint');
+                if (hint) hint.innerHTML = '';
+            },
+            // a run that logged a failure keeps its output on screen: the reason sits in the
+            // log itself, and the default note would replace it five seconds later
+            onFinish: function() {
+                logStream = null;
+                if (lastIssue) return;
+                resetHint();
+            },
             onTimeout: function() { logStream = null; resetHint(); }
         });
         logStream = stream;
-
-        if (skipClearLog) {
-            stream.start();
-        } else {
-            XHR.get('<%=url("admin", "services", "openclash", "del_start_log")%>', null, function() {
-                stream.start();
-            });
-        }
+        stream.start();
     }
 
     function renderUpdateLog() {
@@ -1339,10 +1384,14 @@
         var keepOffset = hint.scrollTop;
         hint.innerHTML = '';
         for (var j = 0; j < merged.length; j++) {
-            var color = ocGetLogColor(merged[j]);
             var div = document.createElement('div');
             div.style.whiteSpace = 'nowrap';
-            div.innerHTML = '<b style="color:' + color + '">' + merged[j] + '</b>';
+            // textContent, not markup: a subscription name or URL in a log line must not
+            // be parsed as HTML; the <b> wrapper is what the hint CSS styles
+            var b = document.createElement('b');
+            b.style.color = ocGetLogColor(merged[j]);
+            b.textContent = merged[j];
+            div.appendChild(b);
             hint.appendChild(div);
         }
         while (hint.children.length < maxLines) {
@@ -1360,14 +1409,14 @@
         var hint = document.getElementById('version-hint');
         if (!hint) return;
 
-        var lines = logContent.split('\n');
-        var allLines = [];
-        for (var i = 0; i < lines.length; i++) {
-            var t = lines[i].replace(/##FINISHED##|##CONTINUE##|##FINISH##/g, '').trim().replace(/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*/, '');
-            if (t) allLines.push(t);
-        }
+        // a queued tip or showHint revert must not flip the box back after lines arrive
+        if (defaultTipTimer) { clearTimeout(defaultTipTimer); defaultTipTimer = null; }
+        if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
+
+        var allLines = ocCleanLogLines(logContent);
         if (allLines.length === 0) return;
 
+        lastIssue = ocLastIssueLine(allLines) || lastIssue;
         var newRows = Math.min(10, allLines.length);
         logLines = logLines.concat(allLines);
         renderUpdateLog();

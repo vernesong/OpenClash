@@ -1,5 +1,6 @@
 -- Run with the OpenWrt Lua/LuCI runtime. All configuration and service writes are isolated.
 local root = assert(arg[1])
+dofile(root .. "/tests/luci_fixture.lua")
 local cbi = require "luci.cbi"
 local http = require "luci.http"
 local sys = require "luci.sys"
@@ -29,6 +30,34 @@ fs.stat = function(path) return files[path:match("([^/]+)$")] and {type="regular
 fs.access = function() return false end
 fs.readfile = function(path) return files[path:match("([^/]+)$")] end
 fs.writefile = function(path, content) writes = writes + 1; files[path:match("([^/]+)$")] = content; return true end
+fs.with_config_lock = function(fn) return fn() end
+fs.install_file = function(stage, path)
+    local name = path:match("([^/]+)$")
+    local original = files[name]
+    fs.writefile(path, stage)
+    return function(saved) if not saved then files[name] = original end end
+end
+fs.prepare_config_edit = function(_, content)
+    if not content:match("^proxies:") then return "Invalid YAML fixture" end
+end
+fs.stage_upload = function(path)
+    local body = ""
+    return {
+        write = function(_, chunk) body = body .. (chunk or "") end,
+        finish = function(_, parsed, validate, install)
+            if not parsed then return "Upload failed" end
+            local failure = validate and validate(body)
+            if failure then return failure end
+            if install then return nil, install(body, path) end
+            fs.writefile(path, body)
+        end
+    }
+end
+fs.get_age_keys = function() return {} end
+fs.resolve_sub_overwrite_name = function(name) return name end
+fs.config_file_path = function(name) return "/etc/openclash/config/" .. name .. ".yaml" end
+fs.sync_sub_overwrite_modules = function() end
+fs.validate_config_file = function() return true end
 fs.config_subscribe_schedule = function(id, cursor) return {auto_update=cursor:get("openclash",id,"auto_update") or "0"} end
 
 local function eq(a, b, label) assert(a == b, (label or "value") .. ": " .. tostring(a) .. " ~= " .. tostring(b)) end
@@ -76,6 +105,9 @@ eq(options.auto_update.keylist[2], "0")
 eq(options.config_update_interval, nil, "individual update frequencies are not exposed")
 eq(options.name.description, nil, "readonly profile name has no redundant warning")
 assert(not options.sub_ua.description:find("<strong>", 1, true), "ordinary hints use native description styling")
+eq(options.sub_ua.default, "auto", "use the native automatic User-Agent default")
+eq(options.sub_ua.keylist[1], "auto", "native User-Agent presets are available")
+assert(options.sub_overwrite_url, "upstream dedicated module option is retained")
 eq(options._profile_source.readonly, true, "scheduled source readonly")
 options._profile_source:write("config", "malicious")
 handler({name="oc_editor_content"}, "malicious", true)
@@ -95,6 +127,20 @@ map:commit_handler()
 eq(files['sample.yaml'], "proxies: [updated]\n", "streamed source saved")
 eq(#calls, 1, "save only reloads scheduler")
 assert(not calls[1]:find("restart", 1, true))
+
+map, options = load_editor("0", true)
+handler({name="oc_editor_content"}, "proxies: [truncated]", false)
+options.Commit:write("1")
+map:commit_handler()
+eq(writes, 0, "incomplete multipart upload cannot replace the source")
+eq(#calls, 0, "incomplete upload does not reload or restart")
+
+map, options = load_editor("0", true)
+options._profile_source:write("config", "invalid content")
+options.Apply:write("1")
+map:commit_handler()
+eq(writes, 0, "invalid source does not replace the current file")
+eq(#calls, 0, "invalid source cannot be applied")
 
 map, options = load_editor("0", true)
 options._profile_source:write("config", "proxies: [buffered]\r\n")
@@ -221,14 +267,18 @@ load_editor("1", true)
 files['sample.yml'] = "local variant"
 local refs = 0
 local original_refs = fs.config_refs
-fs.config_refs = function(_, _, preserve) refs = refs + 1; eq(preserve, true, "shared subscription metadata is preserved") end
-fs.unlink = function() return true end
+fs.config_refs = function(path, _, writer) refs = refs + 1; eq(path, "/etc/openclash/config/sample.yml"); assert(writer); return true end
+local original_rename, original_upload_path = os.rename, fs.upload_path
+os.rename = function() return true end
+fs.upload_path = function() return "/tmp/fixture-config" end
+fs.detached_config_history = function() error("local variant must preserve subscription history") end
 profiles.running_name = function() return nil end
 local variant_forms = {load_model("config")}
 parameters['cbid.table.2.actions'] = 'remove'
 variant_forms[1].children[1].children[8]:write(2)
 eq(refs, 1, "local extension removal still maintains file-specific references")
 fs.config_refs = original_refs
+os.rename, fs.upload_path = original_rename, original_upload_path
 profiles.running_name = original_running
 
 load_editor("0", true)
@@ -262,13 +312,13 @@ if arg[2] then
         end
         local scope = type(env.self) == "table" and env.self or {}
         value = value or (type(env[key]) ~= "function" and env[key]) or (type(scope[key]) ~= "function" and scope[key]) or ""
-        return ' ' .. key .. '="' .. util.pcdata(tostring(value)) .. '"'
+        return ' ' .. key .. '="' .. require("luci.xml").pcdata(tostring(value)) .. '"'
     end
     template.context.viewns = setmetatable({
         write = http.write,
         include = function(name) template.render(name, getfenv(2)) end,
         translate = i18n.translate, translatef = i18n.translatef,
-        pcdata = util.pcdata, striptags = util.striptags,
+        pcdata = require("luci.xml").pcdata, striptags = require("luci.xml").striptags,
         attr = function(key, value) return attribute(true, key, value, getfenv(2)) end,
         ifattr = function(condition, key, value) return attribute(condition, key, value, getfenv(2)) end,
         url = dispatcher.build_url, media="/luci-static/bootstrap", resource="/luci-static/resources",
@@ -312,7 +362,7 @@ if arg[2] then
     assert(not list_html:find('Configuration has not been downloaded', 1, true), "download availability is not a configuration state")
     assert(not list_html:find('id="ulfile"', 1, true), "legacy upload block is removed")
     assert(list_html:find('<option value="update">', 1, true), "remote configuration update is in the overflow menu")
-    assert(list_html:find("no_restart:'1'", 1, true), "manual updates never apply or restart implicitly")
+    assert(list_html:find('data-no-restart="1"', 1, true), "manual updates never apply or restart implicitly")
     for _, resource in ipairs({"proxy-providers-file-manage", "rule-providers-file-manage"}) do
         files = {['sample.yaml']="payload", ['geoip.mrs']="binary"}
         local form = load_model(resource)
@@ -338,7 +388,7 @@ if arg[2] then
     eq(nodes, 2, "backup and restore reuse the system page's native section nodes")
     assert(backup_html:find('class="cbi-button cbi-button-apply"', 1, true), "archive generation uses the native system button")
     assert(not backup_html:find('class="footer-btn"', 1, true), "backup introduces no custom button styling")
-    for _, name in ipairs({"common", "editors", "config_upload", "subconverter-version"}) do
+    for _, name in ipairs({"common", "editors", "config_actions", "config_upload", "subconverter-version"}) do
         output = assert(io.open(directory .. "/" .. name .. ".js", "w"))
         http.write = function(value) output:write(value or "") end
         template.context.viewns.write = http.write

@@ -197,14 +197,9 @@ o.value = sid
 o = s:option(ListValue, "config", translate("Config File"))
 o:value("all", translate("Use For All Config File"))
 local e,a={}
-for t,f in ipairs(fs.glob("/etc/openclash/config/*"))do
-	a=fs.stat(f)
-	if a then
-		e[t]={}
-		e[t].name=fs.basename(f)
-		if fs.IsYamlExt(e[t].name) then
-			o:value(e[t].name)
-		end
+for _,name in ipairs(fs.listdir("/etc/openclash/config/")) do
+	if fs.IsYamlExt(name) and fs.isfile("/etc/openclash/config/" .. name) then
+		o:value(name)
 	end
 end
 
@@ -573,7 +568,18 @@ o:depends("type", "snell")
 o = s:option(ListValue, "snell_version", translate("Version"))
 o:value("2")
 o:value("3")
+o:value("4")
+o:value("5")
+o:value("6")
 o:depends("type", "snell")
+
+o = s:option(ListValue, "snell_mode", translate("Mode"))
+o.rmempty = true
+o:value("default")
+o:value("unshaped")
+o:value("unsafe-raw")
+o.description = translate("v6 only, must match the server; v6 psk must be 12 to 255 bytes")
+o:depends({type = "snell", snell_version = "6"})
 
 o = s:option(ListValue, "cipher", translate("Encrypt Method"))
 add_option_values(o, {encrypt_methods_ss, securitys})
@@ -622,6 +628,9 @@ o:depends("type", "vless")
 o:depends("type", "socks5")
 o:depends("type", "trojan")
 o:depends({type = "snell", snell_version = "3"})
+o:depends({type = "snell", snell_version = "4"})
+o:depends({type = "snell", snell_version = "5"})
+o:depends({type = "snell", snell_version = "6"})
 o:depends("type", "wireguard")
 o:depends("type", "direct")
 o:depends("type", "anytls")
@@ -660,7 +669,18 @@ o.default = "none"
 o:value("none")
 o:value("tls")
 o:value("http")
-o:depends("type", "snell")
+o:value("shadow-tls")
+o:depends({type = "snell", snell_version = "2"})
+o:depends({type = "snell", snell_version = "3"})
+o:depends({type = "snell", snell_version = "4"})
+o:depends({type = "snell", snell_version = "5"})
+o:depends({type = "snell", snell_version = "6"})
+function o.validate(self, value, section)
+	if (value == "http" or value == "tls") and self.map:formvalue("cbid.openclash." .. section .. ".snell_version") == "6" then
+		return nil, translate("obfs-mode") .. " (v6): none / shadow-tls"
+	end
+	return ListValue.validate(self, value, section)
+end
 
 o = s:option(ListValue, "obfs_vless", translate("obfs-mode"))
 o.rmempty = true
@@ -705,6 +725,7 @@ o:depends("obfs", "shadow-tls")
 o:depends("obfs", "restls")
 o:depends("obfs_snell", "tls")
 o:depends("obfs_snell", "http")
+o:depends("obfs_snell", "shadow-tls")
 
 o = s:option(Value, "obfs_password", translate("obfs-password"))
 o.rmempty = true
@@ -1412,9 +1433,9 @@ o:depends("type", "wireguard")
 
 o = s:option(ListValue, "ip_stack", translate("ip-stack"))
 o.rmempty = true
-o:value("system")
+o:value("auto")
+o:value("mips")
 o:value("gvisor")
-o:value("mixed")
 o:depends("type", "wireguard")
 o:depends("type", "masque")
 
@@ -1458,7 +1479,9 @@ o:depends("type", "mieru")
 o = s:option(Flag, "snell_reuse", translate("reuse"))
 o.rmempty = true
 o.default = "0"
-o:depends("type", "snell")
+o:depends({type = "snell", snell_version = "4"})
+o:depends({type = "snell", snell_version = "5"})
+o:depends({type = "snell", snell_version = "6"})
 
 o = s:option(Value, "uri", translate("uri"))
 o.rmempty = true

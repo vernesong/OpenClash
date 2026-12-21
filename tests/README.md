@@ -7,6 +7,7 @@ lua tests/config_profiles_test.lua .
 lua tests/config_editor_test.lua .
 lua tests/config_syntax_test.lua .
 lua tests/resource_upload_test.lua .
+node tests/config_actions_test.js
 ```
 
 The editor tests use isolated UCI fixtures under `/tmp/oc-profile-editor-test`,

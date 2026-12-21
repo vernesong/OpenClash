@@ -16,39 +16,50 @@ MAX_FIREWALL_RELOAD=3
 FW4=$(command -v fw4)
 PROXY_FWMARK="0x162"
 
+proxy_tun_route_missing()
+{
+   # TUN owns IPv4 only for *-tun/*-mix and IPv6 only for ipv6_mode 2/3; a mixed
+   # setup keeps utun for IPv6 alone, so probing the idle family reloads forever.
+   case "$en_mode" in
+      *-tun|*-mix) [ -z "$(ip route list table 354 | grep '^default dev utun')" ] && return 0 ;;
+   esac
+   case "$ipv6_mode" in
+      2|3) [ -z "$(ip -6 route list table 354 | grep '^default dev utun')" ] && return 0 ;;
+   esac
+   return 1
+}
+
 ## Skip Proxies Address
 skip_proxies_address()
 {
-ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
-REG4 = /^((\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])\.){3}(\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])$/
-REG6 = /^(?:(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}:[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){5}:([0-9A-Fa-f]{1,4}:)?[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){4}:([0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){3}:([0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){2}:([0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(([0-9A-Fa-f]{1,4}:){0,5}:((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(::([0-9A-Fa-f]{1,4}:){0,5}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|([0-9A-Fa-f]{1,4}::([0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})|(::([0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){1,7}:))|\[(?:(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}:[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){5}:([0-9A-Fa-f]{1,4}:)?[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){4}:([0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){3}:([0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){2}:([0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(([0-9A-Fa-f]{1,4}:){0,5}:((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(::([0-9A-Fa-f]{1,4}:){0,5}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|([0-9A-Fa-f]{1,4}::([0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})|(::([0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){1,7}:))\]$/i
-REG_DOMAIN = /([0-9a-zA-Z-]{1,}\.)+([a-zA-Z]{2,})/
+OC_FW4="$FW4" OC_CONFIG_FILE="$CONFIG_FILE" ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e "
+REG4 = /\A((\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])\.){3}(\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])\z/
+REG6 = /\A(?:(?:(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}:[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){5}:([0-9A-Fa-f]{1,4}:)?[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){4}:([0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){3}:([0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){2}:([0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(([0-9A-Fa-f]{1,4}:){0,5}:((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(::([0-9A-Fa-f]{1,4}:){0,5}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|([0-9A-Fa-f]{1,4}::([0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})|(::([0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){1,7}:))(?:%[0-9A-Za-z._-]+)?|\[(?:(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}:[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){5}:([0-9A-Fa-f]{1,4}:)?[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){4}:([0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){3}:([0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){2}:([0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){6}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(([0-9A-Fa-f]{1,4}:){0,5}:((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|(::([0-9A-Fa-f]{1,4}:){0,5}((\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b)\.){3}(\b((25[0-5])|(1\d{2})|(2[0-4]\d)|(\d{1,2}))\b))|([0-9A-Fa-f]{1,4}::([0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})|(::([0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})|(([0-9A-Fa-f]{1,4}:){1,7}:))\])\z/i
+REG_DOMAIN = /\A([\p{L}\p{M}\p{N}_-]+\.)+\p{L}[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}]\.?\z/
 
 def write_ips_set(ips)
    return if ips.nil? or ips.empty?
-   firewall_v = '$FW4'.empty? ? 'ipt' : 'nft'
-   set_commands = []
+   firewall_v = ENV['OC_FW4'].to_s.empty? ? 'ipt' : 'nft'
    ips.each do |ip|
       next if ip.nil? or ip.empty?
       if ip.match(REG4) then
          if firewall_v == 'nft' then
-            set_commands << 'nft add element inet fw4 localnetwork { \"' + ip + '\" } 2>/dev/null'
+            system('nft', 'add', 'element', 'inet', 'fw4', 'localnetwork', '{', ip, '}', err: File::NULL)
          else
-            set_commands << 'ipset add localnetwork \"' + ip + '\" 2>/dev/null'
+            system('ipset', 'add', 'localnetwork', ip, err: File::NULL)
          end
       elsif ip.match(REG6) then
          if firewall_v == 'nft' then
-            set_commands << 'nft add element inet fw4 localnetwork6 { \"' + ip + '\" } 2>/dev/null'
+            system('nft', 'add', 'element', 'inet', 'fw4', 'localnetwork6', '{', ip, '}', err: File::NULL)
          else
-            set_commands << 'ipset add localnetwork6 \"' + ip + '\" 2>/dev/null'
+            system('ipset', 'add', 'localnetwork6', ip, err: File::NULL)
          end
       end
    end
-   system(set_commands.join('; ')) if not set_commands.empty?
 end
 
 begin
-   Value = YAML.load_file('$CONFIG_FILE');
+   Value = YAML.load_file(ENV['OC_CONFIG_FILE']);
 rescue Exception => e
    YAML.LOG_ERROR('Load File Failed,【' + e.message + '】');
    exit;
@@ -63,16 +74,17 @@ begin
    servers_to_process = Array.new
 
    # Servers from proxies
-   if Value.key?('proxies') and not Value['proxies'].nil?
+   if Value['proxies'].is_a?(Array)
       Value['proxies'].each do |p|
-         servers_to_process.push(p['server']) if p.key?('server')
+         servers_to_process.push(p['server']) if p.is_a?(Hash) and p.key?('server')
       end
    end
 
    # Servers from proxy-providers
-   if Value.key?('proxy-providers') and not Value['proxy-providers'].nil?
+   if Value['proxy-providers'].is_a?(Hash)
       Value['proxy-providers'].each do |name, provider|
-         if provider.key?('path') and not provider['path'].empty?
+         next unless provider.is_a?(Hash)
+         if provider.key?('path') and not provider['path'].to_s.empty?
             path = provider['path'].start_with?('./') ? '/etc/openclash/' + provider['path'][2..-1] : provider['path']
             if File.exist?(path)
                if name == 'oixCloud'
@@ -97,9 +109,9 @@ begin
                      provider_config = YAML.load_file(path)
                   end
 
-                  if provider_config.is_a?(Hash) and provider_config.key?('proxies') and not provider_config['proxies'].nil?
+                  if provider_config.is_a?(Hash) and provider_config['proxies'].is_a?(Array)
                      provider_config['proxies'].each do |p|
-                        servers_to_process.push(p['server']) if p.key?('server')
+                        servers_to_process.push(p['server']) if p.is_a?(Hash) and p.key?('server')
                      end
                   end
                rescue StandardError
@@ -109,8 +121,7 @@ begin
                         next
                      end
                      begin
-                        syscall = \"lua /usr/share/openclash/openclash_sub_parser.lua \\\"#{path}\\\"\"
-                        sub_servers = IO.popen(syscall).read.split(/\n+/)
+                        sub_servers = IO.popen(['lua', '/usr/share/openclash/openclash_sub_parser.lua', path], &:read).split(/\n+/)
                         servers_to_process.concat(sub_servers) if sub_servers
                      rescue Exception => e
                         YAML.LOG_WARN('Failed to parse config file with Lua helper【' + path + ': ' + e.message+'】')
@@ -119,9 +130,9 @@ begin
                end
             end
          # Inline providers
-         elsif provider['type'] == 'inline' and provider.key?('payload') and not provider['payload'].empty?
+         elsif provider['type'] == 'inline' and provider['payload'].is_a?(Array)
             provider['payload'].each do |p|
-               servers_to_process.push(p['server']) if p.key?('server')
+               servers_to_process.push(p['server']) if p.is_a?(Hash) and p.key?('server')
             end
          end
       end
@@ -146,8 +157,8 @@ begin
 
    if not domains_to_resolve.empty?
       host = '127.0.0.1'
-      port = IO.popen('uci -q get openclash.config.cn_port').read.strip
-      pw = IO.popen('uci -q get openclash.config.dashboard_password').read.strip
+      port = IO.popen(['uci', '-q', 'get', 'openclash.config.cn_port'], &:read).strip
+      pw = IO.popen(['uci', '-q', 'get', 'openclash.config.dashboard_password'], &:read).strip
 
       ips_mutex = Mutex.new
       queue = Queue.new
@@ -160,8 +171,13 @@ begin
          Thread.new do
             while task = (queue.pop(true) rescue nil)
                domain, qtype = task
-               syscall = 'curl -s -m 3 -H \"Authorization: Bearer ' + pw + '\" \"http://' + host + ':' + port + '/dns/query?name=' + domain + '&type=' + qtype + '\" | jsonfilter -e \"@.Answer[*].data\" 2>/dev/null'
-               result = IO.popen(syscall).read.split(/\n+/)
+               begin
+                  reply = IO.popen(['curl', '-s', '-m', '3', '-H', 'Authorization: Bearer ' + pw, 'http://' + host + ':' + port + '/dns/query?name=' + domain + '&type=' + qtype], &:read)
+                  result = IO.popen(['jsonfilter', '-e', '@.Answer[*].data'], 'r+', err: File::NULL) { |io| io.write(reply); io.close_write; io.read }.split(/\n+/)
+               rescue SystemCallError
+                  # only this answer is missing, the addresses in the config still go in
+                  next
+               end
                if result
                   ips_mutex.synchronize do
                      result.each do |ip|
@@ -193,12 +209,14 @@ while :;
 do
    CONFIG_FILE="/etc/openclash/$(uci_get_config "config_path" |awk -F '/' '{print $5}' 2>/dev/null)"
    ipv6_enable=$(uci_get_config "ipv6_enable" || echo 0)
+   ipv6_mode=$(uci_get_config "ipv6_mode" || echo 0)
    enable_redirect_dns=$(uci_get_config "enable_redirect_dns")
    dns_port=$(uci_get_config "dns_port")
    disable_masq_cache=$(uci_get_config "disable_masq_cache")
    log_size=$(uci_get_config "log_size" || echo 1024)
    router_self_proxy=$(uci_get_config "router_self_proxy" || echo 1)
    skip_proxy_address=$(uci_get_config "skip_proxy_address" || echo 0)
+   en_mode=$(uci_get_config "en_mode")
 
    stream_auto_select=$(uci_get_config "stream_auto_select" || echo 0)
    stream_auto_select_interval=$(uci_get_config "stream_auto_select_interval" || echo 30)
@@ -238,8 +256,6 @@ if [ -n "$CORE_JSON" ]; then
    # procd drops the respawn table once it gave up on the core (crash loop)
    if [ "$(echo "$CORE_JSON" | jsonfilter -e '@.openclash.instances.openclash.running')" != "true" ] \
       && [ -z "$(echo "$CORE_JSON" | jsonfilter -e '@.openclash.instances.openclash.respawn.retry')" ]; then
-      uci -q set openclash.config.enable=0
-      uci -q commit openclash
       /etc/init.d/openclash stop >/dev/null 2>&1
       exit 0
    fi
@@ -258,26 +274,80 @@ fi
 ## 防火墙检查
    if [ "$FIREWALL_RELOAD" -le "$MAX_FIREWALL_RELOAD" ]; then
       # dnsmasq restarts re-append their port-53 redirect at the tail (a platform
-      # init rule), DNS lines never carry the proxy jump order and are ignored here
+      # init rule), DNS lines never carry the proxy jump order and are ignored here;
+      nat_rules=""
+      man_rules=""
+      man_chain=""
+      nat_jump=""
+      man_jump=""
+      case "$en_mode" in
+         *-tun)
+            if [ -z "$FW4" ]; then
+               man_save=$(iptables-save -t mangle 2>/dev/null)
+               man_rules=$(echo "$man_save" | grep '^-A PREROUTING')
+               man_chain=$(echo "$man_save" | grep -E '^:openclash |^-A openclash ')
+               man_jump=$(echo "$man_rules" | grep -E -- '-j openclash( |$)')
+            else
+               man_rules=$(nft -a list chain inet fw4 mangle_prerouting 2>/dev/null)
+               man_chain=$(nft list chain inet fw4 openclash_mangle 2>/dev/null)
+               man_jump=$(echo "$man_rules" | grep -E 'jump openclash_mangle( |$)')
+            fi
+            ;;
+         *)
+            if [ -z "$FW4" ]; then
+               nat_save=$(iptables-save -t nat 2>/dev/null)
+               man_save=$(iptables-save -t mangle 2>/dev/null)
+               nat_rules=$(echo "$nat_save" | grep '^-A PREROUTING')
+               man_rules=$(echo "$man_save" | grep '^-A PREROUTING')
+               man_chain=$(echo "$man_save" | grep -E '^:openclash |^-A openclash ')
+               nat_jump=$(echo "$nat_rules" | grep -E -- '-j openclash( |$)')
+               man_jump=$(echo "$man_rules" | grep -E -- '-j openclash( |$)')
+            else
+               nat_rules=$(nft -a list chain inet fw4 dstnat 2>/dev/null)
+               man_rules=$(nft -a list chain inet fw4 mangle_prerouting 2>/dev/null)
+               man_chain=$(nft list chain inet fw4 openclash_mangle 2>/dev/null)
+               nat_jump=$(echo "$nat_rules" | grep -E 'jump openclash( |$)')
+               man_jump=$(echo "$man_rules" | grep -E 'jump openclash_mangle( |$)')
+            fi
+            ;;
+      esac
+
       if [ -z "$FW4" ]; then
-         nat_last_line=$(iptables -t nat -nL PREROUTING --line-number 2>/dev/null | grep -Ev "DNS|dns" | awk 'END {print $1}')
-         man_last_line=$(iptables -t mangle -nL PREROUTING --line-number 2>/dev/null | grep -Ev "DNS|dns" | awk 'END {print $1}')
-         nat_op_line=$(iptables -t nat -nL PREROUTING --line-number 2>/dev/null | grep -E "openclash|OpenClash" | grep -Ev "DNS|dns" | awk '{print $1}' | tail -1)
-         man_op_line=$(iptables -t mangle -nL PREROUTING --line-number 2>/dev/null | grep -E "openclash|OpenClash" | grep -Ev "DNS|dns" | awk '{print $1}' | tail -1)
+         nat_last_line=$(echo "$nat_rules" | grep -Ev "DNS|dns" | awk 'END {print NR}')
+         man_last_line=$(echo "$man_rules" | grep -Ev "DNS|dns" | awk 'END {print NR}')
+         nat_op_line=$(echo "$nat_rules" | grep -Ev "DNS|dns" | grep -nE "openclash|OpenClash" | awk -F: 'END {print $1}')
+         man_op_line=$(echo "$man_rules" | grep -Ev "DNS|dns" | grep -nE "openclash|OpenClash" | awk -F: 'END {print $1}')
       else
-         nat_last_line=$(nft -a list chain inet fw4 dstnat 2>/dev/null | grep "# handle" | grep -Ev "DNS|dns" | awk -F '# handle ' '{print $2}' | tail -1)
-         man_last_line=$(nft -a list chain inet fw4 mangle_prerouting 2>/dev/null | grep "# handle" | grep -Ev "DNS|dns" | awk -F '# handle ' '{print $2}' | tail -1)
-         nat_op_line=$(nft -a list chain inet fw4 dstnat 2>/dev/null | grep -E "openclash|OpenClash" | grep -Ev "DNS|dns" | grep "# handle" | awk -F '# handle ' '{print $2}' | tail -1)
-         man_op_line=$(nft -a list chain inet fw4 mangle_prerouting 2>/dev/null | grep -E "openclash|OpenClash" | grep -Ev "DNS|dns" | grep "# handle" | awk -F '# handle ' '{print $2}' | tail -1)
+         nat_last_line=$(echo "$nat_rules" | grep "# handle" | grep -Ev "DNS|dns" | awk -F '# handle ' '{print $2}' | tail -1)
+         man_last_line=$(echo "$man_rules" | grep "# handle" | grep -Ev "DNS|dns" | awk -F '# handle ' '{print $2}' | tail -1)
+         nat_op_line=$(echo "$nat_rules" | grep -Ev "DNS|dns" | grep -E "openclash|OpenClash" | grep "# handle" | awk -F '# handle ' '{print $2}' | tail -1)
+         man_op_line=$(echo "$man_rules" | grep -Ev "DNS|dns" | grep -E "openclash|OpenClash" | grep "# handle" | awk -F '# handle ' '{print $2}' | tail -1)
       fi
 
-      if ([ "$nat_last_line" != "$nat_op_line" ] && [ -n "$nat_op_line" ]) || ([ "$man_last_line" != "$man_op_line" ] && [ -n "$man_op_line" ]); then
+      firewall_missing=0
+      case "$en_mode" in
+         *-tun) [ -n "$man_jump" ] || firewall_missing=1 ;;
+         "") [ -n "$nat_jump" ] || [ -n "$man_jump" ] || firewall_missing=1 ;;
+         *) [ -n "$nat_jump" ] || firewall_missing=1 ;;
+      esac
+      if [ -n "$man_chain" ]; then
+         if [ -n "$FW4" ]; then
+            [ -n "$(echo "$man_chain" | grep -E 'tproxy|mark set')" ] || firewall_missing=1
+         else
+            [ -n "$(echo "$man_chain" | grep -E 'TPROXY|MARK')" ] || firewall_missing=1
+         fi
+      fi
+      if [ "$firewall_missing" -eq 1 ]; then
+         LOG_WATCHDOG "Setting Firewall For Missing Rules..."
+         /etc/init.d/openclash reload "firewall"
+         let FIREWALL_RELOAD++
+      elif ([ "$nat_last_line" != "$nat_op_line" ] && [ -n "$nat_op_line" ]) || ([ "$man_last_line" != "$man_op_line" ] && [ -n "$man_op_line" ]); then
          ## 转发顺序检查
          LOG_WATCHDOG "Setting Firewall For Rules Order..."
          /etc/init.d/openclash reload "firewall"
          let FIREWALL_RELOAD++
-      elif [ -n "$(ip link show utun 2>/dev/null)" ] && [ -n "$(ip rule show 2>/dev/null | grep "fwmark $PROXY_FWMARK")" ] && [ -z "$(ip route list table 354)" ]; then
-         ## 路由表检查
+      elif [ -n "$(ip link show utun 2>/dev/null)" ] && [ -n "$(ip rule show 2>/dev/null | grep "fwmark $PROXY_FWMARK")" ] && proxy_tun_route_missing; then
+         ## 路由表检查（throw 条目不随 utun 删除，表非空也可能缺默认路由）
          LOG_WATCHDOG "Setting Firewall For IP Rules Table Recreate..."
          /etc/init.d/openclash reload "firewall"
          let FIREWALL_RELOAD++
@@ -503,7 +573,7 @@ fi
       fi
       STREAM_AUTO_SELECT=$(expr "$STREAM_AUTO_SELECT" + 1)
    elif [ "$router_self_proxy" != "1" ] && [ "$stream_auto_select" -eq 1 ]; then
-      LOG_ERROR "Streaming Unlock Could not Work Because of Router-Self Proxy Disabled, Exiting..."
+      LOG_WATCHDOG "Streaming Unlock Could not Work Because of Router-Self Proxy Disabled, Exiting..."
    fi
 
    sleep 60

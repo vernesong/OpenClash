@@ -1,3 +1,4 @@
+// Backend version checker shared by the settings/upload CBI fields and dialogs.
 // Guard: skip if already loaded (handles multi-template page loads)
 ocGuard: { if (window.ocSubconverterLoaded) break ocGuard; window.ocSubconverterLoaded = true; }
 (function(window, document) {

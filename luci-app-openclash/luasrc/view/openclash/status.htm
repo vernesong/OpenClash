@@ -1,9 +1,6 @@
-<html>
-<head>
 <script src="/cgi-bin/luci/admin/services/openclash/translate_js?f=common&v=@OPENCLASH_VERSION@&l=<%=luci.i18n.context.lang%>"></script>
 <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-common.css?v=@OPENCLASH_VERSION@">
 <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-client.css?v=@OPENCLASH_VERSION@">
-</head>
 <fieldset class="cbi-section">
     <table width="100%">
     <tr>
@@ -15,11 +12,12 @@
                             <div class="megaphone-container">
                                 <svg id="megaphone" width="15" height="15"><use href="#oc-icon-megaphone"/></svg>
                             </div>
-                            <div id="announcement-content" class="announcement-content"></div>
+                            <div class="announcement-viewport">
+                                <div id="announcement-content" class="announcement-content"></div>
+                            </div>
                         </div>
                     </div>
                     <div class="main-card">
-                        <!-- Row 1: Running Status -->
                         <div class="card-row full-width core-status-row">
                             <div class="sub-card">
                                 <div class="status-header-row">
@@ -75,7 +73,6 @@
                             </div>
                         </div>
 
-                        <!-- Row 2: Running Mode & Proxy Mode -->
                         <div class="card-row dual-cards mode-row">
                             <div class="sub-card">
                                 <div class="stats-card-header">
@@ -123,7 +120,6 @@
                             </div>
                         </div>
 
-                        <!-- Row 3: Settings -->
                         <div class="card-row stats-grid">
                             <div class="sub-card">
                                 <div class="card-title"><%:Area Bypass%><div class="help-link" title="<%:Bypass Specified Regions Network Flows, Improve Performance, If Inaccessibility on Bypass Gateway, Try to Enable Bypass Gateway Compatible Option%>"><svg width="12" height="12"><use href="#oc-icon-help"/></svg></div></div>
@@ -181,7 +177,6 @@
                             </div>
                         </div>
 
-                        <!-- Row 4: Config File -->
                         <div class="card-row full-width">
                             <div class="sub-card">
                                 <div class="stats-card-header">
@@ -234,7 +229,7 @@
                                                 <svg width="20" height="20"><use href="#oc-icon-upload"/></svg>
                                                 <span><%:Add Config%></span>
                                             </button>
-                                            <button type="button" class="config-upload-btn-large" id="restore_backup_large" onclick="return restoreBackupFile()">
+                                            <button type="button" class="config-upload-btn-large" id="restore_backup_large" title="<%:Restore settings from a full backup or a backup excluding cores%>" onclick="return restoreBackupFile()">
                                                 <svg width="20" height="20"><use href="#oc-icon-file-zip"/></svg>
                                                 <span><%:Restore Backup%></span>
                                             </button>
@@ -259,7 +254,6 @@
                     </div>
 
                     <div class="main-card">
-                        <!-- Row 1: Control Panel & Mix Proxy -->
                         <div class="card-row dual-cards">
                             <div class="sub-card">
                                 <div class="card-title"><%:Control Panel%></div>
@@ -288,7 +282,6 @@
                             </div>
                         </div>
 
-                        <!-- Row 2: Dashboards -->
                         <div class="card-row full-width">
                             <div class="sub-card dashboard-container">
                                 <div class="card-title"><%:Control Panel%><div class="help-link" title="<%:If the control panel does not open properly, please try going to Plugin Settings - Dashboard Settings to reset the panel%>"><svg width="12" height="12"><use href="#oc-icon-help"/></svg></div></div>
@@ -302,7 +295,6 @@
                             </div>
                         </div>
 
-                        <!-- Row 3: Quick Actions -->
                         <div class="card-row full-width">
                             <div class="sub-card quick-actions-container">
                                 <div class="card-title"><%:Quick Action%></div>
@@ -315,7 +307,6 @@
                             </div>
                         </div>
 
-                        <!-- Row 4: Statistics -->
                         <div class="stats-section">
                             <div class="stats-card-header">
                                 <div class="stats-title" id="stats-section-title"><%:Statistics%></div>
@@ -362,7 +353,6 @@
                                     <label for="stats-metric-load" class="cbi-button-option"><%:Load Avg%></label>
                                 </div>
 
-                                <!-- Row 4b: Access Control view -->
                                 <div id="stats-view-ac" class="oc-hidden">
                                     <div class="ac-card">
                                         <div class="ac-head">
@@ -421,6 +411,11 @@
                                             <button type="button" class="ac-warn-btn" id="ac-warn-fix-btn"><%:Switch%></button>
                                         </div>
 
+                                        <div class="ac-warn oc-hidden" id="ac-dns-hint" role="status">
+                                            <svg><use href="#oc-icon-alert-circle"/></svg>
+                                            <span id="ac-dns-hint-text"></span>
+                                        </div>
+
                                         <div class="ac-th">
                                             <span class="ac-col-dev"><button type="button" class="ac-th-cell" data-key="name"><%:Device%> <span class="ac-sort-ind"></span></button></span>
                                             <span class="ac-col-ctrl"><button type="button" class="ac-th-cell" data-key="dir"><%:Route%> <span class="ac-sort-ind"></span></button></span>
@@ -444,7 +439,6 @@
                     </div>
                 </div>
 
-            <!-- Usage Help Model -->
             <div class="config-upload-model-overlay" id="usage-help-overlay">
                 <div class="config-upload-model usage-help-model" id="usage-help-model">
                     <div class="config-upload-header">
@@ -470,7 +464,6 @@
                 </div>
             </div>
 
-            <!-- Device name & icon Model -->
             <div class="config-upload-model-overlay" id="ac-rename-overlay">
                 <div class="config-upload-model ac-rename-model">
                     <div class="config-upload-header">
@@ -500,7 +493,6 @@
                 </div>
             </div>
 
-            <!-- Access Control maximize Model -->
             <div class="config-upload-model-overlay" id="ac-max-overlay">
                 <div class="config-upload-model ac-max-model" role="dialog" aria-modal="true" aria-labelledby="ac-max-title">
                     <div class="config-upload-header">
@@ -513,7 +505,6 @@
                 </div>
             </div>
 
-            <!-- Floating buttons: quick start guide + usage help -->
             <div class="oc-float-stack" id="oc-float-stack">
                 <button type="button" class="oc-usage-help-float oc-guide-float" id="guide-float" title="<%:Quick Start%>" onclick="openGuide()">
                     <svg width="24" height="24" aria-hidden="true"><use href="#oc-icon-bulb"/></svg>
@@ -532,4 +523,3 @@
 
 <script src="/luci-static/resources/openclash/js/oc-icons.js?v=@OPENCLASH_VERSION@"></script>
 <script src="/cgi-bin/luci/admin/services/openclash/translate_js?f=status&v=@OPENCLASH_VERSION@&l=<%=luci.i18n.context.lang%>"></script>
-</html>

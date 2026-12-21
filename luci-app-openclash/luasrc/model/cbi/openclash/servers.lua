@@ -4,12 +4,13 @@ local openclash = "openclash"
 local uci = luci.model.uci.cursor()
 local fs = require "luci.openclash"
 local HTTP = require "luci.http"
+local UTIL = require "luci.util"
 local DISP = require "luci.dispatcher"
 local file_path = fs.get_file_path_from_request()
 local profiles = require "luci.openclash_profiles"
 
 local function commit_all()
-	uci:commit("openclash")
+	return uci:commit("openclash")
 end
 
 if not file_path then
@@ -235,9 +236,11 @@ a = m:section(Table, t)
 o = a:option(Button,"Load_Config", " ")
 o.inputtitle = translate("Read Config")
 o.inputstyle = "apply"
-o.write = function()
-	commit_all()
-	luci.sys.call("/usr/share/openclash/yml_groups_get.sh \"%s\" 2>/dev/null" % file_path)
+o.write = function(self, section)
+	if not commit_all() then return self:add_error(section, "invalid", translate("Failed to save")) end
+	if luci.sys.call("/usr/share/openclash/yml_groups_get.sh " .. UTIL.shellquote(file_path) .. " 2>/dev/null") ~= 0 then
+		return self:add_error(section, "invalid", translate("Failed to load config file"))
+	end
 	HTTP.redirect(m.redirect)
 end
 
@@ -259,7 +262,7 @@ o.write = function()
 		return
 	end
 	commit_all()
-	luci.sys.call("/usr/share/openclash/yml_groups_set.sh \"%s\" >/dev/null 2>&1 &" % file_path)
+	luci.sys.call("/usr/share/openclash/yml_groups_set.sh %s >/dev/null 2>&1 &" % UTIL.shellquote(file_path))
 	HTTP.redirect(m.redirect)
 end
 

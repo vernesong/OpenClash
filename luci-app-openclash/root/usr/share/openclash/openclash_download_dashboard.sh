@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 . /usr/share/openclash/log.sh
 . /lib/functions.sh
 . /usr/share/openclash/openclash_curl.sh
@@ -11,7 +11,6 @@
 
    del_lock() {
       flock -u 871 2>/dev/null
-      rm -rf "/tmp/lock/openclash_dashboard.lock" 2>/dev/null
    }
 
    validate_dashboard_dir() {
@@ -63,32 +62,32 @@ EOF
       exit 2
    }
 
-   set_lock
+   set_lock || exit 1
 
    DASH_NAME="$1"
    DASH_TYPE="$2"
    DASH_FILE_DIR="/tmp/dash.zip"
    DASH_FILE_TMP="/tmp/dash/"
    github_address_mod=$(uci_get_config "github_address_mod" || echo 0)
-   if [ "$DASH_NAME" == "Dashboard" ]; then
+   if [ "$DASH_NAME" = "Dashboard" ]; then
       UNPACK_FILE_DIR="/usr/share/openclash/ui/dashboard/"
-      if [ "$DASH_TYPE" == "Official" ]; then
+      if [ "$DASH_TYPE" = "Official" ]; then
          DOWNLOAD_PATH="https://codeload.github.com/ayanamist/clash-dashboard/zip/refs/heads/gh-pages"
          FILE_PATH_INCLUDE="clash-dashboard-gh-pages"
       else
          DOWNLOAD_PATH="https://codeload.github.com/MetaCubeX/Razord-meta/zip/refs/heads/gh-pages"
          FILE_PATH_INCLUDE="Razord-meta-gh-pages"
       fi
-   elif [ "$DASH_NAME" == "Yacd" ]; then
+   elif [ "$DASH_NAME" = "Yacd" ]; then
       UNPACK_FILE_DIR="/usr/share/openclash/ui/yacd/"
-      if [ "$DASH_TYPE" == "Official" ]; then
+      if [ "$DASH_TYPE" = "Official" ]; then
          DOWNLOAD_PATH="https://codeload.github.com/haishanh/yacd/zip/refs/heads/gh-pages"
          FILE_PATH_INCLUDE="yacd-gh-pages"
       else
          DOWNLOAD_PATH="https://codeload.github.com/MetaCubeX/Yacd-meta/zip/refs/heads/gh-pages"
          FILE_PATH_INCLUDE="Yacd-meta-gh-pages"
       fi
-  elif [ "$DASH_NAME" == "Zashboard" ]; then
+  elif [ "$DASH_NAME" = "Zashboard" ]; then
       UNPACK_FILE_DIR="/usr/share/openclash/ui/zashboard/"
       DOWNLOAD_PATH="https://codeload.github.com/Zephyruso/zashboard/zip/refs/heads/gh-pages-cdn-fonts"
       FILE_PATH_INCLUDE="zashboard-gh-pages-cdn-fonts"
@@ -102,6 +101,9 @@ EOF
    NEW_FILE_DIR="${TARGET_PARENT_DIR}/.openclash_dashboard_new.$$"
    OLD_FILE_DIR="${TARGET_PARENT_DIR}/.openclash_dashboard_old.$$"
 
+   DEFER_ETAG_SAVE=1
+   SKIP_ETAG=0
+   validate_dashboard_dir "$TARGET_FILE_DIR" || SKIP_ETAG=1
    DOWNLOAD_FILE_CURL "$DOWNLOAD_PATH" "$DASH_FILE_DIR" "$UNPACK_FILE_DIR"
    DOWNLOAD_RESULT=$?
 
@@ -120,6 +122,7 @@ EOF
                mv "$TARGET_FILE_DIR" "$OLD_FILE_DIR" >/dev/null 2>&1 || log_unzip_error
             fi
             if mv "$NEW_FILE_DIR" "$TARGET_FILE_DIR" >/dev/null 2>&1 && validate_dashboard_dir "$TARGET_FILE_DIR"; then
+               [ -z "$NEW_ETAG" ] || SAVE_ETAG_TO_CACHE "$DOWNLOAD_URL" "$NEW_ETAG" "$UNPACK_FILE_DIR"
                cleanup_dashboard_tmp
                LOG_OUT "Control Panel【$DASH_NAME - $DASH_TYPE】Download Successful!"
                del_lock

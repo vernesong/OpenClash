@@ -1,9 +1,5 @@
-// ============================================================
-// YAML lint worker — parses the document off the main thread
-// (entry.js keeps only the diagnostic position mapping).
-// Build (from tools/codemirror):
-//   npx esbuild entry-lint-worker.js --bundle --format=iife --minify --target=es2019 --outfile=../../root/www/luci-static/resources/openclash/js/lint-worker.min.js --legal-comments=none
-// ============================================================
+// YAML lint worker: parses the document off the main thread; entry.js maps diagnostics to positions.
+// Build from tools/codemirror with node build.mjs (raw esbuild skips the viewport patch).
 
 import { loadAll, YAML11_SCHEMA } from "js-yaml"
 
