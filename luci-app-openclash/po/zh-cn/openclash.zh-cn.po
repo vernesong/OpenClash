@@ -2,12 +2,6 @@
 "Content-Transfer-Encoding: 8bit\n"
 "Language: zh_CN\n"
 
-msgid "Follow Configuration File"
-msgstr "跟随配置文件"
-
-msgid "Follow Configuration File keeps the entire sniffer section from the source configuration, including its enable setting."
-msgstr "跟随配置文件会保留源配置中的整个 sniffer 配置，包括启用状态。"
-
 msgid "OpenClash"
 msgstr "OpenClash"
 

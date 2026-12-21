@@ -82,7 +82,7 @@
 # CHINA_IP_ROUTE_PASS (绕过大陆 IP 时排除类别, 域名、IP or 插件内置规则, 逗号或空格分隔, eg: services.googleapis.cn googleapis.cn 114.114.114.114)
 # CHINA_IP6_ROUTE_PASS (绕过大陆 IPv6 时排除类别, 域名、IP or 插件内置规则, 逗号或空格分隔)
 
-# ENABLE_META_SNIFFER (域名嗅探, 0: 关闭, 1: 使用插件的嗅探设置)
+# ENABLE_META_SNIFFER (启用域名嗅探, 0: 插件不覆写, 1: 启用)
     # ENABLE_META_SNIFFER_CUSTOM (启用自定义嗅探规则, 0: 插件不覆写, 1: 启用，使用插件内置规则)
     # ENABLE_META_SNIFFER_PURE_IP (强制嗅探纯 IP 连接, 0: 插件不覆写, 1: 启用)
 

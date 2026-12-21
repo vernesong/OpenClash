@@ -2,12 +2,6 @@
 "Content-Transfer-Encoding: 8bit\n"
 "Language: es\n"
 
-msgid "Follow Configuration File"
-msgstr "Seguir el archivo de configuración"
-
-msgid "Follow Configuration File keeps the entire sniffer section from the source configuration, including its enable setting."
-msgstr "Esta opción conserva toda la sección sniffer de la configuración de origen, incluido su estado de activación."
-
 msgid "OpenClash"
 msgstr "OpenClash"
 

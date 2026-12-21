@@ -369,8 +369,8 @@ o.default = 0
 o = s:taboption("meta", ListValue, "enable_meta_sniffer", translate("Sniffer"))
 o:value("0", translate("Off"))
 o:value("1", translate("On"))
-o:value("2", translate("Follow Configuration File"))
-o.description = translate("Follow Configuration File keeps the entire sniffer section from the source configuration, including its enable setting.")
+o:value("2", translate("Config File"))
+o.description = translate("Sniffer Will Prevent Domain Name Proxy and DNS Hijack Failure")
 o.default = "0"
 o.rmempty = false
 
