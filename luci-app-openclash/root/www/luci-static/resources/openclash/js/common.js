@@ -1327,7 +1327,7 @@ function ocFormatSize(bytes) {
     return (i === 0 ? String(Math.round(value)) : value.toFixed(1)) + ' ' + units[i];
 }
 
-var OC_DEFAULT_SUB_UA = 'clash-verge/v2.5.10';
+var OC_DEFAULT_SUB_UA = 'auto';
 
 // Escapes text for HTML text nodes and quoted attributes; shared by dialogs, guide and status views.
 function ocEscapeHtml(value) {

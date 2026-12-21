@@ -974,15 +974,23 @@
             return;
         }
 
+        var targetCoreVer = ver || '';
+        if (type === 'core' && !targetCoreVer) {
+            targetCoreVer = (smart_enable.value === '1' && addrInfo.core_smart_ver)
+                ? addrInfo.core_smart_ver
+                : (addrInfo.core_meta_ver || '');
+        }
+        var targetPluginVer = ver || (addrInfo.plugin_ver || '');
+
         if (type === 'plugin') {
             var installedVer = (document.getElementById('installed-plugin').textContent || '').trim();
-            if (ver && installedVer && installedVer !== '--' && installedVer === ver) {
+            if (targetPluginVer && installedVer && installedVer !== '--' && installedVer === targetPluginVer) {
                 showHint('<%:The selected version is the same as the installed version, no need to update%>');
                 return;
             }
         } else {
             var installedCoreVer = (document.getElementById('installed-core').textContent || '').trim();
-            if (ver && installedCoreVer && installedCoreVer !== '--' && installedCoreVer === ver) {
+            if (targetCoreVer && installedCoreVer && installedCoreVer !== '--' && installedCoreVer === targetCoreVer) {
                 showHint('<%:The selected version is the same as the installed version, no need to update%>');
                 return;
             }
@@ -995,6 +1003,7 @@
 
         if (type === 'core') {
             var params = {download_url: dlUrl};
+            if (targetCoreVer) params.version = targetCoreVer;
             if (addr && addr !== '') params.url = addr;
             XHR.get('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
         } else {
@@ -1172,6 +1181,7 @@
             if (currentDownloadType === 'core_download') {
                 var coreURL = buildDownloadURL(addr, 'core', r, coreVer, coreSHA, arch);
                 var params = {download_url: coreURL};
+                if (coreVer) params.version = coreVer;
                 if (addr && addr !== '') params.url = addr;
                 XHR.get('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
             } else {
@@ -1341,7 +1351,7 @@
             url: '<%=url("admin", "services", "openclash", "startlog")%>',
             script: scriptName,
             fresh: !!initialMessage,
-            initialMessage: initialMessage ? '<b style="color:var(--primary-color)">' + initialMessage + '</b>' : '',
+            initialMessage: initialMessage || '',
             maxWaitMs: initialMessage ? 600000 : 0,
             display: displayLog,
             onSession: function(info) {

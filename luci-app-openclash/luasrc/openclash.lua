@@ -54,6 +54,7 @@ local pcall = pcall
 local ipairs = ipairs
 local pairs, next = pairs, next
 local b64chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local sub_ua_presets_cache
 
 --- LuCI filesystem library.
 module "luci.openclash"
@@ -1683,7 +1684,7 @@ function apply_sub_overwrite_links(raw_links, fallback_name, config_path, defaul
 	local cmd = string.format(
 		"sh /usr/share/openclash/openclash_sub_overwrite.sh sync-links %s %s %s %s >/dev/null 2>&1",
 		UTIL.shellquote(links_file), UTIL.shellquote(fallback_name),
-		UTIL.shellquote(config_path), UTIL.shellquote(default_ua or "clash-verge/v2.5.10")
+		UTIL.shellquote(config_path), UTIL.shellquote(default_ua or "auto")
 	)
 	local rc = SYS.call(cmd)
 	fs.unlink(links_file)
@@ -1719,4 +1720,50 @@ function optimize_cbi_ui()
 			});
 		</script>
 	]])
+end
+
+--- Reads the shared subscription User-Agent preset list; the first entry is the default option.
+-- The preset file is the single source; auto is still added if the file is missing or has no auto entry.
+function sub_ua_presets()
+        if sub_ua_presets_cache then
+                return sub_ua_presets_cache
+        end
+        local list = {}
+        local has_auto = false
+        local file = io.open("/usr/share/openclash/res/sub_ua.list", "r")
+        if file then
+                for line in file:lines() do
+                        line = line:gsub("#.*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                        if line ~= "" then
+                                if line == "auto" then
+                                        has_auto = true
+                                end
+                                list[#list + 1] = line
+                        end
+                end
+                file:close()
+        end
+        if not has_auto then
+                table.insert(list, 1, "auto")
+        end
+        sub_ua_presets_cache = list
+        return list
+end
+
+--- Returns the auto download candidates: all presets joined first, then each preset in order.
+function sub_ua_candidates()
+        local candidates = {}
+        local presets = {}
+        for _, value in ipairs(sub_ua_presets()) do
+                if value ~= "auto" then
+                        presets[#presets + 1] = value
+                end
+        end
+        if #presets > 0 then
+                candidates[#candidates + 1] = table.concat(presets, " ")
+                for _, value in ipairs(presets) do
+                        candidates[#candidates + 1] = value
+                end
+        end
+        return candidates
 end

@@ -516,6 +516,7 @@ var ocLang = window.ocLang || '';
         selectElement: null,
         rawCurrentConfig: '',
         configListLoaded: false,
+        configListErrorNotified: false,
 
         init: function() {
             this.selectElement = document.getElementById('config_file_select');
@@ -589,6 +590,7 @@ var ocLang = window.ocLang || '';
                 this.handleConfigListError();
                 return;
             }
+            this.configListErrorNotified = false;
 
             var configFiles = [];
             var rawFiles = Array.isArray(data.config_files) ? data.config_files : [];
@@ -705,6 +707,10 @@ var ocLang = window.ocLang || '';
                 ]);
                 this.toggleEmptyState(true);
                 this.hideSubscriptionDisplay();
+                if (!this.configListErrorNotified) {
+                    this.configListErrorNotified = true;
+                    if (window.ocToast) ocToast('<%:Failed to load config files%>', 'error');
+                }
             }
 
             this.configListLoaded = true;
@@ -3783,7 +3789,7 @@ var ocLang = window.ocLang || '';
                     self.applyEnvUI();
                     if (!self.busy) self.renderList();
                     if (data.probing) {
-                        // the ping batch writes the neighbour state back within a couple of seconds
+                        // kernel neighbour probes settle within a few seconds; keep polling until they do
                         if (self.probeTimer) clearTimeout(self.probeTimer);
                         self.probeTimer = setTimeout(function() { self.probeTimer = null; self.refreshEnv(); }, 3000);
                     }

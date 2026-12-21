@@ -16,10 +16,9 @@
 OVERWRITE_DIR="/etc/openclash/overwrite"
 CONFIG_DIR="/etc/openclash/config"
 RUBY_SCRIPT="/usr/share/openclash/openclash_sub_overwrite.rb"
-DEFAULT_UA="clash-verge/v2.5.10"
+DEFAULT_UA="auto"
 
 WORK_DIR=""
-DIRECT_FALLBACK_ACTIVE=0
 SYNC_CHANGED=0
 UCI_DIRTY=0
 GROUP_SEQ=0
@@ -44,10 +43,6 @@ fi
 
 cleanup()
 {
-   if [ "$DIRECT_FALLBACK_ACTIVE" = "1" ]; then
-      change_dns
-      DIRECT_FALLBACK_ACTIVE=0
-   fi
    if [ -n "$WORK_DIR" ]; then
       rm -rf "$WORK_DIR"
       WORK_DIR=""
@@ -281,24 +276,80 @@ curl_fetch_file()
    return 0
 }
 
+# Validates one raced source as a config or INI module without building output.
+validate_overwrite_download()
+{
+   ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 "$RUBY_SCRIPT" check "$1" >/dev/null 2>&1
+}
+
+download_file_race()
+{
+   local url="$1" ua="$2" dest="$3" etag_path="$4"
+   local race_dir proxy_dest direct_dest proxy_result direct_result proxy_pid direct_pid winner_rc race_parent
+   race_parent="${WORK_DIR:-/tmp}"
+   race_dir=$(mktemp -d "$race_parent/openclash-owdl.XXXXXX") || return 1
+   proxy_dest="$race_dir/proxy"
+   direct_dest="$race_dir/direct"
+   proxy_result="$race_dir/proxy.result"
+   direct_result="$race_dir/direct.result"
+
+   (
+      curl_fetch_file "$url" "$ua" "$proxy_dest" "$etag_path"
+      rc=$?
+      race_commit_result "$proxy_result" "$rc" "$CURL_HTTP_CODE" "$CURL_ETAG" "$CURL_ERROR"
+   ) &
+   proxy_pid=$!
+
+   (
+      direct_curl_fetch_file "$url" "$ua" "$direct_dest" "$etag_path"
+      rc=$?
+      race_commit_result "$direct_result" "$rc" "$CURL_HTTP_CODE" "$CURL_ETAG" "$CURL_ERROR"
+   ) &
+   direct_pid=$!
+
+   race_wait_result "$proxy_result" "$direct_result" "$proxy_pid" "$direct_pid" validate_overwrite_download "$proxy_dest" "$direct_dest"
+   race_load_result "$RACE_WINNER_FILE"
+   winner_rc="$RACE_RC"
+   CURL_HTTP_CODE="$RACE_HTTP_CODE"
+   CURL_ETAG="$RACE_ETAG"
+   CURL_ERROR="$RACE_ERROR"
+   if [ "$winner_rc" = "0" ] && [ -f "$RACE_WINNER_DEST" ]; then
+      if ! mv -f "$RACE_WINNER_DEST" "$dest"; then
+         winner_rc=1
+         CURL_ERROR="Unable to save download file"
+      elif [ -n "$OC_PROGRESS_STATE" ]; then
+         rm -f "$OC_PROGRESS_STATE"
+         printf '%s\n' "$dest" > "$OC_PROGRESS_STATE.tmp.$$" && mv -f "$OC_PROGRESS_STATE.tmp.$$" "$OC_PROGRESS_STATE"
+      fi
+   elif [ "$winner_rc" = "2" ]; then
+      rm -f "$dest"
+   else
+      winner_rc=1
+      rm -f "$dest"
+   fi
+   rm -rf "$race_dir"
+   return "$winner_rc"
+}
+
 download_file()
 {
-   local url="$1" ua="$2" dest="$3" etag_path="$4" rc
-   curl_fetch_file "$url" "$ua" "$dest" "$etag_path"
-   rc=$?
-   if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
-      return "$rc"
-   fi
-   if [ "$DIRECT_FALLBACK_ACTIVE" = "0" ] && direct_download_available; then
-      sub_log "Warning" "Subscription Overwrite Config Download Failed, Trying to Download Without Agent..."
-      DIRECT_FALLBACK_ACTIVE=1
-      download_proxy_suspend
-      curl_fetch_file "$url" "$ua" "$dest" "$etag_path"
-      rc=$?
+   local url="$1" ua="$2" dest="$3" etag_path="$4"
+   local candidate rc
+   while IFS= read -r candidate; do
+      [ -n "$candidate" ] || continue
+      if direct_download_available; then
+         download_file_race "$url" "$candidate" "$dest" "$etag_path"
+         rc=$?
+      else
+         curl_fetch_file "$url" "$candidate" "$dest" "$etag_path"
+         rc=$?
+      fi
       if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
          return "$rc"
       fi
-   fi
+   done <<EOF
+$(ua_candidates "$ua")
+EOF
    return 1
 }
 
@@ -488,7 +539,7 @@ $link_line"
       content_type=$(cat "$process_type" 2>/dev/null)
    fi
 
-   if [ "$rc" -eq 0 ] && [ "$content_type" = "module" ]; then
+   if [ "$rc" -eq 0 ] && { [ "$content_type" = "module" ] || [ "$content_type" = "converted" ]; }; then
       cp "$block" "$final"
       if [ ! -s "$final" ]; then
          make_blank_module "$group_name" "$final"
@@ -608,8 +659,8 @@ commit_sync()
    return 0
 }
 
-# Downloads and classifies links for the add-module dialog. Prints "config" or "module"
-# on stdout; exit codes: 2 no valid links, 3 download failed, 4 invalid content, 5 unsupported mix, 6 not modified.
+# Downloads and classifies links for the add-module dialog. Prints "config", "module"
+# or "converted" on stdout; exit codes: 2 no valid links, 3 download failed, 4 invalid content, 5 unsupported mix, 6 not modified.
 process_links()
 {
    local links_file="$1" out_file="$2" default_ua="$3" module_name="$4" etag_target="$5" etag_meta_file="$6"

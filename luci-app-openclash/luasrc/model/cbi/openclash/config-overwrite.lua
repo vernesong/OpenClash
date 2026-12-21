@@ -337,10 +337,15 @@ o.description = font_red..bold_on..translate("Change The Delay Calculation Metho
 o.default = "0"
 
 o = s:taboption("meta", Value, "global_ua", translate("Global User-Agent"))
+o.description = translate("Format: one User-Agent, or multiple client identifiers separated by spaces (combined UA); auto uses all preset UAs combined")
 o:value("0", translate("Disable"))
-o:value("clash-verge/v2.5.10")
-o:value("clash.meta/1.19.33")
-o:value("Clash")
+for _, value in ipairs(fs.sub_ua_presets()) do
+        if value == "auto" then
+                o:value(value, translate("Auto"))
+        else
+                o:value(value)
+        end
+end
 o.default = "0"
 
 o = s:taboption("meta", ListValue, "find_process_mode", translate("Enable Process Rule"))

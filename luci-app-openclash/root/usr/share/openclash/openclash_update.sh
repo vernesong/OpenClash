@@ -57,7 +57,8 @@ run_with_timeout() {
    shift
    "$@" &
    local _pid=$!
-   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends
+   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
+   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -67,7 +68,7 @@ run_with_timeout() {
    local _watchdog=$!
    wait $_pid 2>/dev/null
    local _ret=$?
-   kill $_watchdog 2>/dev/null
+   kill -9 $_watchdog 2>/dev/null
    wait $_watchdog 2>/dev/null
    return $_ret
 }
@@ -167,7 +168,8 @@ else
 fi
 
 if [ "$PLUGIN_DIRECT" -eq 1 ]; then
-   # Direct download URL (historical version / downgrade) — skip version compare
+   # Direct download URL (historical version / downgrade); skip when the URL's
+   # target version is already installed, including queued duplicate requests.
    if [ "$PKG_TYPE" = "opkg" ]; then
       DOWNLOAD_URL="$3"
       DOWNLOAD_PATH="/tmp/openclash.ipk"
@@ -176,6 +178,12 @@ if [ "$PLUGIN_DIRECT" -eq 1 ]; then
       DOWNLOAD_PATH="/tmp/openclash.apk"
    fi
    LAST_VER=$(echo "$DOWNLOAD_URL" | grep -oE 'luci-app-openclash[_-][0-9]+(\.[0-9]+)*' | head -1 | sed 's/^luci-app-openclash[_-]//')
+   installed_ver=$(printf '%s' "$OP_CV" | sed -E 's/-r?[0-9]+$//')
+   target_ver=$(printf '%s' "$LAST_VER" | sed -E 's/-r?[0-9]+$//')
+   if [ -n "$target_ver" ] && [ -n "$installed_ver" ] && [ "$installed_ver" = "$target_ver" ]; then
+      LOG_TIP "OpenClash is already up to date; update skipped"
+      early_exit
+   fi
    LOG_TIP "Start downloading【OpenClash - v$LAST_VER】..."
 elif [ -n "$OP_CV" ] && [ -n "$OP_LV" ] && version_compare "$OP_CV" "$OP_LV" && [ -n "$PLUGIN_LATEST" ]; then
    LOG_TIP "Start downloading【OpenClash - v$LAST_VER】..."
@@ -210,7 +218,7 @@ else
    if [ -z "$PLUGIN_LATEST" ] || [ -z "$OP_CV" ] || [ -z "$OP_LV" ]; then
       LOG_ERROR "Failed to get version information, please try again later..."
    else
-      LOG_TIP "OpenClash has not been updated, stop continuing!"
+      LOG_TIP "OpenClash is already up to date; update skipped"
    fi
    early_exit
 fi
@@ -337,7 +345,8 @@ run_with_timeout() {
    shift
    "$@" &
    local _pid=$!
-   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends
+   # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
+   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -347,7 +356,7 @@ run_with_timeout() {
    local _watchdog=$!
    wait $_pid 2>/dev/null
    local _ret=$?
-   kill $_watchdog 2>/dev/null
+   kill -9 $_watchdog 2>/dev/null
    wait $_watchdog 2>/dev/null
    return $_ret
 }

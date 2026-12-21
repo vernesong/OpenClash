@@ -499,7 +499,8 @@ var Guide = {
             tab: 'subscribe',
             body: function () {
                 return '<p><%:Some providers answer only a specific client%></p>'
-                    + '<p><b><%:User-Agent%></b><span class="guide-sep"></span><%:select one here, or choose Custom and enter another%><span class="guide-tag opt"><%:Optional%></span></p>';
+                    + '<p><b><%:User-Agent%></b><span class="guide-sep"></span><%:select one here, or choose Custom and enter another%><span class="guide-tag opt"><%:Optional%></span></p>'
+                    + '<p class="guide-tip"><%:Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA.%></p>';
             }
         },
         {
@@ -608,14 +609,15 @@ var Guide = {
             title: '<%:Advanced Options%>',
             target: function () { return Guide.boxOf('#advanced-options-enable'); },
             tab: 'subscribe',
-            holeTo: function () { return Guide.boxList(['#subscribe-headers-add', '#age-encryption-group']); },
+            holeTo: function () { return Guide.boxList(['#subscribe-headers-add', '#age-encryption-group', '#sub-overwrite-options']); },
             place: 'bottom',
             wide: true,
             body: function () {
-                return '<p><%:Only some providers need these two boxes%></p>'
+                return '<p><%:Optional settings for special cases%></p>'
                     + '<ul>'
                     + '<li><b><%:Custom Headers%></b><span class="guide-sep"></span><%:some providers require a certain request header, one row per header%><span class="guide-tag opt"><%:Optional%></span></li>'
                     + '<li><b><%:Age Key Type%></b><span class="guide-sep"></span><%:the secret key stays on this router and decrypts the config; the public key goes to the provider%><span class="guide-tag opt"><%:Optional%></span></li>'
+                    + '<li><b><%:Dedicated Module%></b><span class="guide-sep"></span><%:extracts Clash dns/hosts or converts Surge, Stash, Shadowrocket, and Loon modules%><span class="guide-tag opt"><%:Optional%></span></li>'
                     + '</ul>';
             }
         },
@@ -739,6 +741,7 @@ var Guide = {
             },
             body: function () {
                 return '<p><%:Paste the module link here:%></p>'
+                    + '<p class="guide-tip"><%:Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules.%></p>'
                     + '<p class="guide-tip"><%:Press Next again to continue without the file info%></p>';
             }
         },

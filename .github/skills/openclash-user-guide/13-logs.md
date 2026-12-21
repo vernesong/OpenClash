@@ -17,7 +17,7 @@
 |--------|------|----------|
 | 1 Plugin Logs（默认） | 插件自身日志（Shell/Ruby/Lua 输出） | XHR 轮询 `/refresh_log`，每秒 |
 | 2 Core Logs | Mihomo 实时内核日志 | WebSocket `/logs?token=...&level=...` |
-| 3 Debug Logs | `openclash_debug.sh` 的调试日志（`## 章节名` 分 30 章） | 生成后展示 |
+| 3 Debug Logs | `openclash_debug.sh` 的调试日志（`## 章节名` 分 31 章） | 生成后展示 |
 
 标签页 2 内嵌 5 个内核日志等级按钮：
 

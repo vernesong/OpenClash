@@ -9,6 +9,7 @@
 |------|-----------|------|
 | 本地模块 | `file` | 读 `/etc/openclash/overwrite/<名称>` |
 | 远程模块 | `http` | 从 URL 下载到同路径，可配 `update_days`/`update_hour` 定时拉取 |
+| 专属模块 | `http` + `dedicated=1` | 由订阅编辑页的「Create Dedicated Module」创建和维护，随订阅同步正文；名称、类型、链接锁定，复制品不继承 `dedicated` |
 
 - 模块文件内的 `#!NAME`/`#!DESC`/`#!CONFIG`/`#!CRON`/`#!ENV` 注释声明元信息，添加时自动回填表单（格式见 `16-overwrite-module-format.md` §16.2.5，示例见 §17.3.9）
 - **内置订阅型模块五个**（`type=http`、`update_days=off`、`config=all`、`enable=0`）：`default`（order 1）、`Google_Play`（2）、`Tailscale`（3）、`WiFi_Calling`（4）、`BT_PT_Download`（5）
@@ -179,6 +180,7 @@ fi
 | `name` | string | 必填 | 唯一标识，对应 `/etc/openclash/overwrite/<name>` |
 | `enable` | bool | `0` | `1` = 启用 |
 | `type` | string | `file` | `file` 本地 / `http` 远程（需 `url`/`update_*`） |
+| `dedicated` | bool | `0` | `1` = 订阅专属模块（由 `sub_overwrite_url` 管理，名称/类型/链接不可改；副本不继承） |
 | `url` | string | 空 | `type=http` 的下载地址 |
 | `config` | ListValue | 空 | 目标配置列表：`all` 或具体路径。**为空则永不匹配** |
 | `param` | string | 空 | 额外键值对，`KEY1=VALUE1;KEY2=VALUE2` |

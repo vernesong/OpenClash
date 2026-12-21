@@ -1,3 +1,7 @@
+<%
+local fs = require "luci.openclash"
+local sub_ua_list = fs.sub_ua_presets()
+%>
 <div class="oc">
     <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-common.css?v=@OPENCLASH_VERSION@">
     <link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-upload.css?v=@OPENCLASH_VERSION@">
@@ -34,7 +38,7 @@
                         </div>
                         <div class="upload-text">
                             <div class="upload-primary"><%:Click to select file or drag and drop%></div>
-                            <div class="upload-secondary"><%:Support config files%></div>
+                            <div class="upload-secondary"><%:Support YAML file%></div>
                         </div>
                         <input type="file" id="config-file-input" class="oc-hidden">
                     </div>
@@ -51,10 +55,10 @@
                     <div class="advanced-options-container oc-hidden" id="advanced-options-container-file">
                         <div class="sub-convert-options" id="sub-overwrite-options-file">
                             <div class="form-group">
-                                <label for="sub-overwrite-url-input-file"><%:Create Dedicated Module%></label>
-                                <textarea id="sub-overwrite-url-input-file" placeholder="<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>" class="form-textarea" rows="4"></textarea>
+                                <label for="sub-overwrite-url-input-file"><%:Dedicated Module%></label>
+                                <textarea id="sub-overwrite-url-input-file" placeholder="<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>" class="form-textarea" rows="4"></textarea>
                                 <div class="form-error oc-hidden" id="sub-overwrite-url-error-file"></div>
-                                <div class="form-help"><%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%></div>
+                                <div class="form-help"><%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%></div>
                             </div>
                         </div>
                     </div>
@@ -73,13 +77,14 @@
                             <label for="subscribe-ua-input"><%:User-Agent%>:<span class="guide-tag opt"><%:Optional%></span></label>
                             <div class="form-select-wrapper">
                                 <select id="subscribe-ua-input" class="form-select">
-                                    <option value="clash-verge/v2.5.10">clash-verge/v2.5.10</option>
-                                    <option value="clash.meta/1.19.33">clash.meta/1.19.33</option>
-                                    <option value="Clash">clash</option>
+                                    <% for i, ua in ipairs(sub_ua_list) do %>
+                                    <option value="<%=pcdata(ua)%>"<% if i == 1 then %> selected<% end %>><% if ua == "auto" then %><%:Auto%><% else %><%=pcdata(ua)%><% end %></option>
+                                    <% end %>
                                     <option value="custom"><%:Custom%></option>
                                 </select>
                             </div>
                             <input type="text" id="subscribe-ua-custom" placeholder="<%:Enter custom User-Agent%>" class="form-input oc-hidden" style="margin-top: 8px;" />
+                            <div class="form-help"><%:Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA.%></div>
                         </div>
 
                         <div class="form-group">
@@ -401,10 +406,10 @@
 
                             <div class="sub-convert-options" id="sub-overwrite-options">
                                 <div class="form-group">
-                                    <label for="sub-overwrite-url-input"><%:Create Dedicated Module%></label>
-                                    <textarea id="sub-overwrite-url-input" placeholder="<%:One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts%>" class="form-textarea" rows="4"></textarea>
+                                    <label for="sub-overwrite-url-input"><%:Dedicated Module%></label>
+                                    <textarea id="sub-overwrite-url-input" placeholder="<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>" class="form-textarea" rows="4"></textarea>
                                     <div class="form-error oc-hidden" id="sub-overwrite-url-error"></div>
-                                    <div class="form-help"><%:Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent%></div>
+                                    <div class="form-help"><%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%></div>
                                 </div>
                             </div>
                         </div>

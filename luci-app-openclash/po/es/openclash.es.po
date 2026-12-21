@@ -1508,8 +1508,8 @@ msgstr "La descarga ha fallado..."
 msgid "Failed to get version information, please try again later..."
 msgstr "No se pudo obtener información de versión, inténtalo más tarde..."
 
-msgid "OpenClash has not been updated, stop continuing!"
-msgstr "OpenClash no ha sido actualizado; proceso detenido."
+msgid "OpenClash is already up to date; update skipped"
+msgstr "OpenClash ya está actualizado; se omite la actualización"
 
 msgid "Core Version Check Error, Please Try Again Later..."
 msgstr "Error al comprobar la versión del núcleo; inténtalo más tarde."
@@ -2862,8 +2862,8 @@ msgstr "Cambia el método de cálculo de latencia para eliminar tiempos extra co
 msgid "If the download fails, try setting the CDN in Overwrite Settings - General Settings - GitHub Address Proxy Options"
 msgstr "Si la descarga falla, prueba a configurar un CDN en Sobrescritura → General → Proxy de dirección de GitHub."
 
-msgid "Used for Downloading Subscriptions, Defaults to"
-msgstr "User-Agent usado para descargar suscripciones, por defecto:"
+msgid "Subscription download User-Agent. Default:"
+msgstr "User-Agent de descarga de la suscripción, por defecto:"
 
 msgid "Set Proxies Address Skip: Bypass"
 msgstr "Configurar omisión de direcciones proxy: Omitido"
@@ -3219,8 +3219,8 @@ msgstr "Enlace de suscripción"
 msgid "Click to select file or drag and drop"
 msgstr "Haz clic para seleccionar el archivo o arrástralo aquí"
 
-msgid "Support config files"
-msgstr "Se admiten archivos de configuración"
+msgid "Support YAML file"
+msgstr "Se admiten archivos YAML"
 
 msgid "Support txt,conf files"
 msgstr "Se admiten archivos .txt y .conf"
@@ -4818,8 +4818,8 @@ msgstr "Siguiente cambia a esta pestaña"
 msgid "No dashboard installed: install one in Plugin Settings → Dashboard Settings"
 msgstr "Sin panel instalado: instala uno en Ajustes del complemento → Paneles"
 
-msgid "Only some providers need these two boxes"
-msgstr "Solo algunos proveedores necesitan estas dos cajas"
+msgid "Optional settings for special cases"
+msgstr "Ajustes opcionales para casos especiales"
 
 msgid "Paste the provider link, one per line"
 msgstr "Pega el enlace del proveedor, uno por línea"
@@ -5457,8 +5457,8 @@ msgstr "Los archivos del núcleo se extraen en /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "Los archivos de copia de seguridad restauran la configuración anterior"
 
-msgid "Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent"
-msgstr "Los enlaces de módulo estándar se descargan y guardan sin cambios como módulos de sobrescritura. Los enlaces de suscripción se analizan como configuraciones de Clash; sus entradas dns y hosts se escriben en un módulo de sobrescritura YAML con encabezado #!NAME. #name define el nombre del módulo y #ua el User-Agent de descarga"
+msgid "OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected."
+msgstr "Los módulos de OpenClash se guardan tal cual. Los enlaces de Clash extraen dns/hosts a un módulo YAML con #!NAME; los módulos de Surge, Stash, Shadowrocket y Loon se convierten a [YAML]. #name y #ua permiten sobrescribir nombre y UA de descarga; el contenido no válido se rechaza."
 
 msgid "Switch and enable"
 msgstr "Cambiar y activar"
@@ -5540,6 +5540,9 @@ msgstr "Oscuro"
 
 msgid "Auto"
 msgstr "Automático"
+
+msgid "Dedicated modules are managed by the subscription; name, type and link cannot be modified"
+msgstr "Los módulos dedicados se gestionan desde la suscripción; el nombre, el tipo y el enlace no se pueden modificar"
 
 msgid "Light Mode"
 msgstr "Modo claro"
@@ -6051,14 +6054,14 @@ msgstr "Configuración guardada. No se ha confirmado la conectividad de los nodo
 msgid "Paused"
 msgstr "En pausa"
 
-msgid "Create Dedicated Module"
-msgstr "Crear módulo dedicado"
+msgid "Dedicated Module"
+msgstr "Módulo dedicado"
 
 msgid "Dedicated"
 msgstr "Dedicado"
 
-msgid "One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts"
-msgstr "Un enlace HTTP(S) por línea, con fragmento opcional #name=<nombre>&ua=<User-Agent>. Los enlaces de módulo estándar se guardan tal cual; los de suscripción se convierten en un módulo YAML con dns y hosts"
+msgid "One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash"
+msgstr "Un enlace HTTP(S) por línea, p. ej. https://example.com/mod#name=Nombre&ua=Clash"
 
 msgid "Subscription Overwrite Config Download Failed, Trying to Download Without Agent..."
 msgstr "Fallo al descargar la configuración de sobrescritura de suscripción, intentando descargar sin agente..."
@@ -6083,3 +6086,15 @@ msgstr "Fallo al guardar el archivo descargado"
 
 msgid "Restore settings from a full backup or a backup excluding cores"
 msgstr "Restaure la configuración desde una copia de seguridad completa o una que excluya los núcleos"
+
+msgid "Format: one User-Agent, or multiple client identifiers separated by spaces (combined UA); auto uses all preset UAs combined"
+msgstr "Formato: un User-Agent, o varios identificadores de cliente separados por espacios (UA combinado); auto usa la combinación de todos los UA predefinidos"
+
+msgid "Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA."
+msgstr "Auto combina todos los UA predefinidos y luego prueba cada uno en orden. Los predefinidos y Personalizado usan un UA fijo."
+
+msgid "extracts Clash dns/hosts or converts Surge, Stash, Shadowrocket, and Loon modules"
+msgstr "extrae dns/hosts de Clash o convierte módulos de Surge, Stash, Shadowrocket y Loon"
+
+msgid "Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules."
+msgstr "Admite módulos de OpenClash y configuraciones de Clash (dns/hosts); convierte módulos de Surge, Stash, Shadowrocket y Loon."

@@ -471,10 +471,11 @@ end
 
 function core_download()
 	local download_url = HTTP.formvalue("download_url")
+	local target_version = HTTP.formvalue("version")
 	local core_type = is_oix() and "Oix" or "Meta"
 
 	if download_url and download_url ~= "" then
-		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s %s >/dev/null 2>&1 &", UTIL.shellquote(core_type), UTIL.shellquote(download_url)))
+		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s %s %s %s >/dev/null 2>&1 &", UTIL.shellquote(core_type), UTIL.shellquote(download_url), UTIL.shellquote(""), UTIL.shellquote(target_version or "")))
 	else
 		SYS.call(string.format("/usr/share/openclash/openclash_core.sh %s >/dev/null 2>&1 &", UTIL.shellquote(core_type)))
 	end
@@ -736,11 +737,21 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 			end
 		end
 
-		info = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. sub_ua), header_args, UTIL.shellquote(sub_url)))
-		local http_match = string.match(info, "http_code=(%d+)")
-		if not info or not http_match or tonumber(http_match) ~= 200 then
-			info = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H 'User-Agent: Quantumultx'%s %s", header_args, UTIL.shellquote(sub_url)))
+		local candidates = { sub_ua }
+		if sub_ua == nil or sub_ua == "" or sub_ua == "auto" then
+			candidates = fs.sub_ua_candidates()
 		end
+		local fallback_info = ""
+		for _, candidate in ipairs(candidates) do
+			local out = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. candidate), header_args, UTIL.shellquote(sub_url)))
+			fallback_info = out or ""
+			local code = string.match(fallback_info, "http_code=(%d+)")
+			if code and tonumber(code) == 200 and string.lower(fallback_info):find("subscription-userinfo", 1, true) then
+				info = fallback_info
+				break
+			end
+		end
+		info = info or fallback_info
 	end
 
 	local http_match = string.match(info, "http_code=(%d+)")
@@ -863,7 +874,7 @@ local function parse_sub_url(raw_url)
 end
 
 -- must match the openclash.sh config_get default and the dialog's first <option>
-local SUB_UA_DEFAULT = "clash-verge/v2.5.10"
+local SUB_UA_DEFAULT = "auto"
 
 -- stored URL may carry no #ua marker; the subscription entry knows which UA it downloads with
 local function config_subscribe_ua(filename)
@@ -1093,13 +1104,23 @@ function sub_info_get()
 					local fdi, fdo = nixio.pipe()
 					if not fdi or not fdo then return nil end
 					local quoted_url = UTIL.shellquote(url)
-					local cmd = string.format(
-						'OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H %s%s %s 2>/dev/null); '
-						.. 'CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2); '
-						.. 'if [ -n "$OUT" ] && [ "$CODE" = "200" ]; then echo "$OUT"; '
-						.. 'else curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: Quantumultx"%s %s 2>/dev/null; fi',
-						UTIL.shellquote("User-Agent: " .. tostring(ua)), header_args, quoted_url, header_args, quoted_url
-					)
+					local candidates = { ua }
+					if ua == nil or ua == "" or ua == "auto" then
+						candidates = fs.sub_ua_candidates()
+					end
+					local ua_list = ""
+					for _, candidate in ipairs(candidates) do
+						ua_list = ua_list .. " " .. UTIL.shellquote(candidate)
+					end
+					local cmd = string.format([[
+OUT=""
+for UA in%s; do
+OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: $UA"%s %s 2>/dev/null)
+CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2)
+if [ -n "$OUT" ] && [ "$CODE" = "200" ] && echo "$OUT" | grep -qi "subscription-userinfo"; then echo "$OUT"; exit 0; fi
+done
+echo "$OUT"
+]], ua_list, header_args, quoted_url)
 					local child = nixio.fork()
 					if child > 0 then
 						fdo:close()
@@ -2616,7 +2637,7 @@ function create_file()
 	if not created then return end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if file_dir == "/etc/openclash/config/" and sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "auto")
 	end
 end
 
@@ -5091,7 +5112,7 @@ function action_upload_config()
 	end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "auto")
 	end
 	HTTP.write_json({
 		status = "success",
@@ -6089,6 +6110,15 @@ function action_template_preview()
 	})
 end
 
+local function convert_uploaded_overwrite(stage)
+	local converter = "/usr/share/openclash/openclash_sub_overwrite.rb"
+	if not fs.access(converter) then return nil end
+	local rc = SYS.call(string.format("ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 %s normalize %s >/dev/null 2>&1",
+		UTIL.shellquote(converter), UTIL.shellquote(stage)))
+	if rc == 0 then return nil end
+	return "Invalid overwrite module content"
+end
+
 function action_upload_overwrite()
 	local overwrite_dir = "/etc/openclash/overwrite/"
 	local filename
@@ -6097,7 +6127,7 @@ function action_upload_overwrite()
 		if not is_safe_filename(filename) then return nil, "Invalid filename" end
 		nixio.fs.mkdir(overwrite_dir)
 		return overwrite_dir .. filename
-	end, nil, nil, install_module)
+	end, convert_uploaded_overwrite, nil, install_module)
 	HTTP.prepare_content("application/json")
 	if failure then HTTP.write_json({status = "error", message = failure}); return end
 
@@ -6328,6 +6358,10 @@ function action_overwrite_subscribe_info()
 		local stored_ua = nil
 		local renaming = old_section_name and old_section_name ~= "" and old_section_name ~= section_name
 		local old_file = renaming and directory .. "/" .. old_section_name
+		if is_dedicated and renaming then
+			respond_json({status="error", message="Rename File Failed"})
+			return
+		end
 		if read_error then
 			respond_json({status="error", message=luci.i18n.translate("Failed to save")})
 			return
@@ -6355,7 +6389,7 @@ function action_overwrite_subscribe_info()
 		local etag_url, etag
 		nixio.fs.mkdir(directory)
 		if need_download then
-			local default_ua = existing_ua ~= "" and existing_ua or "clash-verge/v2.5.10"
+			local default_ua = existing_ua ~= "" and existing_ua or "auto"
 			local on_progress = nil
 			if stream_progress then
 				on_progress = function(received, total)
@@ -6381,7 +6415,7 @@ function action_overwrite_subscribe_info()
 				return
 			end
 			if need_download then
-				if content_type ~= "config" and content_type ~= "module" then
+				if content_type ~= "config" and content_type ~= "module" and content_type ~= "converted" then
 					respond_json({status="error", message="Invalid overwrite module content"})
 					return
 				end
@@ -6409,7 +6443,7 @@ function action_overwrite_subscribe_info()
 					if stored_ua == "" then stored_ua = nil end
 				else
 					stored_url = parsed_links[1] and parsed_links[1].url or url
-					stored_extract = nil
+					stored_extract = content_type == "converted" and "1" or nil
 					stored_ua = parsed_links[1] and parsed_links[1].ua or nil
 					if (not stored_ua or stored_ua == "") and normalized_links_text == existing_url and existing_ua ~= "" then
 						stored_ua = existing_ua
@@ -6520,6 +6554,7 @@ function action_overwrite_subscribe_info()
 			))
 		end
 		if downloaded and old_file then fs.unlink(old_file) end
+		SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 		respond_json({status="success"})
 		return
 	else
@@ -6541,7 +6576,7 @@ function action_overwrite_module_preview()
 	local on_progress = function(received, total)
 		stream_line(json.stringify({type = "progress", received = received, total = total}))
 	end
-	local rc, content, content_type = fs.fetch_sub_overwrite_content(url, "clash-verge/v2.5.10", "", on_progress)
+	local rc, content, content_type = fs.fetch_sub_overwrite_content(url, "auto", "", on_progress)
 	if rc ~= 0 then
 		local message = "Download failed"
 		if rc == 2 then
@@ -6720,6 +6755,7 @@ function duplicate_overwrite_module()
 	uci:set("openclash", sid, "url", "")
 	uci:set("openclash", sid, "enable", "0")
 	uci:set("openclash", sid, "order", tostring(next_order + 1))
+	uci:delete("openclash", sid, "dedicated")
 	uci:set_list("openclash", sid, "config", config_values)
 	if source_section then
 		if source_section.param and source_section.param ~= "" then
@@ -6889,7 +6925,7 @@ function action_add_age_config()
 		return
 	end
 	if sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "clash-verge/v2.5.10")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (name:gsub("%.ya?ml$", "")), fs.config_file_path(name), "auto")
 	end
 	HTTP.write_json({status = "success"})
 end
@@ -7346,9 +7382,16 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
 	-- A missing geodata file makes the test download it first and fail on cold boot,
 	-- so the test only runs when the database is present; a timeout only warns.
+	-- uWSGI multi-thread workers can mask SIGALRM/SIGTERM (breaking busybox timeout
+	-- timers), so bound this test with an unblockable SIGKILL watchdog.
 	local test_rc = 0
 	if fs.access("/etc/openclash/Country.mmdb") then
-		test_rc = SYS.call("OIX_TEAM_MEMBER_ID=" .. oix_quote(seat) .. " OIX_TOKEN=" .. oix_quote(token) .. " OIX_CLIENT=openclash timeout 30 " .. oix_quote(meta_core_path) .. " -t -d /etc/openclash -f " .. oix_quote(temporary) .. " -age-secret-key " .. oix_quote(age_secret) .. " >/dev/null 2>&1")
+		local test_cmd = "OIX_TEAM_MEMBER_ID=" .. oix_quote(seat)
+			.. " OIX_TOKEN=" .. oix_quote(token)
+			.. " OIX_CLIENT=openclash " .. oix_quote(meta_core_path)
+			.. " -t -d /etc/openclash -f " .. oix_quote(temporary)
+			.. " -age-secret-key " .. oix_quote(age_secret)
+		test_rc = SYS.call("(" .. test_cmd .. " >/dev/null 2>&1 & _oix_pid=$!; ( sleep 30; kill -9 $_oix_pid 2>/dev/null ) & _oix_wd=$!; wait $_oix_pid; _oix_rc=$?; kill -9 $_oix_wd 2>/dev/null; wait $_oix_wd 2>/dev/null; exit $_oix_rc) >/dev/null 2>&1")
 	end
 	if test_rc ~= 0 and test_rc ~= 124 and test_rc ~= 137 and test_rc ~= 143 then
 		return fail("Subscription failed core validation; existing configuration was kept")
@@ -7972,27 +8015,40 @@ local function clients_neighbors(own_macs)
 	return map, v4_state, v4_mac, v4_dev
 end
 
--- stale neighbours are confirmed by a small batch of parallel pings, rotating across
--- polls; the result is written back into the kernel neighbour state the next poll reads
+-- clients_wireless_online returns associated wireless client MACs as an online lookup.
+local function clients_wireless_online()
+	local online = {}
+	local out = SYS.exec("sh /usr/share/openclash/openclash_client_ac.sh wireless 2>/dev/null")
+	for mac in (out or ""):gmatch("[^\n]+") do
+		mac = mac:lower()
+		if mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then
+			online[mac] = true
+		end
+	end
+	return online
+end
+
+-- stale neighbours are revalidated by triggering kernel neighbour probes in a small
+-- rotating batch; the kernel writes the resulting state back for the next poll
 local function clients_probe_trigger(cache, candidates)
 	local now = os.time()
-	local pinged = type(cache.ping) == "table" and cache.ping or {}
-	cache.ping = pinged
+	local triggered = type(cache.probe_triggered) == "table" and cache.probe_triggered or {}
+	cache.probe_triggered = triggered
 	local todo = {}
 	for _, item in ipairs(candidates) do
-		if item.dev and now - (tonumber(pinged[item.mac]) or 0) >= CLIENTS_PROBE_TTL then
+		if item.dev and now - (tonumber(triggered[item.mac]) or 0) >= CLIENTS_PROBE_TTL then
 			todo[#todo + 1] = item
 		end
 	end
-	for mac, t in pairs(pinged) do
-		if now - (tonumber(t) or 0) > 600 then pinged[mac] = nil end
+	for mac, t in pairs(triggered) do
+		if now - (tonumber(t) or 0) > 600 then triggered[mac] = nil end
 	end
 	if #todo == 0 then return false end
 	local cursor = (tonumber(cache.probe_cursor) or 0) % #todo
 	local args = {}
 	for i = 1, math.min(#todo, CLIENTS_PROBE_MAX) do
 		local item = todo[(cursor + i - 1) % #todo + 1]
-		pinged[item.mac] = now
+		triggered[item.mac] = now
 		args[#args + 1] = UTIL.shellquote(item.dev) .. " " .. UTIL.shellquote(item.ip) .. " " .. UTIL.shellquote(item.mac)
 	end
 	cache.probe_cursor = (cursor + #args) % #todo
@@ -8138,6 +8194,7 @@ function action_clients_ac()
 	local cache = clients_cache_read()
 	local nets, own, own_macs = clients_local_nets(cache)
 	local ip6_by_mac, v4_state, v4_mac, v4_dev = clients_neighbors(own_macs)
+	local wireless = clients_wireless_online()
 	local ac_mode = clients_ac_mode()
 	local meta = clients_meta_read()
 	local lease_by_mac, lease_by_ip, lease_ip_by_mac = clients_device_names()
@@ -8176,6 +8233,7 @@ function action_clients_ac()
 	cache.ip_mac = ip_mac
 	local now = os.time()
 	local candidates = {}
+	local probe_pending = false
 	for ip, mac in pairs(ip_mac) do
 		if now - (tonumber(mac.t) or 0) > 600 then ip_mac[ip] = nil end
 	end
@@ -8187,8 +8245,12 @@ function action_clients_ac()
 		if mac and clients_is_lan_ip(ip, nets, own) then
 			ip_mac[ip] = { mac = mac, t = now }
 			local d = ensure(mac, ip)
-			-- DELAY/PROBE are transitional states, they are confirmed by ping below
-			if state == "STALE" or state == "DELAY" or state == "PROBE" then
+			if wireless[mac] then
+				d.online = true
+				probe[mac] = { t = now, ok = 1 }
+			-- DELAY/PROBE are transitional states, resolved by kernel neighbour probes below
+			elseif state == "STALE" or state == "DELAY" or state == "PROBE" then
+				if state == "PROBE" then probe_pending = true end
 				local p = probe[mac]
 				-- a known-offline device stays offline until a reply is observed
 				if type(p) == "table" and (now - (tonumber(p.t) or 0) < CLIENTS_PROBE_TTL or p.ok == 0) then
@@ -8198,6 +8260,7 @@ function action_clients_ac()
 				end
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
 			elseif state == "FAILED" or state == "INCOMPLETE" then
+				if state == "INCOMPLETE" then probe_pending = true end
 				d.online = false
 				probe[mac] = { t = now, ok = 0 }
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
@@ -8208,7 +8271,17 @@ function action_clients_ac()
 		end
 	end
 
-	local probing = clients_probe_trigger(cache, candidates)
+	for mac in pairs(wireless) do
+		if not own_macs[mac] then
+			local ip = lease_ip_by_mac[mac]
+			if ip and not clients_is_lan_ip(ip, nets, own) then ip = nil end
+			local d = ensure(mac, ip)
+			d.online = true
+			probe[mac] = { t = now, ok = 1 }
+		end
+	end
+
+	local probing = clients_probe_trigger(cache, candidates) or probe_pending
 
 	-- list entries without a current neighbour stay manageable while offline; a MAC is
 	-- paired with its leased or last-seen address so one device keeps one row

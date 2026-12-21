@@ -74,9 +74,11 @@
 
 | 操作 | 说明 |
 |------|------|
-| 备份 (Backup File) | 先选范围：完整 / 排除内核 / 仅内核 / 仅配置 / 仅规则提供者 / 仅代理提供者，再下载 |
+| 备份 (Backup File) | 先选范围：完整 / 排除内核 / 仅内核 / 仅配置 / 仅规则提供者 / 仅代理提供者，再下载；由 `openclash_backup.rb` 生成归档，完整/排除内核包含 `/etc/config/openclash` 设置成员并排除可重建的 oix 身份与托管文件 |
 | 还原默认 (Restore Default) | 恢复出厂配置（确认后跳回设置页） |
 | 删除内核 (Remove Core) | 删除所有核心二进制（危险操作） |
+
+> 上传备份恢复需归档包含 `./openclash` 设置成员（完整或排除内核备份）：`openclash_backup.rb` 先校验归档路径与设置文件，再原子还原 `/etc/openclash/` 与 `/etc/config/openclash`，中途失败会自动回滚。
 
 **下载与校验**:
 - 内核：`core_download` 调 `openclash_core.sh`，前端传完整 `download_url`；文件 `clash-{arch}.tar.gz`（arch 即 `core_version`，已含 `linux-` 前缀）；oix 内核为 `mihomo-{arch}-{version}.gz`

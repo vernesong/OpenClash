@@ -1,0 +1,8 @@
+# Subscription User-Agent presets; the first entry is the default option.
+# auto joins all concrete presets into one User-Agent first, then tries each preset in order.
+auto
+clash-verge/v2.5.10
+clash.meta/1.19.33
+ClashMetaForAndroid/2.11.38
+FlClash/v0.9.6 clash-verge Platform/linux
+Clash

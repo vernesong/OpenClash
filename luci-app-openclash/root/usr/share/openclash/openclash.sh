@@ -86,11 +86,23 @@ config_test()
    return 0
 }
 
+yaml_sub_log_error()
+{
+   case "$1" in
+      FILTER) LOG_ERROR "Filter Proxies Failed, existing configuration was kept" ;;
+      EMPTY) LOG_ERROR "Subscription response is empty; existing configuration was kept" ;;
+      INVALID) LOG_ERROR "Subscription is not a valid Clash configuration; existing configuration was kept" ;;
+      NO_PROXIES) LOG_ERROR "Subscription has no proxies or proxy providers; existing configuration was kept" ;;
+      *) LOG_ERROR "Ruby Works Abnormally, Please Check The Ruby Library Depends!" ;;
+   esac
+}
+
+# Prepares a downloaded subscription and filters proxies; quiet=1 leaves failure logging to the caller via YAML_SUB_STATUS.
 yaml_sub_prepare()
 {
-   local status include_pattern="" exclude_pattern=""
+   local status include_pattern="" exclude_pattern="" quiet="${1:-0}"
    if [ -z "$subscribe_url_param" ] && { [ -n "$key_match_param" ] || [ -n "$key_ex_match_param" ]; }; then
-      LOG_OUT "Config File【$name】Start Picking Nodes..."
+      [ "$quiet" = "1" ] || LOG_OUT "Config File【$name】Start Picking Nodes..."
       include_pattern="$key_match_param"
       exclude_pattern="$key_ex_match_param"
    fi
@@ -98,21 +110,21 @@ yaml_sub_prepare()
    if [ $? -ne 0 ]; then
       status="UNAVAILABLE"
    fi
+   YAML_SUB_STATUS="$status"
    case "$status" in
       OK) return 0 ;;
       FILTER)
-         LOG_ERROR "Filter Proxies Failed, existing configuration was kept"
+         [ "$quiet" = "1" ] || yaml_sub_log_error "$status"
          return 2
          ;;
-      EMPTY) LOG_ERROR "Subscription response is empty; existing configuration was kept" ;;
-      INVALID) LOG_ERROR "Subscription is not a valid Clash configuration; existing configuration was kept" ;;
-      NO_PROXIES) LOG_ERROR "Subscription has no proxies or proxy providers; existing configuration was kept" ;;
+      EMPTY|INVALID|NO_PROXIES)
+         [ "$quiet" = "1" ] || yaml_sub_log_error "$status"
+         return 1
+         ;;
       *)
-         # Ruby unavailable: let core validation and install proceed instead of failing closed
-         LOG_ERROR "Ruby Works Abnormally, Please Check The Ruby Library Depends!"
+         [ "$quiet" = "1" ] || yaml_sub_log_error "$status"
          return 0 ;;
    esac
-   return 1
 }
 
 # Subscription addresses carry credentials, the log names only the host.
@@ -160,6 +172,7 @@ config_download_managed()
 
 config_download()
 {
+RACE_VALIDATED=0
 if [ -n "$oix_token" ]; then
    config_download_managed
    return
@@ -178,8 +191,12 @@ if [ -z "$DOWNLOAD_URL" ]; then
    DOWNLOAD_URL="${subscribe_url}"
 fi
 DOWNLOAD_PARAM="$sub_ua"
-DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$CFG_FILE" "$CONFIG_FILE" "$DOWNLOAD_PARAM" "$public_key" "$sub_headers"
-DOWNLOAD_RESULT=$?
+if direct_download_available; then
+   config_download_race
+else
+   DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$CFG_FILE" "$CONFIG_FILE" "$DOWNLOAD_PARAM" "$public_key" "$sub_headers"
+   DOWNLOAD_RESULT=$?
+fi
 }
 
 replace_subscription()
@@ -265,46 +282,65 @@ config_error()
    exit_code=1
 }
 
-config_download_direct()
+# Validates a race candidate in place; the caller's CFG_FILE stays unchanged.
+validate_subscription_download()
 {
-   if pidof clash >/dev/null && [ "$router_self_proxy" = 1 ]; then
-      download_proxy_suspend
-
-      config_download
-
-      if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
-         yaml_sub_prepare
-         sub_status=$?
-         if [ "$sub_status" -eq 0 ] && ! config_test; then
-            sub_status=1
-         fi
-         change_dns
-         if [ "$sub_status" -ne 0 ]; then
-            config_error
-         else
-            config_su_check
-         fi
-      elif [ "$DOWNLOAD_RESULT" -eq 2 ]; then
-         change_dns
-         LOG_OUT "Config File【$name】No Change, Do Nothing!"
-      else
-         change_dns
-         config_error
-      fi
-   else
-      config_error
+   local candidate="$1" saved_cfg="$CFG_FILE" status
+   CFG_FILE="$candidate"
+   yaml_sub_prepare 1
+   status=$?
+   if [ "$status" -eq 0 ] && config_test; then
+      CFG_FILE="$saved_cfg"
+      return 0
    fi
+   CFG_FILE="$saved_cfg"
+   return 1
 }
 
-# The account config has no address of its own, a direct download cannot work.
-config_download_fallback()
+# Runs the proxy fetch and direct fetch concurrently; the first 0/2 result whose
+# content validates wins and updates CFG_FILE/NEW_ETAG.
+config_download_race()
 {
-   if [ "$address" = "oixcloud://managed" ]; then
-      config_error
-      return
+   local race_dir proxy_dest direct_dest proxy_result direct_result proxy_pid direct_pid
+   race_dir=$(mktemp -d /tmp/openclash-dl.XXXXXX) || return 1
+   proxy_dest="$race_dir/proxy.cfg"
+   direct_dest="$race_dir/direct.cfg"
+   proxy_result="$race_dir/proxy.result"
+   direct_result="$race_dir/direct.result"
+   RACE_VALIDATED=0
+
+   (
+      DOWNLOAD_ID="proxy.$$"
+      DEFER_ETAG_SAVE=1
+      DOWNLOAD_FILE_CURL "$DOWNLOAD_URL" "$proxy_dest" "$CONFIG_FILE" "$sub_ua" "$public_key" "$sub_headers"
+      rc=$?
+      race_commit_result "$proxy_result" "$rc" "" "${NEW_ETAG:-}" ""
+   ) &
+   proxy_pid=$!
+
+   (
+      direct_download_subscription "$DOWNLOAD_URL" "$direct_dest" "$race_dir/direct.hdr" "$sub_ua" "$public_key" "$sub_headers"
+      rc=$?
+      etag=$(direct_read_etag "$race_dir/direct.hdr")
+      race_commit_result "$direct_result" "$rc" "" "$etag" ""
+   ) &
+   direct_pid=$!
+
+   race_wait_result "$proxy_result" "$direct_result" "$proxy_pid" "$direct_pid" validate_subscription_download "$proxy_dest" "$direct_dest"
+   race_load_result "$RACE_WINNER_FILE"
+   DOWNLOAD_RESULT="$RACE_RC"
+   NEW_ETAG="$RACE_ETAG"
+   if [ "$DOWNLOAD_RESULT" = "0" ] && [ -f "$RACE_WINNER_DEST" ]; then
+      if mv -f "$RACE_WINNER_DEST" "$CFG_FILE"; then
+         [ -n "$RACE_WINNER" ] && RACE_VALIDATED=1
+      else
+         DOWNLOAD_RESULT=1
+      fi
+   elif [ "$DOWNLOAD_RESULT" != "2" ]; then
+      DOWNLOAD_RESULT=1
    fi
-   LOG_ERROR "Config File【$name】Subscribed Failed, Trying to Download Without Agent..."
-   config_download_direct
+   rm -rf "$race_dir"
+   return 0
 }
 
 server_key_match()
@@ -394,7 +430,7 @@ sub_overwrite_sync()
 
 sub_info_get()
 {
-   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY public_key DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id target_name target_base name_base reuse_url reuse_file
+   local section="$1" subscribe_url template_path subscribe_url_param template_path_encode key_match_param key_ex_match_param c_address de_ex_keyword sub_ua sub_headers append_custom_params SECRET_KEY public_key DOWNLOAD_URL DOWNLOAD_PARAM oix_token oix_team_member_id target_name target_base name_base reuse_url reuse_file ua_list ua_candidate ua_done sub_status last_yaml_status
    config_get "name" "$section" "name" "config"
    config_get "sub_convert" "$section" "sub_convert" "0"
    config_get "address" "$section" "address" ""
@@ -413,7 +449,7 @@ sub_info_get()
    config_get "tls13" "$section" "tls13" ""
    config_get "custom_template_url" "$section" "custom_template_url" ""
    config_get "de_ex_keyword" "$section" "de_ex_keyword" ""
-   config_get "sub_ua" "$section" "sub_ua" "clash-verge/v2.5.10"
+   config_get "sub_ua" "$section" "sub_ua" "auto"
    config_list_foreach "$section" "sub_headers" build_sub_headers
 
    CONFIG_FILE="/etc/openclash/config/$name.yaml"
@@ -549,21 +585,52 @@ EOF
 
    LOG_OUT "Start Updating Config File【$name】..."
 
-   config_download
-   if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
-      yaml_sub_prepare
-      sub_status=$?
-      if [ "$sub_status" -eq 2 ]; then
-         config_error
-      elif [ "$sub_status" -ne 0 ] || ! config_test; then
-         config_download_fallback
-      else
-         config_su_check
+   ua_done=0
+   sub_status=0
+   last_yaml_status=""
+   if [ -n "$oix_token" ]; then
+      ua_list="$sub_ua"
+   else
+      ua_list=$(ua_candidates "$sub_ua")
+   fi
+   while IFS= read -r ua_candidate; do
+      [ -n "$ua_candidate" ] || continue
+      sub_ua="$ua_candidate"
+      config_download
+      if [ "$DOWNLOAD_RESULT" -eq 2 ]; then
+         ua_done=2
+         break
       fi
-   elif [ "$DOWNLOAD_RESULT" -eq 2 ]; then
+      if [ "$DOWNLOAD_RESULT" -eq 0 ]; then
+         if [ "${RACE_VALIDATED:-0}" = "1" ]; then
+            last_yaml_status="${YAML_SUB_STATUS:-OK}"
+            ua_done=1
+            break
+         fi
+         yaml_sub_prepare 1
+         sub_status=$?
+         last_yaml_status="${YAML_SUB_STATUS:-}"
+         if [ "$sub_status" -eq 0 ]; then
+            if config_test; then
+               ua_done=1
+               break
+            fi
+            last_yaml_status=""
+         elif [ "$sub_status" -eq 2 ]; then
+            break
+         fi
+         rm -f "$CFG_FILE"
+      fi
+   done <<EOF
+$ua_list
+EOF
+   if [ "$ua_done" = "1" ]; then
+      config_su_check
+   elif [ "$ua_done" = "2" ]; then
       LOG_OUT "Config File【$name】No Change, Do Nothing!"
    else
-      config_download_fallback
+      [ -n "$last_yaml_status" ] && yaml_sub_log_error "$last_yaml_status"
+      config_error
    fi
 
    reuse_url=""

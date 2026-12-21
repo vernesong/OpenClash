@@ -77,11 +77,16 @@ end
 
 ---- UA
 o = s:option(Value, "sub_ua", "User-Agent")
-o.default = "clash-verge/v2.5.10"
-o.description = font_red..bold_on..translate("Used for Downloading Subscriptions, Defaults to").." "..o.default..bold_off..font_off
-o:value("clash-verge/v2.5.10")
-o:value("clash.meta/1.19.33")
-o:value("Clash")
+local sub_ua_preset_list = fs.sub_ua_presets()
+o.default = sub_ua_preset_list[1] or "auto"
+o.description = font_red..bold_on..translate("Subscription download User-Agent. Default:").." "..o.default..". "..translate("Auto combines all preset UAs first, then tries each in order. Presets and Custom use a fixed UA.")..bold_off..font_off
+for _, value in ipairs(sub_ua_preset_list) do
+        if value == "auto" then
+                o:value(value, translate("Auto"))
+        else
+                o:value(value)
+        end
+end
 o.rmempty = true
 
 ---- auto update
@@ -326,14 +331,14 @@ o:depends("ad_option", "1")
 o.template = "openclash/generate_age"
 
 ---- Dedicated Overwrite Module
-o = s:option(Value, "sub_overwrite_url", translate("Create Dedicated Module"))
+o = s:option(Value, "sub_overwrite_url", translate("Dedicated Module"))
 o.template = "openclash/sub_overwrite_url"
 o.rows = 5
 o.wrap = "off"
 o.rmempty = true
 o:depends("ad_option", "1")
-o.placeholder = translate("One HTTP(S) link per line, optionally with #name=<name>&ua=<User-Agent>. Standard module links are stored as-is; subscription links become a YAML module containing dns and hosts")
-o.description = font_red..bold_on..translate("Standard module links are downloaded and saved unchanged as overwrite modules. Subscription links are parsed as Clash configurations; their dns and hosts entries are written to a YAML overwrite module with a #!NAME header. #name sets the module name, #ua sets the download User-Agent")..bold_off..font_off
+o.placeholder = translate("One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash")
+o.description = font_red..bold_on..translate("OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.")..bold_off..font_off
 function o.validate(self, value)
 	if value then
 		value = value:gsub("\r\n?", "\n")
