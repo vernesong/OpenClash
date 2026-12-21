@@ -458,7 +458,7 @@ begin
    tproxy_port = ENV['OC_ARG_15'].to_s
    dns_ipv6 = ENV['OC_ARG_16'].to_s == '1'
    store_fake_ip = ENV['OC_ARG_17'].to_s == '1'
-   enable_sniffer = ENV['OC_ARG_18'].to_s == '1'
+   sniffer_mode = ENV['OC_ARG_18'].to_s
    geodata_mode = ENV['OC_ARG_19'].to_s == '1'
    geodata_loader = ENV['OC_ARG_20'].to_s
    append_sniffer_config = ENV['OC_ARG_21'].to_s == '1'
@@ -599,7 +599,7 @@ begin
          Value['dns']['listen'] = '0.0.0.0:' + dns_listen_port
          Value['dns']['respect-rules'] = respect_rules
 
-         if enable_sniffer
+         if sniffer_mode == '1'
             sniffer_config = {
                'enable' => true, 'override-destination' => true,
                'sniff' => {'QUIC' => {'ports' => [443]}, 'TLS' => {'ports' => [443, 8443]}, 'HTTP' => {'ports' => [80, '8080-8880'], 'override-destination' => true}},
@@ -612,7 +612,7 @@ begin
             if append_sniffer_config && (custom_sniffer = safe_load_yaml('/etc/openclash/custom/openclash_custom_sniffer.yaml')) && custom_sniffer.is_a?(Hash) && custom_sniffer['sniffer'].is_a?(Hash)
                Value['sniffer'].merge!(custom_sniffer['sniffer'])
             end
-         elsif Value.key?('sniffer')
+         elsif sniffer_mode != '2' && Value.key?('sniffer')
             if Value['sniffer'].is_a?(Hash)
                Value['sniffer']['enable'] = false
             else

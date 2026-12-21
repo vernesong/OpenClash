@@ -116,7 +116,7 @@
 | 11.4.1 | 启用 TCP 并发 `enable_tcp_concurrent` | 0 | — | `tcp-concurrent` | 解析出的所有 IP 并发握手，用最先成功的，降低首连延迟 |
 | 11.4.2 | 启用统一延迟 `enable_unified_delay` | 0 | — | `unified-delay` | 用 RTT 计延迟，不同协议节点可公平比较 |
 | 11.4.3 | 启用进程规则 `find_process_mode` | 0 | `0` / `off` / `always` / `strict` | `find-process-mode` | 依赖 `kmod-inet-diag`；路由器推荐 `off` |
-| 11.4.4 | 启用流量探测 `enable_meta_sniffer` | 0 | — | `sniffer`（默认内容见下） | 嗅探 TLS/HTTP/QUIC 握手取真实域名，防域名代理与 DNS 劫持失败 |
+| 11.4.4 | 流量嗅探 `enable_meta_sniffer` | 0 | — | `sniffer`（默认内容见下） | 0 关闭；1 使用插件的嗅探设置；2 跟随源 YAML，保留整个 `sniffer` 配置 |
 | 11.4.5 | 探测纯 IP 连接 `enable_meta_sniffer_pure_ip` | 1 | — | `sniffer.parse-pure-ip` | 对拿不到域名的连接也强制嗅探 |
 | 11.4.6 | 自定义嗅探设置 `enable_meta_sniffer_custom` | 0 | — | 用 §11.4.7 内容替代默认 `sniffer` | — |
 | 11.4.7 | 自定义 Sniffer `sniffer_custom` | — | `openclash_custom_sniffer.yaml` | `sniffer` | 仅 `enable_meta_sniffer_custom=1` 生效 |

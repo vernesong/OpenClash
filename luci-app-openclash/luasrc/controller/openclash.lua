@@ -4234,8 +4234,8 @@ function action_oc_settings(internal)
 	}
 
 	local meta_sniffer = fs.uci_get_config("config", "enable_meta_sniffer")
-	if meta_sniffer == "1" then
-		result.meta_sniffer = "1"
+	if meta_sniffer == "1" or meta_sniffer == "2" then
+		result.meta_sniffer = meta_sniffer
 	end
 
 	local respect_rules = fs.uci_get_config("config", "enable_respect_rules")
@@ -4312,6 +4312,11 @@ function action_switch_oc_setting()
 	end
 
 	if setting == "meta_sniffer" then
+		-- The overview changes the running config; inheritance is applied during config generation.
+		if value ~= "0" and value ~= "1" then
+			HTTP.status(400, "Invalid sniffer setting")
+			return
+		end
 		if is_running() then
 			local runtime_config_path = get_runtime_config_path()
 			local ruby_cmd
