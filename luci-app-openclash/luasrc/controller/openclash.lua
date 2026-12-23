@@ -7390,6 +7390,46 @@ local function oix_same_plan(token, seat)
 		and (uci:get("openclash", "config", "oix_team_member_id") or "") == seat
 end
 
+-- Some firmwares lack timeout and LuCI workers may mask SIGTERM. Wait for
+-- the core directly so an early signal cannot be mistaken for our deadline.
+local function oix_test_config(path, token, seat, age_secret)
+	local pid = nixio.fork()
+	if not pid or pid < 0 then return false end
+	if pid == 0 then
+		local null = nixio.open("/dev/null", "w")
+		if not null or not nixio.dup(null, nixio.stdout) or not nixio.dup(null, nixio.stderr) then
+			os.exit(1)
+		end
+		null:close()
+		if nixio.setenv("OIX_TOKEN", token) and nixio.setenv("OIX_TEAM_MEMBER_ID", seat)
+			and nixio.setenv("OIX_CLIENT", "openclash") then
+			nixio.exec(meta_core_path, "-t", "-d", "/etc/openclash", "-f", path, "-age-secret-key", age_secret)
+		end
+		os.exit(1)
+	end
+
+	-- waitpid returns false while running, nil on error. Check again before
+	-- sending SIGKILL, and reap even if the core exited at the deadline.
+	local child, reason, status = nixio.waitpid(pid, "nohang")
+	local remaining_ms, interval_ms = 30000, 100
+	while child == false and remaining_ms > 0 do
+		local slept, sec, nsec = nixio.nanosleep(0, interval_ms * 1000000)
+		while slept == false do
+			slept, sec, nsec = nixio.nanosleep(sec, nsec)
+		end
+		if not slept then break end
+		remaining_ms = remaining_ms - interval_ms
+		child, reason, status = nixio.waitpid(pid, "nohang")
+	end
+	local timed_out = false
+	if child == false then
+		local killed = nixio.kill(pid, 9)
+		child, reason, status = nixio.waitpid(pid)
+		timed_out = remaining_ms == 0 and killed and child == pid and reason == "signaled" and status == 9
+	end
+	return child == pid and reason == "exited" and status == 0, timed_out
+end
+
 local function prepare_oix_sub(token, select_profile, seat, previous)
 	local switching = seat ~= previous
 	if not oix_same_plan(token, previous) then
@@ -7425,25 +7465,15 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	elseif validation ~= "OK" then
 		return fail("Subscription validation could not run; check Ruby dependencies. Existing configuration was kept")
 	end
-	local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
-	-- A missing geodata file makes the test download it first and fail on cold boot,
-	-- so the test only runs when the database is present; a timeout only warns.
-	-- uWSGI multi-thread workers can mask SIGALRM/SIGTERM (breaking busybox timeout
-	-- timers), so bound this test with an unblockable SIGKILL watchdog.
-	local test_rc = 0
+	-- A missing geodata file makes the test download it first and fail on cold boot.
 	if fs.access("/etc/openclash/Country.mmdb") then
-		local test_cmd = "OIX_TEAM_MEMBER_ID=" .. oix_quote(seat)
-			.. " OIX_TOKEN=" .. oix_quote(token)
-			.. " OIX_CLIENT=openclash " .. oix_quote(meta_core_path)
-			.. " -t -d /etc/openclash -f " .. oix_quote(temporary)
-			.. " -age-secret-key " .. oix_quote(age_secret)
-		test_rc = SYS.call("(" .. test_cmd .. " >/dev/null 2>&1 & _oix_pid=$!; ( sleep 30; kill -9 $_oix_pid 2>/dev/null ) & _oix_wd=$!; wait $_oix_pid; _oix_rc=$?; kill -9 $_oix_wd 2>/dev/null; wait $_oix_wd 2>/dev/null; exit $_oix_rc) >/dev/null 2>&1")
-	end
-	if test_rc ~= 0 and test_rc ~= 124 and test_rc ~= 137 and test_rc ~= 143 then
-		return fail("Subscription failed core validation; existing configuration was kept")
-	end
-	if test_rc ~= 0 then
-		fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
+		local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
+		local passed, timed_out = oix_test_config(temporary, token, seat, age_secret)
+		if timed_out then
+			fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
+		elseif not passed then
+			return fail("Subscription failed core validation; existing configuration was kept")
+		end
 	end
 	if not oix_same_plan(token, previous) then
 		return fail("Sign-in changed; please retry the subscription update", "session_changed")
