@@ -16,12 +16,17 @@
     };
 
     window.switch_dashboard = function(btn, n, type) {
+        if (!ApiCredentialManager.isValid()) return false;
         ocDashboardStatus(n, '', true);
         var origLabel = btn.value;
         btn.disabled = true;
         btn.value = '<%:Downloading File...%>';
         XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "switch_dashboard")%>', { name: n, type: type }, function(x, status) {
             btn.disabled = false;
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                btn.value = origLabel;
+                return;
+            }
             if (!x || x.status != 200) {
                 btn.value = origLabel;
                 ocDashboardStatus(n, '<%:Switch Failed%>', false);
@@ -52,6 +57,7 @@
     };
 
     window.delete_dashboard = function(btn, n) {
+        if (!ApiCredentialManager.isValid()) return false;
         ocConfirm({
             title: n,
             body: '<%:Are you sure you want to delete this panel?%>',
@@ -64,6 +70,10 @@
             ocDashboardStatus(n, '', true);
             btn.disabled = true;
             XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "delete_dashboard")%>', { name: n }, function(x, status) {
+                if (ApiCredentialManager.isAuthFailure(x, status)) {
+                    btn.disabled = false;
+                    return;
+                }
                 if (!x || x.status != 200) {
                     btn.disabled = false;
                     return;
@@ -81,8 +91,13 @@
     };
 
     window.default_dashboard = function(btn, n) {
+        if (!ApiCredentialManager.isValid()) return false;
         btn.disabled = true;
         XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "default_dashboard")%>', { name: n }, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                btn.disabled = false;
+                return;
+            }
             if (!x || x.status != 200) {
                 btn.disabled = false;
                 return;

@@ -230,7 +230,7 @@ do
    stream_auto_select_paramount_plus=$(uci_get_config "stream_auto_select_paramount_plus" || echo 0)
    stream_auto_select_discovery_plus=$(uci_get_config "stream_auto_select_discovery_plus" || echo 0)
    stream_auto_select_bilibili=$(uci_get_config "stream_auto_select_bilibili" || echo 0)
-   stream_auto_select_google_not_cn=$(uci_get_config "stream_auto_select_google_not_cn" || echo 0)
+   stream_auto_select_google_service=$(uci_get_config "stream_auto_select_google_service" || echo 0)
    stream_auto_select_openai=$(uci_get_config "stream_auto_select_openai" || echo 0)
    stream_auto_select_claude=$(uci_get_config "stream_auto_select_claude" || echo 0)
    stream_auto_select_gemini=$(uci_get_config "stream_auto_select_gemini" || echo 0)
@@ -509,9 +509,9 @@ fi
                LOG_INFO "【Disney Plus】Start Auto Select Unlock Proxy..."
                /usr/share/openclash/openclash_streaming_unlock.lua "Disney Plus" >> $LOG_FILE
             fi
-            if [ "$stream_auto_select_google_not_cn" -eq 1 ]; then
-               LOG_INFO "【Google Not CN】Start Auto Select Unlock Proxy..."
-               /usr/share/openclash/openclash_streaming_unlock.lua "Google" >> $LOG_FILE
+            if [ "$stream_auto_select_google_service" -eq 1 ]; then
+               LOG_INFO "【Google Service】Start Auto Select Unlock Proxy..."
+               /usr/share/openclash/openclash_streaming_unlock.lua "Google Service" >> $LOG_FILE
             fi
             if [ "$stream_auto_select_ytb" -eq 1 ]; then
                LOG_INFO "【YouTube Premium】Start Auto Select Unlock Proxy..."

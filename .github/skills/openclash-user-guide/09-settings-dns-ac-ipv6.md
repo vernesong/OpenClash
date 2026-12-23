@@ -72,7 +72,7 @@
 | Paramount Plus | `stream_auto_select_paramount_plus` | 0 |
 | Discovery Plus | `stream_auto_select_discovery_plus` | 0 |
 | Bilibili | `stream_auto_select_bilibili` | 0 |
-| Google Not CN | `stream_auto_select_google_not_cn` | 0 |
+| Google Service | `stream_auto_select_google_service` | 0 |
 | OpenAI | `stream_auto_select_openai` | 0 |
 | Claude | `stream_auto_select_claude` | 0 |
 | Gemini | `stream_auto_select_gemini` | 0 |

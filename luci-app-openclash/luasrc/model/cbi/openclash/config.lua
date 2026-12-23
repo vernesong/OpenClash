@@ -484,4 +484,10 @@ end
 m:append(Template("openclash/config_merge_editor"))
 m:append(Template("openclash/config_upload"))
 
+local render_children = ful.render_children
+ful.render_children = function(self, ...)
+	fs.render_page_head()
+	render_children(self, ...)
+end
+
 return ful , form , p , m

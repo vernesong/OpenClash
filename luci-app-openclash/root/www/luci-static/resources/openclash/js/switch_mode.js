@@ -16,6 +16,7 @@
 
 	function switch_modes(btn)
 	{
+		if (!ApiCredentialManager.isValid()) return false;
 		ocConfirm({
 			body: '<%:Switching the DNS mode requires a plugin restart to take effect. Continue?%>',
 			buttons: [
@@ -26,6 +27,10 @@
 			if (choice !== 'ok') return;
 			btn.disabled = true;
 			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "switch_mode")%>', null, function(x, status) {
+				if (ApiCredentialManager.isAuthFailure(x, status)) {
+					btn.disabled = false;
+					return;
+				}
 				if ( x && x.status == 200 ) {
 					var msg = ( status.switch_mode == "redir-host" )
 						? '<%:Page has been switched to Fake-IP mode!%>'

@@ -2658,8 +2658,8 @@ msgstr "Aleatorio"
 msgid "You have seted the authentication of SOCKS5/HTTP(S) proxy with"
 msgstr "Has configurado autenticación para el proxy SOCKS5/HTTP(S) con"
 
-msgid "Google Not CN"
-msgstr "Google no China"
+msgid "Google Service"
+msgstr "Servicio de Google"
 
 msgid "In Fake-ip Mode, Even If This Option is Turned Off, Domain Type Connections Still Pass Through The Core For The Availability"
 msgstr "En modo Fake-IP, incluso desactivado, algunas conexiones de dominio seguirán pasando por el núcleo."

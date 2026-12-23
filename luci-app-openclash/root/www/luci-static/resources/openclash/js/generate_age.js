@@ -36,6 +36,7 @@
   }
 
   btn.onclick = function() {
+    if (!ApiCredentialManager.isValid()) return false;
     var algo = (algoSelect && algoSelect.value) ? algoSelect.value : 'keygen';
     setStatus(btnStatus, '', true);
     btn.disabled = true;
@@ -44,6 +45,7 @@
     XHR.get("<%=luci.dispatcher.build_url('admin','services','openclash','generate_age_key')%>", { algo: algo }, function(xhr, data) {
       btn.disabled = false;
       btn.value = old;
+      if (ApiCredentialManager.isAuthFailure(xhr, data)) return;
       if (xhr && xhr.status == 200 && data && data.status === 'success') {
         if (age_secret) age_secret.value = data.secret || '';
         if (age_public) age_public.value = data.public || '';
@@ -56,6 +58,7 @@
   };
 
   pbtn.onclick = function() {
+    if (!ApiCredentialManager.isValid()) return false;
     var secret = age_secret.value.trim();
     setStatus(pbtnStatus, '', true);
     if (!secret) {
@@ -68,6 +71,7 @@
     XHR.get("<%=luci.dispatcher.build_url('admin','services','openclash','cal_age_public_key')%>", { secret: secret }, function(xhr, data) {
       pbtn.disabled = false;
       pbtn.value = old;
+      if (ApiCredentialManager.isAuthFailure(xhr, data)) return;
       if (xhr && xhr.status == 200 && data && data.status === 'success') {
         if (age_public) age_public.value = data.public || '';
         setStatus(pbtnStatus, '<%:Calculated successfully%>', true);

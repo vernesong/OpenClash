@@ -885,7 +885,9 @@ var Guide = {
     ],
 
     get: function (url, params, cb, silent) {
+        if (!ApiCredentialManager.isValid()) return;
         XHR.get(url, params, function (x, data) {
+            if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (!silent && (!x || x.status != 200)) {
                 console.warn('Guide request failed: ' + url);
             }

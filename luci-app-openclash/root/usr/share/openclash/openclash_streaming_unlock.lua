@@ -188,7 +188,7 @@ local streams = {
 	["Paramount Plus"] = { group_key = "stream_auto_select_group_key_paramount_plus", group_default = "paramount", region_key = "stream_auto_select_region_key_paramount_plus", node_key = "stream_auto_select_node_key_paramount_plus", site = "https://www.paramountplus.com/", host = "www%.paramountplus%.com" },
 	["Discovery Plus"] = { group_key = "stream_auto_select_group_key_discovery_plus", group_default = "discovery", region_key = "stream_auto_select_region_key_discovery_plus", node_key = "stream_auto_select_node_key_discovery_plus", site = "https://www.discoveryplus.com/", host = "www%.discoveryplus%.com" },
 	["Bilibili"] = { group_key = "stream_auto_select_group_key_bilibili", group_default = "bilibili", region_key = "stream_auto_select_region_key_bilibili", node_key = "stream_auto_select_node_key_bilibili", site = "https://www.bilibili.com/", host = "www%.bilibili%.com" },
-	["Google"] = { group_key = "stream_auto_select_group_key_google_not_cn", group_default = "google|谷歌", node_key = "stream_auto_select_node_key_google_not_cn", site = "https://timeline.google.com", host = "timeline%.google%.com" },
+	["Google Service"] = { group_key = "stream_auto_select_group_key_google_service", group_default = "google|谷歌", region_key = "stream_auto_select_region_key_google_service", node_key = "stream_auto_select_node_key_google_service", site = "https://www.google.com/preferences", host = "www%.google%.com" },
 	["OpenAI"] = { group_key = "stream_auto_select_group_key_openai", group_default = "OpenAI|ChatGPT", region_key = "stream_auto_select_region_key_openai", node_key = "stream_auto_select_node_key_openai", site = "https://chatgpt.com/", host = "chatgpt%.com" },
 	["Claude"] = { group_key = "stream_auto_select_group_key_claude", group_default = "Claude", region_key = "stream_auto_select_region_key_claude", node_key = "stream_auto_select_node_key_claude", site = "https://claude.ai/", host = "claude%.ai" },
 	["Gemini"] = { group_key = "stream_auto_select_group_key_gemini", group_default = "Gemini", region_key = "stream_auto_select_region_key_gemini", node_key = "stream_auto_select_node_key_gemini", site = "https://gemini.google.com/", host = "gemini%.google%.com" },
@@ -196,6 +196,59 @@ local streams = {
 	["Spotify"] = { group_key = "stream_auto_select_group_key_spotify", group_default = "spotify", region_key = "stream_auto_select_region_key_spotify", node_key = "stream_auto_select_node_key_spotify", site = "https://www.spotify.com", host = "www%.spotify%.com" },
 	["Steam"] = { group_key = "stream_auto_select_group_key_steam", group_default = "steam", region_key = "stream_auto_select_region_key_steam", node_key = "stream_auto_select_node_key_steam", site = "https://store.steampowered.com/app/761830", host = "store%.steampowered%.com" },
 }
+
+-- ISO 3166-1 alpha-3 -> alpha-2 map for probes that report country codes in alpha-3
+-- (Google's gbar region tuple). normalize_region() is the single entry point; XKK and
+-- XKX are aliases for Kosovo's user-assigned XK.
+local region_alpha2 = {
+	ABW = "AW", AFG = "AF", AGO = "AO", AIA = "AI", ALA = "AX", ALB = "AL",
+	AND = "AD", ARE = "AE", ARG = "AR", ARM = "AM", ASM = "AS", ATA = "AQ",
+	ATF = "TF", ATG = "AG", AUS = "AU", AUT = "AT", AZE = "AZ", BDI = "BI",
+	BEL = "BE", BEN = "BJ", BES = "BQ", BFA = "BF", BGD = "BD", BGR = "BG",
+	BHR = "BH", BHS = "BS", BIH = "BA", BLM = "BL", BLR = "BY", BLZ = "BZ",
+	BMU = "BM", BOL = "BO", BRA = "BR", BRB = "BB", BRN = "BN", BTN = "BT",
+	BVT = "BV", BWA = "BW", CAF = "CF", CAN = "CA", CCK = "CC", CHE = "CH",
+	CHL = "CL", CHN = "CN", CIV = "CI", CMR = "CM", COD = "CD", COG = "CG",
+	COK = "CK", COL = "CO", COM = "KM", CPV = "CV", CRI = "CR", CUB = "CU",
+	CUW = "CW", CXR = "CX", CYM = "KY", CYP = "CY", CZE = "CZ", DEU = "DE",
+	DJI = "DJ", DMA = "DM", DNK = "DK", DOM = "DO", DZA = "DZ", ECU = "EC",
+	EGY = "EG", ERI = "ER", ESH = "EH", ESP = "ES", EST = "EE", ETH = "ET",
+	FIN = "FI", FJI = "FJ", FLK = "FK", FRA = "FR", FRO = "FO", FSM = "FM",
+	GAB = "GA", GBR = "GB", GEO = "GE", GGY = "GG", GHA = "GH", GIB = "GI",
+	GIN = "GN", GLP = "GP", GMB = "GM", GNB = "GW", GNQ = "GQ", GRC = "GR",
+	GRD = "GD", GRL = "GL", GTM = "GT", GUF = "GF", GUM = "GU", GUY = "GY",
+	HKG = "HK", HMD = "HM", HND = "HN", HRV = "HR", HTI = "HT", HUN = "HU",
+	IDN = "ID", IMN = "IM", IND = "IN", IOT = "IO", IRL = "IE", IRN = "IR",
+	IRQ = "IQ", ISL = "IS", ISR = "IL", ITA = "IT", JAM = "JM", JEY = "JE",
+	JOR = "JO", JPN = "JP", KAZ = "KZ", KEN = "KE", KGZ = "KG", KHM = "KH",
+	KIR = "KI", KNA = "KN", KOR = "KR", KWT = "KW", LAO = "LA", LBN = "LB",
+	LBR = "LR", LBY = "LY", LCA = "LC", LIE = "LI", LKA = "LK", LSO = "LS",
+	LTU = "LT", LUX = "LU", LVA = "LV", MAC = "MO", MAF = "MF", MAR = "MA",
+	MCO = "MC", MDA = "MD", MDG = "MG", MDV = "MV", MEX = "MX", MHL = "MH",
+	MKD = "MK", MLI = "ML", MLT = "MT", MMR = "MM", MNE = "ME", MNG = "MN",
+	MNP = "MP", MOZ = "MZ", MRT = "MR", MSR = "MS", MTQ = "MQ", MUS = "MU",
+	MWI = "MW", MYS = "MY", MYT = "YT", NAM = "NA", NCL = "NC", NER = "NE",
+	NFK = "NF", NGA = "NG", NIC = "NI", NIU = "NU", NLD = "NL", NOR = "NO",
+	NPL = "NP", NRU = "NR", NZL = "NZ", OMN = "OM", PAK = "PK", PAN = "PA",
+	PCN = "PN", PER = "PE", PHL = "PH", PLW = "PW", PNG = "PG", POL = "PL",
+	PRI = "PR", PRK = "KP", PRT = "PT", PRY = "PY", PSE = "PS", PYF = "PF",
+	QAT = "QA", REU = "RE", ROU = "RO", RUS = "RU", RWA = "RW", SAU = "SA",
+	SDN = "SD", SEN = "SN", SGP = "SG", SGS = "GS", SHN = "SH", SJM = "SJ",
+	SLB = "SB", SLE = "SL", SLV = "SV", SMR = "SM", SOM = "SO", SPM = "PM",
+	SRB = "RS", SSD = "SS", STP = "ST", SUR = "SR", SVK = "SK", SVN = "SI",
+	SWE = "SE", SWZ = "SZ", SXM = "SX", SYC = "SC", SYR = "SY", TCA = "TC",
+	TCD = "TD", TGO = "TG", THA = "TH", TJK = "TJ", TKL = "TK", TKM = "TM",
+	TLS = "TL", TON = "TO", TTO = "TT", TUN = "TN", TUR = "TR", TUV = "TV",
+	TWN = "TW", TZA = "TZ", UGA = "UG", UKR = "UA", UMI = "UM", URY = "UY",
+	USA = "US", UZB = "UZ", VAT = "VA", VCT = "VC", VEN = "VE", VGB = "VG",
+	VIR = "VI", VNM = "VN", VUT = "VU", WLF = "WF", WSM = "WS", XKK = "XK",
+	XKX = "XK", YEM = "YE", ZAF = "ZA", ZMB = "ZM", ZWE = "ZW",
+}
+
+local function normalize_region(region)
+	region = string.upper(region or "")
+	return region_alpha2[region] or region
+end
 
 local function stream_config(field)
 	local stream = streams[type]
@@ -350,7 +403,7 @@ local function get_cache_value(key, stream_type)
 end
 
 local function get_old_region(stream_type)
-	return get_cache_value("old_region", stream_type)
+	return normalize_region(get_cache_value("old_region", stream_type))
 end
 
 local function get_old_regex(stream_type)
@@ -557,7 +610,7 @@ local function table_rand(t, d)
 	while #t ~= 0 do
 		local n = math.random(0, #t)
 		if t[n] ~= nil then
-			if type == "YouTube Premium" and get_old_region("Google") == t[n] then
+			if type == "YouTube Premium" and get_cache_value("old_node", "Google Service") == t[n] then
 				table.insert(tab, 1, t[n])
 			elseif d ~= nil and is_group(d) and d == t[n] then
 				table.insert(tab, 1, t[n])
@@ -629,7 +682,7 @@ local function table_sort_by_urltest(t, d)
 	end)
 
 	for _, value in ipairs(tab) do
-		if type == "YouTube Premium" and get_old_region("Google") == value[1] then
+		if type == "YouTube Premium" and get_cache_value("old_node", "Google Service") == value[1] then
 			table.insert(result, 1, value[1])
 		elseif d ~= nil and is_group(d) and d == value[1] then
 			table.insert(result, 1, value[1])
@@ -645,7 +698,7 @@ local function table_sort_by_cache(t)
 	local tab_b = {}
 	local old_region = get_old_region()
 	for n = 1, #(t) do
-		if unlock_cache_info and unlock_cache_info[type] and unlock_cache_info[type][t[n]] and unlock_cache_info[type][t[n]] == old_region then
+		if unlock_cache_info and unlock_cache_info[type] and unlock_cache_info[type][t[n]] and normalize_region(unlock_cache_info[type][t[n]]) == old_region then
 			table.insert(tab, t[n])
 		else
 			table.insert(tab_b, t[n])
@@ -696,6 +749,7 @@ local function close_connections()
 end
 
 local function finish_region_test(region, regex, old_region, old_regex)
+	region = normalize_region(region)
 	if not datamatch(region, regex) then
 		status = 3
 	elseif old_regex ~= regex and not all_test then
@@ -714,7 +768,7 @@ end
 -- The service probes are defined at the end of the file, the entries below resolve them at call time
 local netflix_unlock_test, disney_unlock_test, hbo_max_unlock_test, ytb_unlock_test,
 	tvb_anywhere_unlock_test, prime_video_unlock_test, dazn_unlock_test, paramount_plus_unlock_test,
-	discovery_plus_unlock_test, bilibili_unlock_test, google_not_cn_test, openai_unlock_test,
+	discovery_plus_unlock_test, bilibili_unlock_test, google_service_unlock_test, openai_unlock_test,
 	claude_unlock_test, gemini_unlock_test, bahamut_unlock_test, spotify_unlock_test,
 	steam_unlock_test
 
@@ -729,7 +783,7 @@ local unlock_tests = {
 	["Paramount Plus"] = function(tested) return paramount_plus_unlock_test(tested) end,
 	["Discovery Plus"] = function(tested) return discovery_plus_unlock_test(tested) end,
 	["Bilibili"] = function(tested) return bilibili_unlock_test(tested) end,
-	["Google"] = function(tested) return google_not_cn_test(tested) end,
+	["Google Service"] = function(tested) return google_service_unlock_test(tested) end,
 	["OpenAI"] = function(tested) return openai_unlock_test(tested) end,
 	["Claude"] = function(tested) return claude_unlock_test(tested) end,
 	["Gemini"] = function(tested) return gemini_unlock_test(tested) end,
@@ -743,7 +797,7 @@ local function proxy_unlock_test(tested)
 	if not unlock_test then
 		return ""
 	end
-	return unlock_test(tested)
+	return normalize_region(unlock_test(tested))
 end
 
 local function get_sniffed_chains(host)
@@ -914,8 +968,8 @@ local function test_matched_group(value, job)
 				write_cache(type, "old_region", region)
 			end
 		end
-		if status == 2 and type == "Google" then
-			write_cache(type, "old_region", ctx.now)
+		if status == 2 and type == "Google Service" then
+			write_cache(type, "old_node", ctx.now)
 		end
 		return true
 	elseif status == 3 then
@@ -1366,7 +1420,7 @@ local function trace_region(data)
 	if not loc then
 		return nil
 	end
-	return string.upper(string.sub(loc, 5, -1))
+	return normalize_region(string.sub(loc, 5, -1))
 end
 
 local function fetch_trace_region(url)
@@ -1401,9 +1455,9 @@ function netflix_unlock_test()
 	if info then
 		if info.http_code == 200 then
 			status = 2
-			string.gsub(info.url_effective, '[^/]+', function(w) table.insert(result, w) end)
-			if string.match(result[3], "^%a+") then
-				region = string.upper(string.match(result[3], "^%a+"))
+			string.gsub(info.url_effective or "", '[^/]+', function(w) table.insert(result, w) end)
+			if result[3] and string.match(result[3], "^%a+") then
+				region = normalize_region(string.match(result[3], "^%a+"))
 				if region == "TITLE" then
 					region = "US"
 				end
@@ -1456,43 +1510,14 @@ function disney_unlock_test()
 		data = JSON.parse(data)
 		if data then
 			status = 1
-		end
-	end
-	if data and data.extensions and data.extensions.sdk and data.extensions.sdk.session and data.extensions.sdk.session.location and data.extensions.sdk.session.location.countryCode then
-		region = data.extensions.sdk.session.location.countryCode
-		local inSupportedLocation = data.extensions.sdk.session.inSupportedLocation or ""
-		if region == "JP" then
-			status = 2
-			if not datamatch(region, regex) then
-				status = 3
-			elseif old_regex ~= regex and not all_test then
-				status = 2
-			elseif old_region ~= "" and not datamatch(region, old_region) and not all_test then
-				status = 4
+			local session = data.extensions and data.extensions.sdk and data.extensions.sdk.session
+			if session and session.location and session.location.countryCode then
+				region = normalize_region(session.location.countryCode)
+				if region ~= "" and (region == "JP" or session.inSupportedLocation) then
+					status = 2
+					finish_region_test(region, regex, old_region, old_regex)
+				end
 			end
-			if status == 2 and not all_test and region ~= "" and region ~= old_region then
-				write_cache(type, "old_region", region)
-			end
-			if status == 2 and not all_test and regex ~= old_regex then
-				write_cache(type, "old_regex", regex)
-			end
-			return region
-		end
-
-		if region ~= "" and inSupportedLocation then
-			status = 2
-			if not datamatch(region, regex) then
-				status = 3
-			elseif old_region ~= "" and not datamatch(region, old_region) and not all_test then
-				status = 4
-			end
-			if status == 2 and not all_test and region ~= old_region then
-				write_cache(type, "old_region", region)
-			end
-			if status == 2 and not all_test and regex ~= old_regex then
-				write_cache(type, "old_regex", regex)
-			end
-			return region
 		end
 	end
 	return region
@@ -1509,7 +1534,7 @@ function hbo_max_unlock_test()
 		status = 1
 		local country = string.match(headers, "[Cc]ountry[Cc]ode=(%a%a)")
 		if country then
-			region = string.upper(country)
+			region = normalize_region(country)
 			status = 2
 			finish_region_test(region, regex, old_region, old_regex)
 		end
@@ -1521,25 +1546,23 @@ function ytb_unlock_test()
 	status = 0
 	local url = "https://m.youtube.com/premium"
 	local region = ""
-	local data, he_data
 	local regex, old_region, old_regex = probe_context()
-	data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -w '_TAG_%%{http_code}_TAG_' -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' -b 'YSC=BiCUU3-5Gdk; CONSENT=YES+cb.20220301-11-p0.en+FX+700; GPS=1; VISITOR_INFO1_LIVE=4VwPMkB7W5A; PREF=tz=Asia.Shanghai; _gcl_au=1.1.1809531354.1646633279' %s", UA, url))
+	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -w '_TAG_%%{http_code}_TAG_' -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' -b 'YSC=BiCUU3-5Gdk; CONSENT=YES+cb.20220301-11-p0.en+FX+700; GPS=1; VISITOR_INFO1_LIVE=4VwPMkB7W5A; PREF=tz=Asia.Shanghai; _gcl_au=1.1.1809531354.1646633279' %s", UA, url))
 	if response_code(data) == 200 then
 		status = 1
-		if string.find(data,"www%.google%.cn") or string.find(data, "is not available in your country") then
+		if string.find(data, "www%.google%.cn") or string.find(data, "is not available in your country") then
 			return region
-	  	end
-		if string.match(data, "\"GL\":\"%a+\"") then
-	  		region = string.sub(string.match(data, "\"GL\":\"%a+\""), 7, -2)
+		end
+		local gl = string.match(data, '"GL":"(%a+)"')
+		if not gl then
+			local head = SYS.exec(string.format("curl -sIL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' %s", UA, url))
+			gl = head and string.match(head, "gl=(%a+)")
+		end
+		if gl then
 			status = 2
+			region = normalize_region(gl)
 		else
-			he_data = SYS.exec(string.format("curl -sIL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' %s", UA, url))
-			if string.match(he_data, "gl=%a+") then
-				region = string.sub(string.match(he_data, "gl=%a+"), 4, -1)
-				status = 2
-			else
-				region = "US"
-			end
+			region = "US"
 		end
 		finish_region_test(region, regex, old_region, old_regex)
 	end
@@ -1558,8 +1581,8 @@ function tvb_anywhere_unlock_test()
 		if data and data.allow_in_this_country then
 			status = 2
 			if data.country then
-	  			region = string.upper(data.country)
-	  		end
+				region = normalize_region(data.country)
+			end
 			if region ~= "" then
 				finish_region_test(region, regex, old_region, old_regex)
 			end
@@ -1576,8 +1599,9 @@ function prime_video_unlock_test()
 	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -w '_TAG_%%{http_code}_TAG_' -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' %s", UA, url))
 	if response_code(data) == 200 then
 		status = 1
-		if string.match(data, "\"currentTerritory\":\"%a+\"") then
-			region = string.sub(string.match(data, "\"currentTerritory\":\"%a+\""), 21, -2)
+		local territory = string.match(data, '"currentTerritory":"(%a+)"')
+		if territory then
+			region = normalize_region(territory)
 			status = 2
 			finish_region_test(region, regex, old_region, old_regex)
 		end
@@ -1597,8 +1621,8 @@ function dazn_unlock_test()
 		if data and data.Region and data.Region.isAllowed then
 			status = 2
 			if data.Region.GeolocatedCountry then
-	  			region = string.upper(data.Region.GeolocatedCountry)
-	  		end
+				region = normalize_region(data.Region.GeolocatedCountry)
+			end
 			if region ~= "" then
 				finish_region_test(region, regex, old_region, old_regex)
 			end
@@ -1615,19 +1639,13 @@ function paramount_plus_unlock_test()
 	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -w '_TAG_%%{http_code}_TAG_%%{url_effective}_TAGS_' -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' %s", UA, url))
 	if response_code(data) == 200 then
 		status = 1
-		if string.match(data, "_TAG_[^\n]+_TAGS_") then
-			if not string.find(string.match(data, "_TAG_[^\n]+_TAGS_"), "intl") then
-				status = 2
-				local edition = string.match(data, "\"siteEdition\":\"%a+|%a+\"")
-				local region_start = 19
-				if not edition then
-					edition = string.match(data, "property: '%a+'")
-					region_start = 12
-				end
-				if edition then
-					region = string.upper(string.sub(edition, region_start, -2))
-					finish_region_test(region, regex, old_region, old_regex)
-				end
+		local trailer = string.match(data, "_TAG_[^\n]+_TAGS_")
+		if trailer and not string.find(trailer, "intl") then
+			status = 2
+			local edition = string.match(data, '"siteEdition":"(%a%a)"') or string.match(data, '"region":"(%u%u)"') or string.match(data, "property: '(%a+)'")
+			if edition then
+				region = normalize_region(edition)
+				finish_region_test(region, regex, old_region, old_regex)
 			end
 		end
 	end
@@ -1651,7 +1669,7 @@ function discovery_plus_unlock_test()
 		if body and body.data and body.data.attributes and (body.data.attributes.currentLocationSovereignTerritory or body.data.attributes.currentLocationTerritory) then
 			region = body.data.attributes.currentLocationTerritory or body.data.attributes.currentLocationSovereignTerritory
 			if region ~= "" then
-				region = string.upper(region)
+				region = normalize_region(region)
 				status = 2
 				finish_region_test(region, regex, old_region, old_regex)
 	  		end
@@ -1665,9 +1683,10 @@ function bilibili_unlock_test()
 	local randsession = SYS.exec("cat /dev/urandom 2>/dev/null | head -n 32 | md5sum | head -c 32")
 	local region = ""
 	local data, url
-	local regex = get_region_regex() or "CN"
-	local old_region = get_old_region()
-	local old_regex = get_old_regex()
+	local regex, old_region, old_regex = probe_context()
+	if regex == "" then
+		regex = "CN"
+	end
 	if regex == "HK/MO/TW" then
 		url = string.format("https://api.bilibili.com/pgc/player/web/playurl?avid=18281381&cid=29892777&qn=0&type=&otype=json&ep_id=183799&fourk=1&fnver=0&fnval=16&session=%s&module=bangumi", randsession)
 		region = "HK/MO/TW"
@@ -1682,51 +1701,42 @@ function bilibili_unlock_test()
 	if response_code(data) == 200 then
 		data = JSON.parse(data)
 		status = 1
-		if data and data.code and data.code == 0 then
+		if data and data.code == 0 then
 			status = 2
-			if old_region ~= "" and region ~= old_region and not all_test then
-				status = 4
-			end
-			if status == 2 and not all_test and region ~= old_region then
-				write_cache(type, "old_region", region)
-			end
-			if status == 2 and not all_test and regex ~= old_regex then
-				write_cache(type, "old_regex", regex)
-			end
+			region = normalize_region(region)
+			finish_region_test(region, regex, old_region, old_regex)
 		end
 	end
 	return region
 end
 
-function google_not_cn_test(tested)
+-- google_service_unlock_test: Google is unlocked unless its region is CN. www.google.com/preferences
+-- carries the same gbar alpha-3 region tuple as Gemini in ~170 KB, replacing the old
+-- timeline.google.com + play.google.com pair (~4 MB) that returned only a country name.
+function google_service_unlock_test(tested)
 	status = 0
-	local url = "https://timeline.google.com"
+	local url = "https://www.google.com/preferences"
+	local regex, old_region, old_regex = probe_context()
 	local region = ""
-	local httpcode = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -o /dev/null -w %%{http_code} -H 'Accept-Language: en' -H 'Content-Type: application/json' -H 'User-Agent: %s' '%s'", UA, url))
-	if httpcode then
-		if tonumber(httpcode) == 200 then
-			status = 2
-			region = "NOT CN"
-			local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 8 --speed-time 5 --speed-limit 1 --max-filesize 3145728 --retry 2 -H 'Accept-Language: en' -H 'User-Agent: %s' 'https://play.google.com/'", UA))
-			local loc = data and string.match(data, '<div class="yVZQTb">([^<(]+)')
-			if loc then
-				loc = string.match(loc, "^%s*(.-)%s*$")
-				if loc ~= "" then
-					region = loc
-				end
-			end
-			local lc = string.lower(region)
-			if lc == "china" or lc == "cn" then
-				region = "CN"
-				status = 1
-			end
-			if status == 2 and not all_test and tested then
-				write_cache(type, "old_region", tested)
-			end
-		else
-			region = "CN"
-			status = 1
-		end
+	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 8 --speed-time 5 --speed-limit 1 --max-filesize 3145728 --retry 2 -H 'Accept-Language: en' -H 'User-Agent: %s' '%s'", UA, url))
+	if not data or data == "" or string.sub(data, 1, 4) == "curl" then
+		status = 1
+		region = "CN"
+		return region
+	end
+	local cc = string.match(data, ',2,1,200,"([A-Z][A-Z][A-Z])"')
+	if not cc then
+		return region
+	end
+	region = normalize_region(cc)
+	if region == "CN" then
+		status = 1
+		return region
+	end
+	status = 2
+	finish_region_test(region, regex, old_region, old_regex)
+	if status == 2 and not all_test and tested then
+		write_cache(type, "old_node", tested)
 	end
 	return region
 end
@@ -1740,7 +1750,7 @@ function openai_unlock_test()
 	local region = ""
 	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -H 'authority: api.openai.com' -H 'accept: */*' -H 'accept-language: en-US,en;q=0.9' -H 'authorization: Bearer null' -H 'content-type: application/json' -H 'origin: https://platform.openai.com' -H 'referer: https://platform.openai.com/' -H 'sec-ch-ua: %s' -H 'sec-ch-ua-mobile: ?0' -H 'sec-ch-ua-platform: \"Windows\"' -H 'sec-fetch-dest: empty' -H 'sec-fetch-mode: cors' -H 'sec-fetch-site: same-site' -H 'User-Agent: %s' '%s'", UA_SEC_CH_UA, UA, url))
 	local datas = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -H 'authority: ios.chat.openai.com' -H 'accept: */*;q=0.8,application/signed-exchange;v=b3;q=0.7' -H 'accept-language: en-US,en;q=0.9' -H 'sec-ch-ua: %s' -H 'sec-ch-ua-mobile: ?0' -H 'sec-ch-ua-platform: \"Windows\"' -H 'sec-fetch-dest: document' -H 'sec-fetch-mode: navigate' -H 'sec-fetch-site: none' -H 'sec-fetch-user: ?1' -H 'upgrade-insecure-requests: 1' -H 'User-Agent: %s' '%s'", UA_SEC_CH_UA, UA, url2))
-	if data and datas then
+	if data and datas and data ~= "" and datas ~= "" then
 		if string.find(data, "unsupported_country") or string.find(string.lower(datas), "vpn") then
 			status = 1
 		else
@@ -1803,7 +1813,7 @@ function gemini_unlock_test()
 	if flag == "false" or (flag ~= "true" and unsupported[cc]) then
 		status = 1
 	else
-		region = cc
+		region = normalize_region(cc)
 		status = 2
 		finish_region_test(region, regex, old_region, old_regex)
 	end
@@ -1823,12 +1833,12 @@ function bahamut_unlock_test()
 		if deviceid then
 			local token = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -b %s -H 'User-Agent: %s' %s", jar, UA, shell_quote("https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=37783&device=" .. deviceid)))
 			local home = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -b %s -H 'accept: */*;q=0.8,application/signed-exchange;v=b3;q=0.7' -H 'accept-language: zh-CN,zh;q=0.9' -H 'User-Agent: %s' 'https://ani.gamer.com.tw/'", jar, UA))
-			if token and home then
+			if token and home and token ~= "" and home ~= "" then
 				if string.find(token, "animeSn", 1, true) then
 					status = 2
 					local geo = string.match(home, 'data%-geo="([^"]+)"')
 					if geo then
-						region = string.upper(geo)
+						region = normalize_region(geo)
 						finish_region_test(region, regex, old_region, old_regex)
 					end
 				else
@@ -1857,7 +1867,7 @@ function spotify_unlock_test()
 		elseif code == "311" then
 			status = 2
 			if info.country and info.country ~= "" then
-				region = string.upper(info.country)
+				region = normalize_region(info.country)
 				finish_region_test(region, regex, old_region, old_regex)
 			end
 		end
@@ -1871,10 +1881,9 @@ function steam_unlock_test()
 	local regex, old_region, old_regex = probe_context()
 	local region = ""
 	local data = SYS.exec(string.format("curl -sL --connect-timeout 5 -m 5 --speed-time 5 --speed-limit 1 --retry 2 -H 'User-Agent: %s' '%s'", UA, url))
-	local currency = data and (string.match(data, '"priceCurrency" content="(%u%u%u)"') or string.match(data, '"priceCurrency"%s*:%s*"(%u%u%u)"'))
-	if currency then
+	region = normalize_region(data and string.match(data, '"countrycode":"(%a%a)"') or "")
+	if region ~= "" then
 		status = 2
-		region = currency
 		finish_region_test(region, regex, old_region, old_regex)
 	end
 	return region

@@ -5,6 +5,7 @@
 #   ruby openclash_sub_overwrite.rb check <source_file>
 #   ruby openclash_sub_overwrite.rb normalize <module_file>
 # Exit codes: 0 valid (check prints config|module), 3 no usable fields (extract), 4 invalid content, 5 mixed/multiple module contents.
+require 'digest'
 
 CONFIG_KEYS = %w[
     port socks-port redir-port tproxy-port mixed-port allow-lan bind-address mode log-level
@@ -21,6 +22,11 @@ MIHOMO_RULE_TYPES = %w[
     PROCESS-NAME-WILDCARD PROCESS-PATH-WILDCARD NETWORK UID IN-TYPE IN-USER IN-NAME
     REMATCH-NAME SUB-RULE AND OR NOT MATCH
 ].freeze
+# Stash overrides are Clash-based YAML and may carry rule-providers, so RULE-SET is valid there.
+STASH_RULE_TYPES = (MIHOMO_RULE_TYPES + %w[RULE-SET]).freeze
+# Mihomo always defines these policies, so converted module rules can target them without
+# knowing the destination profile; rules pointing at profile-specific groups are dropped.
+MIHOMO_BUILTIN_POLICIES = %w[DIRECT REJECT REJECT-DROP PASS COMPATIBLE GLOBAL].freeze
 
 MIHOMO_MODULE_KEYS = %w[
     port socks-port redir-port tproxy-port mixed-port allow-lan bind-address mode log-level
@@ -246,7 +252,25 @@ def strip_inline_comment(text)
     text.sub(/\s+(?:\/\/|#|;).*\z/, '').strip
 end
 
-def convert_rule(line)
+# Literal keys that start with "+" or end with an operator would be read as [YAML] merge
+# operators by the config merger (for example the mihomo nameserver-policy pattern
+# +.cloud-nodes.com or the array prepend "+rules"). The merger accepts <key> to escape such
+# names; keep the operator outside the brackets so the literal key reaches mihomo unchanged.
+def module_key(key, op = nil)
+    key = key.to_s
+    escaped = key.start_with?('+', '<') || key.match?(/[+!*\-]\z/) ? "<#{key}>" : key
+    case op
+    when :prepend then "+#{escaped}"
+    when :append then "#{escaped}+"
+    when :replace then "#{escaped}!"
+    else escaped
+    end
+end
+
+# Converts one rule line. Only policies Mihomo always defines survive: a module written for
+# another client may target proxy groups absent from the destination profile. Surge/Loon/
+# Shadowrocket RULE-SET lines with an inline http(s) ruleset become a classical text provider.
+def convert_rule(line, rule_types = MIHOMO_RULE_TYPES, rule_providers = nil)
     text = line.to_s.strip
     return nil if text.empty? || text.start_with?('#', ';', '//')
     text = strip_inline_comment(text)
@@ -256,15 +280,35 @@ def convert_rule(line)
     type = fields[0].upcase
     type = 'MATCH' if type == 'FINAL'
     type = 'DST-PORT' if type == 'DEST-PORT'
-    return nil unless MIHOMO_RULE_TYPES.include?(type)
+    if type == 'RULE-SET' && rule_providers
+        return nil if fields.length < 3
+        policy = fields[2].to_s.upcase
+        return nil unless MIHOMO_BUILTIN_POLICIES.include?(policy)
+        url = strip_quoted_token(fields[1].to_s)
+        return nil unless url.match?(%r{\Ahttps?://}i)
+        name = "oc_rs_#{Digest::SHA1.hexdigest(url)[0, 12]}"
+        rule_providers[name] ||= {
+            'type' => 'http',
+            'behavior' => 'classical',
+            'format' => 'text',
+            'url' => url,
+            'path' => "./ruleset/#{name}.list",
+            'interval' => 86400
+        }
+        params = fields[3..].to_a.map { |item| item.to_s.downcase }.select { |item| item == 'no-resolve' || item == 'src' }
+        return (['RULE-SET', name, policy] + params).join(',')
+    end
+    return nil unless rule_types.include?(type)
     if type == 'MATCH'
-        policy = fields[1].to_s
-        return nil if policy.empty?
+        policy = fields[1].to_s.upcase
+        return nil if policy.empty? || !MIHOMO_BUILTIN_POLICIES.include?(policy)
         return "MATCH,#{policy}"
     end
     return nil if fields[1].to_s.empty?
     fields << 'DIRECT' if fields.length == 2
-    return nil if fields[2].to_s.empty?
+    fields[2] = fields[2].to_s.upcase
+    return nil if fields[2].empty?
+    return nil unless MIHOMO_BUILTIN_POLICIES.include?(fields[2])
     ([type] + fields[1..]).join(',')
 end
 
@@ -411,6 +455,7 @@ def convert_ini_module(text)
     desc = ''
     section = nil
     rules = []
+    rule_providers = {}
     hosts = {}
     dns_servers = []
     ipv6 = nil
@@ -430,11 +475,11 @@ def convert_ini_module(text)
         next if stripped.empty? || stripped.start_with?('#', ';', '//')
         case section
         when 'rule'
-            rule = convert_rule(stripped)
+            rule = convert_rule(stripped, MIHOMO_RULE_TYPES, rule_providers)
             rules << rule if rule
         when 'host'
             pair = convert_host_line(stripped)
-            hosts[pair[0]] = pair[1] if pair
+            hosts[module_key(pair[0])] = pair[1] if pair
         when 'general'
             next unless stripped.include?('=')
             key, value = stripped.split('=', 2)
@@ -451,6 +496,7 @@ def convert_ini_module(text)
         end
     end
     body = {}
+    body['rule-providers'] = rule_providers unless rule_providers.empty?
     body['+rules'] = rules.uniq unless rules.empty?
     body['hosts'] = hosts unless hosts.empty?
     body['dns'] = { 'nameserver+' => dns_servers.uniq } unless dns_servers.empty?
@@ -488,7 +534,7 @@ rescue StandardError
     {}
 end
 
-def stash_transform(value, path, markers, ops_enabled = true)
+def stash_transform(value, path, markers, ops_enabled = true, keys_parsed = true)
     case value
     when Hash
         result = {}
@@ -500,26 +546,18 @@ def stash_transform(value, path, markers, ops_enabled = true)
             child_ops = false if op == :replace
             child_ops = false if op == :append && v.is_a?(Hash)
             child_ops = false if child_path.first == 'rule-providers' || child_path.first == 'sub-rules'
-            if key == 'rules' && v.is_a?(Array)
-                v = v.filter_map { |item| item.is_a?(String) ? convert_rule(item) : nil }.uniq
-            end
-            transformed = stash_transform(v, child_path, markers, child_ops)
-            if !ops_enabled
-                out_key = key
-            elsif op == :replace || transformed.nil?
-                out_key = "#{key}!"
-            elsif op == :append
-                out_key = "#{key}+"
-            elsif transformed.is_a?(Array)
-                out_key = "+#{key}"
-            else
-                out_key = key
-            end
+            out_op = nil
+            out_op = :replace if ops_enabled && (op == :replace || v.nil?)
+            out_op = :append if out_op.nil? && ops_enabled && op == :append
+            out_op = :prepend if out_op.nil? && ops_enabled && v.is_a?(Array)
+            child_parsed = keys_parsed && out_op.nil? && v.is_a?(Hash)
+            transformed = stash_transform(v, child_path, markers, child_ops, child_parsed)
+            out_key = keys_parsed ? module_key(key, out_op) : key
             result[out_key] = transformed
         end
         result
     when Array
-        value.map { |item| stash_transform(item, path, markers, ops_enabled) }
+        value.map { |item| stash_transform(item, path, markers, ops_enabled, false) }
     else
         value
     end
@@ -604,7 +642,7 @@ def filter_stash_sub_rules(value)
     result = {}
     value.each do |name, rules|
         next unless rules.is_a?(Array)
-        converted = rules.filter_map { |item| item.is_a?(String) ? convert_rule(item) : nil }.uniq
+        converted = rules.filter_map { |item| item.is_a?(String) ? convert_rule(item, STASH_RULE_TYPES) : nil }.uniq
         result[name.to_s] = converted unless converted.empty?
     end
     result.empty? ? nil : result
@@ -619,7 +657,7 @@ def filter_stash_body(data)
         case key
         when 'rules'
             next unless v.is_a?(Array)
-            rules = v.filter_map { |item| item.is_a?(String) ? convert_rule(item) : nil }.uniq
+            rules = v.filter_map { |item| item.is_a?(String) ? convert_rule(item, STASH_RULE_TYPES) : nil }.uniq
             body[key] = rules unless rules.empty?
         when 'hosts'
             hosts = filter_stash_hosts(v)
@@ -692,6 +730,9 @@ if command == 'normalize'
     begin
         text = read_text(path)
         exit 0 unless text
+        # Converted modules keep #!NAME/#!DESC above [YAML]; external_module? also matches
+        # those headers, so leave an existing [YAML] body untouched instead of re-converting.
+        exit 0 if text.each_line.any? { |line| line =~ /\A\s*\[YAML\]\s*\z/i }
         out = nil
         if external_module?(text)
             out = convert_ini_module(text)

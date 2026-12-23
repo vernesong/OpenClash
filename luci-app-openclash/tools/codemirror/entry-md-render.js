@@ -4,7 +4,7 @@
 // Build: node build.mjs (see build.mjs; the raw esbuild command skips the viewport patch)
 // ============================================================
 
-import { marked } from "marked"
+import { Marked } from "marked"
 import hljs from "highlight.js/lib/core"
 import yamlLang from "highlight.js/lib/languages/yaml"
 import bashLang from "highlight.js/lib/languages/bash"
@@ -50,16 +50,18 @@ function escapeHtml(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 }
 
-var ocMarkedReady = false;
+let ocMarkedRenderer = null;
 function ocEnsureMarked() {
-    if (ocMarkedReady) return;
-    ocMarkedReady = true;
+    if (ocMarkedRenderer) return ocMarkedRenderer;
     ocEnsureHljs();
-    marked.use({
+    ocMarkedRenderer = new Marked({
         breaks: true,
         gfm: true,
         silent: true,
         renderer: {
+            html: function(token) {
+                return escapeHtml(token && typeof token === 'object' ? (token.text || '') : String(token || ''))
+            },
             code: function(token) {
                 var lang = token.lang || ""
                 if (lang && hljs.getLanguage(lang)) {
@@ -70,13 +72,13 @@ function ocEnsureMarked() {
                 return '<pre><code><span class="code-content">' + escapeHtml(token.text) + '</span></code></pre>'
             }
         }
-    })
+    });
+    return ocMarkedRenderer;
 }
 
 function renderMarkdown(text) {
     if (!text) return ''
-    ocEnsureMarked();
-    try { return marked.parse(text) } catch(e) { return text }
+    try { return ocEnsureMarked().parse(text) } catch(e) { return escapeHtml(String(text)) }
 }
 
 function isWebURL(href) {
