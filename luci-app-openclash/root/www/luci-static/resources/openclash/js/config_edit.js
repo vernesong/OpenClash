@@ -2888,6 +2888,11 @@ var ConfigEditor = {
                     self.refreshAddWizard();
                     return;
                 }
+                if (ApiCredentialManager.isAuthError(data)) {
+                    bar.hide();
+                    self.refreshAddWizard();
+                    return;
+                }
                 if (!data || data.status !== 'success') {
                     failedUrl = url;
                     var failMessage = (data && data.message) ? data.message : '<%:Download failed%>';

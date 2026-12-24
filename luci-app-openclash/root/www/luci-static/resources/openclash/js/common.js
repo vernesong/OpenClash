@@ -2589,11 +2589,6 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         return false;
     },
 
-    isManagedProfile: function(name) {
-        name = String(name || '').replace(/\.ya?ml$/i, '');
-        return name === 'oixCloud' || name === 'oixCloud - smart';
-    },
-
     handle: function(status) {
         if (!this.isAuthError(status)) return false;
         this.fail(status.error || (status.result && typeof status.result === 'object' && status.result.msg) || '');
@@ -2938,12 +2933,13 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         var inspect = opts.ocInspect !== false;
         var priority = opts.ocPriority !== undefined ? opts.ocPriority : 2;
         var lane = opts.ocLane || 'normal';
+        var signal = nativeOptions.signal;
+        // an aborted request must reject like native fetch even when the gate is closed
+        if (signal && signal.aborted) return Promise.reject(ocAbortError());
         if (!this.isValid() && !allowInvalid) {
             return Promise.resolve(this.blockedFetchResponse());
         }
         if (typeof window.fetch !== 'function') return Promise.reject(new Error('Fetch API unavailable'));
-        var signal = nativeOptions.signal;
-        if (signal && signal.aborted) return Promise.reject(ocAbortError());
         return new Promise(function(resolve, reject) {
             var settled = false;
             var task = null;

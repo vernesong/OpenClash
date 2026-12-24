@@ -1064,8 +1064,20 @@ function sub_info_get()
 		end
 	)
 
-	if managed and fs.uci_get_config("config", "oix_token") and not is_start() then
-		local reply = fs.oix_current_config({token = fs.uci_get_config("config", "oix_token")})
+	local token = fs.uci_get_config("config", "oix_token")
+	if managed and (not token or token == "") then
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({
+			providers = {},
+			get_time = os.time(),
+			code = "auth",
+			error = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")
+		})
+		return
+	end
+
+	if managed and token and not is_start() then
+		local reply = fs.oix_current_config({token = token})
 		if reply and reply.code == "auth" then
 			HTTP.prepare_content("application/json")
 			HTTP.write_json({

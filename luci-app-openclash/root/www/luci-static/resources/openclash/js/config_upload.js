@@ -168,6 +168,10 @@ var SubscriptionUrlSetter = {
         });
         var newUrl = urlList.join('\n');
         var statusEl = document.getElementById('subscription-url-status');
+        if (!ApiCredentialManager.isValid()) {
+            if (statusEl) statusEl.textContent = ApiCredentialManager.message || '';
+            return;
+        }
 
         for (var i = 0; i < urlList.length; i++) {
             var result = UrlValidator.validateUrl(urlList[i], false);
@@ -178,18 +182,21 @@ var SubscriptionUrlSetter = {
             }
         }
 
-        XHR.get('<%=url("admin", "services", "openclash", "set_subinfo_url")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "set_subinfo_url")%>', {
             filename: this.filename,
             url: newUrl
         }, function(x, status) {
-            if (ApiCredentialManager.isAuthFailure(x, status)) return;
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, status)) {
+                if (statusEl) statusEl.textContent = ApiCredentialManager.message || '';
+                return;
+            }
             if (x && x.status == 200 && (status.info === "Success" || status.info === "Delete success")) {
                 SubscriptionUrlSetter.hide();
                 if (SubscriptionUrlSetter.onSuccess) setTimeout(SubscriptionUrlSetter.onSuccess, 0);
             } else if (statusEl) {
                 statusEl.textContent = '<%:Specify subscribe infos sources url failed:%> ' + ((status && status.info) || (x && ('HTTP ' + x.status)) || '<%:Unknown error%>');
             }
-        });
+        }, { ocPriority: 1 });
     },
 
     // strip any existing # markers before appending, or the chain grows on save
@@ -198,13 +205,13 @@ var SubscriptionUrlSetter = {
         if (!textarea) return;
 
         var urls = '';
-        if (urlresult.type && urlresult.type === "multiple") {
+        if (urlresult && urlresult.type && urlresult.type === "multiple") {
             for (var data in urlresult.providers) {
                 var provider = urlresult.providers[data] || {};
                 urls += ocBuildDedicatedLink(provider.url, provider.name, provider.ua) + '\n';
             }
         }
-        if (urlresult.type && urlresult.type === "single") {
+        if (urlresult && urlresult.type && urlresult.type === "single") {
             urls = urlresult.url ? ocBuildDedicatedLink(urlresult.url, '', urlresult.ua) : '';
         }
         textarea.value = urls;
@@ -221,19 +228,35 @@ var SubscriptionUrlSetter = {
             } catch (e) {
                 return;
             }
-            if (existingData.url_result) self.handleSubURL(existingData.url_result);
+            if (existingData && existingData.url_result) self.handleSubURL(existingData.url_result);
         };
 
-        XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_info_data")%>', {
+        if (!ApiCredentialManager.isValid()) {
+            useCached();
+            return;
+        }
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "get_subscribe_info_data")%>', {
             filename: this.filename, config_file: this.configFile
         }, function(x, status) {
-            if (ApiCredentialManager.isAuthFailure(x, status)) return;
-            if (x && x.status == 200 && status) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, status)) {
+                useCached();
+                return;
+            }
+            if (x && x.status == 200) {
+                var cacheKey = 'oc_sub_info_by_file_' + self.configFile;
+                try {
+                    var cachedData = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+                    if (cachedData && typeof cachedData === 'object') {
+                        if (status && typeof status === 'object') cachedData.url_result = status;
+                        else delete cachedData.url_result;
+                        localStorage.setItem(cacheKey, JSON.stringify(cachedData));
+                    }
+                } catch (e) {}
                 self.handleSubURL(status);
             } else {
                 useCached();
             }
-        });
+        }, { ocPriority: 1 });
     }
 };
 
@@ -1335,11 +1358,11 @@ var SubPanel = {
             this.resultLoadDone();
             return;
         }
-        XHR.get('<%=url("admin", "services", "openclash", "sub_info_get")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "sub_info_get")%>', {
             filename: params.name, config_file: params.config_file
         }, function(x, data) {
             self.resultLoadDone();
-            if (ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
                 return;
             }
             var box = self.el('sub-subinfo');
@@ -1387,7 +1410,7 @@ var SubPanel = {
             var visible = providers.length > 0;
             var infoBox = self.el('sub-info-box');
             if (infoBox) infoBox.classList.toggle('oc-hidden', !visible);
-        });
+        }, { ocPriority: 1 });
     },
 
     renderKernelResult: function() {
@@ -1435,10 +1458,10 @@ var SubPanel = {
         if (!params.config_file) params.config_file = params.name + '.yaml';
         if (nameEl) nameEl.textContent = params.config_file;
         this.renderChips(params);
-        XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: params.config_file
         }, function(x, data) {
-            if (ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
                 self.resultLoadDone();
                 return;
             }
@@ -1448,7 +1471,7 @@ var SubPanel = {
                 self.showStatsUnavailable();
                 self.resultLoadDone();
             }
-        });
+        }, { ocPriority: 1 });
         this.refreshSubInfo(params);
     },
 
@@ -1543,12 +1566,12 @@ var SubPanel = {
     renderStaticStats: function() {
         var self = this;
         var params = this.lastParams;
-        XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: params ? params.config_file : '',
             static: '1'
         }, function(x, data) {
             if (self.lastParams !== params) return;
-            if (ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
                 self.resultLoadDone();
                 return;
             }
@@ -3013,6 +3036,7 @@ var ConfigUploader = {
     },
 
     show: function(onSuccess) {
+        if (!ApiCredentialManager.isValid()) return;
         this.onSuccess = onSuccess || '';
         this.overlay.classList.add('show');
         document.getElementById('config-upload-title').textContent = '<%:Add Config%>';
@@ -4301,10 +4325,10 @@ var ConfigUploader = {
         if (!this.lastParams || !ApiCredentialManager.isValid()) return;
         var self = this;
         SubPanel.startResultLoading(true);
-        XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: this.lastParams.config_file
         }, function(x, data) {
-            if (ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
                 SubPanel.resultLoadDone();
                 return;
             }
@@ -4314,7 +4338,7 @@ var ConfigUploader = {
                 SubPanel.showStatsUnavailable();
                 SubPanel.resultLoadDone();
             }
-        });
+        }, { ocPriority: 1 });
         SubPanel.refreshSubInfo(this.lastParams);
     },
 

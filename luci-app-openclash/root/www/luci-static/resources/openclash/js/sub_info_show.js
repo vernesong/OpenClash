@@ -226,6 +226,7 @@
         var target = document.getElementById(inst.id);
         if (!target) return;
         if (inst.lastRenderedData) {
+            storeSubInfo(inst, inst.lastRenderedData);
             displayProgressbar(inst, inst.lastRenderedData);
             return;
         }
@@ -235,22 +236,14 @@
 
     function storeSubInfo(inst, data) {
         var save = function() {
-            localStorage.setItem('oc_sub_info_by_file_' + inst.file, JSON.stringify(data));
+            try { localStorage.setItem('oc_sub_info_by_file_' + inst.file, JSON.stringify(data)); } catch (e) {}
         };
         (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(save);
     }
 
     function refresh(inst, force) {
         if (inst.timer) clearTimeout(inst.timer);
-        if (!ApiCredentialManager.isValid()) {
-            restoreLoadingState(inst);
-            return;
-        }
-
-        if (force) {
-            localStorage.removeItem('oc_sub_info_by_file_' + inst.file);
-            inst.retry = 0;
-        }
+        if (force) inst.retry = 0;
 
         var cached = localStorage.getItem('oc_sub_info_by_file_' + inst.file);
         var saveInfo = null;
@@ -261,8 +254,21 @@
                 localStorage.removeItem('oc_sub_info_by_file_' + inst.file);
             }
         }
+
+        if (!ApiCredentialManager.isValid()) {
+            if (saveInfo) {
+                displayProgressbar(inst, saveInfo);
+            } else if (inst.lastRenderedData) {
+                storeSubInfo(inst, inst.lastRenderedData);
+                displayProgressbar(inst, inst.lastRenderedData);
+            } else {
+                restoreLoadingState(inst);
+            }
+            return;
+        }
+
         var shouldFetchNew = true;
-        if (!force) {
+        if (!force && inst.retry <= 0) {
             if (saveInfo) displayProgressbar(inst, saveInfo);
             if (saveInfo && saveInfo.get_time) {
                 var timeDiff = Math.floor(Date.now() / 1000) - parseInt(saveInfo.get_time);
@@ -277,7 +283,7 @@
 
         showLoadingState(inst);
 
-        XHR.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
+        ApiCredentialManager.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
             if (!ApiCredentialManager.isValid() ||
                 ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
                 inst.retry = 0;
@@ -311,7 +317,7 @@
                 displayProgressbar(inst, failInfo);
             }
             inst.timer = setTimeout(function() { refresh(inst, false); }, 15 * 60 * 1000);
-        });
+        }, { ocPriority: (force || inst.retry > 0) ? 1 : 3 });
     }
 
     function initInstance(root) {
@@ -374,8 +380,8 @@
             }
             var filename = inst.filename;
             var callback = "OcSubInfo.refreshById('" + inst.id + "', true)";
-            XHR.get(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
-                if (ApiCredentialManager.isAuthFailure(x, status)) return;
+            ApiCredentialManager.get(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
+                if (ApiCredentialManager.isAuthFailure(x, status) || !ApiCredentialManager.isValid()) return;
                 if (!x || x.status !== 200 || !status) {
                     ocAlert('<%:Failed to get subscribe data%>');
                     return;
@@ -385,7 +391,7 @@
                 } else {
                     ConfigUploader.show(callback);
                 }
-            });
+            }, { ocPriority: 1 });
             return false;
         }
     };
