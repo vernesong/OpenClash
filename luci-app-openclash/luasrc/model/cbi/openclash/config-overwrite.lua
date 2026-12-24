@@ -366,9 +366,13 @@ o = s:taboption("meta", Flag, "enable_geoip_dat", translate("Enable GeoIP Dat"))
 o.description = translate("Replace GEOIP MMDB With GEOIP Dat, Large Size File")..", "..font_red..bold_on..translate("Need Download First")..bold_off..font_off
 o.default = 0
 
-o = s:taboption("meta", Flag, "enable_meta_sniffer", font_red..bold_on..translate("Enable Sniffer")..bold_off..font_off)
-o.description = font_red..bold_on..translate("Sniffer Will Prevent Domain Name Proxy and DNS Hijack Failure")..bold_off..font_off
-o.default = 0
+o = s:taboption("meta", ListValue, "enable_meta_sniffer", translate("Sniffer"))
+o:value("0", translate("Off"))
+o:value("1", translate("On"))
+o:value("2", translate("Config File"))
+o.description = translate("Sniffer Will Prevent Domain Name Proxy and DNS Hijack Failure")
+o.default = "0"
+o.rmempty = false
 
 o = s:taboption("meta", Flag, "enable_meta_sniffer_pure_ip", translate("Forced Sniff Pure IP"))
 o.description = translate("Forced Sniff Pure IP Connections")

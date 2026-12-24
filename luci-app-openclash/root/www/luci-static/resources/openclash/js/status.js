@@ -97,6 +97,7 @@ var ocLang = window.ocLang || '';
         dns_setting_respect: document.getElementById('dns-setting-respect'),
         meta_sniffer_on: document.getElementById('meta_sniffer_on'),
         meta_sniffer_off: document.getElementById('meta_sniffer_off'),
+        meta_sniffer_config: document.getElementById('meta_sniffer_config'),
         respect_rules_on: document.getElementById('respect_rules_on'),
         respect_rules_off: document.getElementById('respect_rules_off'),
         oc_setting_oversea: document.getElementById('oc-setting-oversea'),
@@ -5256,8 +5257,10 @@ var ocLang = window.ocLang || '';
             }
 
             if (!SettingsManager.isPending('meta_sniffer')) {
+                var followSnifferConfig = status.meta_sniffer == "2";
                 DOMCache.meta_sniffer_on.checked = status.meta_sniffer == "1";
-                DOMCache.meta_sniffer_off.checked = status.meta_sniffer != "1";
+                DOMCache.meta_sniffer_off.checked = status.meta_sniffer != "1" && !followSnifferConfig;
+                DOMCache.meta_sniffer_config.classList.toggle('oc-hidden', !followSnifferConfig);
             }
             if (!SettingsManager.isPending('respect_rules')) {
                 DOMCache.respect_rules_on.checked = status.respect_rules == "1";
