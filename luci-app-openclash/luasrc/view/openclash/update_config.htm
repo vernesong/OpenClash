@@ -4,6 +4,6 @@
 	local display = self.display or ""
 %>
 <% if display == "" then %>
-<input type="button" class="btn cbi-button cbi-input-reload" value="<%:UpDate%>" data-filename="<%=pcdata(filename)%>" onclick="return ocUpdateConfigRow(this)" />
+<input type="button" class="btn cbi-button cbi-input-reload" value="<%:UpDate%>" data-filename="<%=pcdata(filename)%>" data-no-restart="<%=self.no_restart and '1' or ''%>" data-confirm-overwrite="<%=self.confirm_overwrite and '1' or ''%>" data-reload-after-update="<%=self.reload_after_update and '1' or ''%>" onclick="return ocUpdateConfigRow(this)" />
 <% end %>
 <%+cbi/valuefooter%>

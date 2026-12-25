@@ -76,7 +76,9 @@ function index()
 	entry({"admin", "services", "openclash", "announcement"}, call("action_announcement"))
 	entry({"admin", "services", "openclash", "settings"},cbi("openclash/settings"),_("Plugin Settings"), 30).leaf = true
 	entry({"admin", "services", "openclash", "config-overwrite"},cbi("openclash/config-overwrite"),_("Overwrite Settings"), 40).leaf = true
-	entry({"admin", "services", "openclash", "config-subscribe"},cbi("openclash/config-subscribe"),_("Config Subscribe"), 60).leaf = true
+	entry({"admin", "services", "openclash", "config-subscribe"},alias("admin", "services", "openclash", "config"), nil).leaf = true
+	entry({"admin", "services", "openclash", "config-edit"},cbi("openclash/config-subscribe-edit"), nil).leaf = true
+	entry({"admin", "services", "openclash", "config-backup"},form("openclash/config-backup"), nil).leaf = true
 	entry({"admin", "services", "openclash", "servers"},cbi("openclash/servers"),nil).leaf = true
 	entry({"admin", "services", "openclash", "other-rules-edit"},alias("admin", "services", "openclash", "config-overwrite"), nil).leaf = true
 	entry({"admin", "services", "openclash", "custom-dns-edit"},cbi("openclash/custom-dns-edit"), nil).leaf = true
@@ -2687,6 +2689,11 @@ function create_file()
 	local created
 	if file_dir == "/etc/openclash/config/" then
 		created = fs.with_config_lock(function()
+			local profile = require("luci.openclash_profiles").find(file_dir .. file_name, fs, uci)
+			if profile and profile.remote then
+				HTTP.status(409, "Target configuration already belongs to a subscription")
+				return false
+			end
 			return create_new_file(file_dir .. file_name)
 		end)
 	else
@@ -2708,6 +2715,10 @@ function rename_file()
 		return
 	end
 	local old_file_path = file_path .. old_file_name
+	if file_path == "/etc/openclash/config/" and not new_file_name:match("%.ya?ml$") then
+		HTTP.status(400, "Configuration file must have a .yaml or .yml extension")
+		return
+	end
 	local new_file_path = file_path .. new_file_name
 	local config = file_path == "/etc/openclash/config/"
 	local function move()
@@ -2717,6 +2728,10 @@ function rename_file()
 		end
 		if old_file_path == new_file_path then return true end
 		if config then
+			if require("luci.openclash_profiles").running_name(nixio.fs, SYS) == old_file_name then
+				HTTP.status(409, "Switch and apply another configuration before renaming the running configuration")
+				return true
+			end
 			-- Automatic updates always write <name>.yaml, including before the first download.
 			local target = fs.age_config_name(new_file_name)
 			local conflict = false
@@ -5139,16 +5154,28 @@ local function requested_age_keys()
 end
 
 function action_upload_config()
-	local config_dir = "/etc/openclash/config/"
+	local kind = HTTP.formvalue("resource", true) or "config"
+	local config_dir = ({config="/etc/openclash/config/", proxy="/etc/openclash/proxy_provider/", rule="/etc/openclash/rule_provider/"})[kind]
+	if not config_dir then HTTP.status(400, "Invalid resource"); return end
 	local filename, current, proposed
 	local file_size, failure = receive_config(function(meta)
+		if not meta or meta.name ~= "config_file" then return nil, "Invalid upload field" end
 		local name = meta and meta.file
 		if not is_safe_filename(name) then return nil, "Invalid filename" end
+		local lowercase = name:lower()
+		if kind ~= "config" and not (lowercase:match("%.ya?ml$") or lowercase:match("%.txt$") or lowercase:match("%.mrs$")) then
+			return nil, "Invalid file extension"
+		end
 		filename = name
 		nixio.fs.mkdir(config_dir)
 		return config_dir .. filename
 	end, function(stage)
+		if kind ~= "config" then return end
 		local path = config_dir .. filename
+		local profile = require("luci.openclash_profiles").find(path, fs, luci.model.uci.cursor())
+		if profile and (profile.automatic or profile.ambiguous) then
+			return "Disable automatic updates and save before editing this configuration"
+		end
 		local err
 		current, err = fs.get_age_keys(fs.age_config_name(filename), nil, filename)
 		if err or current.hidden then return "Failed to save" end
@@ -5169,7 +5196,7 @@ function action_upload_config()
 		return
 	end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
-	if sub_overwrite_url ~= "" then
+	if kind == "config" and sub_overwrite_url ~= "" then
 		fs.apply_sub_overwrite_links(sub_overwrite_url, (filename:gsub("%.ya?ml$", "")), config_dir .. filename, "auto")
 	end
 	HTTP.write_json({
@@ -5184,8 +5211,10 @@ end
 
 function action_restore_backup()
 	local started, fp, target_path, stream_err = false, nil, nil, nil
+	local backup_size = 0
 
 	HTTP.setfilehandler(function(meta, chunk, eof)
+		if not meta or meta.name ~= "backup_file" then return end
 		if stream_err then
 			return
 		end
@@ -5217,7 +5246,8 @@ function action_restore_backup()
 		end
 
 		if chunk and fp then
-			if not fp:write(chunk) then stream_err = "Failed to save backup file to disk" end
+			if not fp:write(chunk) then stream_err = "Failed to save backup file to disk"
+			else backup_size = backup_size + #chunk end
 		end
 
 		if (eof or stream_err) and fp then
@@ -5245,7 +5275,8 @@ function action_restore_backup()
 		return
 	end
 
-	if not target_path then
+	if not target_path or backup_size == 0 or fs.stat(target_path, "size") ~= backup_size then
+		if target_path then fs.unlink(target_path) end
 		HTTP.write_json({
 			status = "error",
 			message = "No file uploaded"
@@ -5349,6 +5380,9 @@ function action_config_file_save()
 		return config_file
 	end, function(stage)
 		if config_file:match("^/etc/openclash/config/") then
+			if not require("luci.openclash_profiles").writable(config_file, fs, luci.model.uci.cursor()) then
+				return "Disable automatic updates and save before editing this configuration"
+			end
 			return fs.prepare_config_edit(config_file, stage)
 		end
 	end, "Missing content parameter")

@@ -1,5 +1,6 @@
 local HTTP = require "luci.http"
 local fs = require "luci.openclash"
+local NXFS = require "nixio.fs"
 local DISP = require "luci.dispatcher"
 local file_path = fs.get_file_path_from_request(true)
 
@@ -8,12 +9,22 @@ if not file_path then
 	return
 end
 
-local upload, failure
-local function validate(stage)
-	if file_path:match("^/etc/openclash/config/[^/]+$") then
-		return fs.prepare_config_edit(file_path, stage)
-	end
+file_path = NXFS.realpath(file_path)
+if not file_path then HTTP.status(404, "File not found"); return end
+if file_path:match("^/etc/openclash/config/") then
+	HTTP.redirect(DISP.build_url("admin", "services", "openclash", "config-edit") .. "?file=" .. HTTP.urlencode(file_path))
+	return
 end
+if not (file_path:match("^/etc/openclash/proxy_provider/[^/]+$") or file_path:match("^/etc/openclash/rule_provider/[^/]+$")) then
+	HTTP.status(403, "Invalid provider file path")
+	return
+end
+if file_path:lower():match("%.mrs$") then
+	HTTP.status(403, "Binary rule providers cannot be edited as text")
+	return
+end
+
+local upload, failure
 
 HTTP.setfilehandler(function(meta, chunk, eof)
 	if failure or not meta or meta.name ~= "oc_editor_content" then return end
@@ -21,7 +32,7 @@ HTTP.setfilehandler(function(meta, chunk, eof)
 	if upload then upload:write(chunk, eof) end
 end)
 local parsed = pcall(HTTP.formvalue, "oc_editor_content")
-if upload then failure = upload:finish(parsed, validate) end
+if upload then failure = upload:finish(parsed) end
 if not parsed then failure = true end
 
 m = Map("openclash", translate("File Edit"))
@@ -44,7 +55,7 @@ function o.write(self, section, value)
 		local staged = fs.stage_upload(file_path)
 		if staged then
 			staged:write(value, true)
-			failure = staged:finish(true, validate)
+			failure = staged:finish(true)
 		else
 			failure = true
 		end
@@ -78,5 +89,7 @@ o.write = function()
 	HTTP.redirect(DISP.build_url("admin", "services", "openclash", "%s") % arg[1])
 end
 
-m:append(Template("openclash/config_editor"))
+local editor = Template("openclash/config_editor")
+editor.form_action = m.redirect
+m:append(editor)
 return m

@@ -3359,23 +3359,32 @@ function ocRowSwap(elem, up, store) {
 
 function ocUpdateConfigRow(btn) {
     if (!ApiCredentialManager.isValid()) return false;
-    var filename = btn.getAttribute('data-filename') || '';
+    var filename = btn.dataset.filename || btn.dataset.file || '';
+    var params = { filename: filename };
+    if (btn.dataset.noRestart === '1') {
+        params.config_file = '/etc/openclash/config/' + filename;
+        params.filename = filename.replace(/\.ya?ml$/i, '');
+        params.no_restart = '1';
+    }
+    if (btn.dataset.confirmOverwrite === '1' && !window.confirm('<%:Updating overwrites local changes. Continue?%>')) return false;
     var originalValue = btn.value;
     btn.disabled = true;
-    btn.value = '<%:Updating Config...%>';
-    XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "update_config")%>', { filename: filename }, function(x, status) {
+    if (btn.type !== 'select-one') btn.value = '<%:Updating Config...%>';
+    XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "update_config")%>', params, function(x, status) {
         if (ApiCredentialManager.isAuthFailure(x, status)) {
             btn.value = originalValue;
             btn.disabled = false;
             return;
         }
         if (x && x.status == 200 && status && status.status === 'success') {
+            if (btn.dataset.reloadAfterUpdate === '1') { location.reload(); return; }
             btn.value = '<%:Update Successful%>';
             if (window.ConfigEditor && typeof window.ConfigEditor.refreshIfOpen === 'function') {
                 window.ConfigEditor.refreshIfOpen('/etc/openclash/config/' + filename, { quiet: true, keepDraft: true });
             }
         } else {
-            btn.value = '<%:Update Failed%>';
+            if (btn.type === 'select-one') ocToast('<%:Update Failed%>', 'error');
+            else btn.value = '<%:Update Failed%>';
         }
         setTimeout(function() {
             btn.value = originalValue;

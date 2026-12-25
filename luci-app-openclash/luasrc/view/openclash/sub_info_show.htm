@@ -13,15 +13,16 @@
         <button type="button" class="sub_setting" title="<%:Refresh%>" onclick="return OcSubInfo.refresh(this, true)">
             <svg viewBox="0 0 24 24"><use href="#oc-icon-refresh"/></svg>
         </button>
+        <% if not unified_config then %>
         <button type="button" class="sub_setting" title="<%:Specify URL%>" onclick="return OcSubInfo.setUrlConfig(this)">
             <svg viewBox="0 0 48 48"><use href="#oc-icon-chat"/></svg>
         </button>
         <button type="button" class="sub_setting" title="<%:Edit Subscription%>" onclick="return OcSubInfo.uploadConfig(this)">
             <svg width="14" height="14"><use href="#oc-icon-settings"/></svg>
         </button>
+        <% end %>
     </div>
 </div>
 
 <script type="text/javascript">if (window.OcSubInfo) OcSubInfo.init(document.getElementById('oc-sub-info-<%=idname%>'));</script>
 <%+cbi/valuefooter%>
-

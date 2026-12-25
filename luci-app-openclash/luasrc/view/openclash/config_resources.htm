@@ -1,0 +1,21 @@
+<link rel="stylesheet" href="/luci-static/resources/openclash/css/oc-config.css?v=@OPENCLASH_VERSION@-compact-actions">
+<%
+local http = require "luci.http"
+local dispatcher = require "luci.dispatcher"
+local resources = {{"config", "Config Files"}, {"proxy-providers-file-manage", "Proxy Providers"}, {"rule-providers-file-manage", "Rule Providers"}, {"config-backup", "Backup / Restore"}}
+local selected = http.formvalue("tab.openclash_resources.navigation", true) or "config"
+%>
+<div class="cbi-map-descr">
+<%:Note: Automatic updates overwrite configuration files. Disable automatic updates and save before editing locally. Saving does not restart OpenClash; applying does.%><br />
+<%:Note: Provider update URLs are defined in configuration files. Downloaded provider files may be overwritten; MRS files cannot be edited as text.%><br />
+<%:Note: Backups include OpenClash settings and all files under /etc/openclash. Restore accepts full backups or backups excluding cores.%>
+</div>
+<fieldset class="cbi-section">
+    <ul class="cbi-tabmenu">
+    <% for _, item in ipairs(resources) do
+        local href = dispatcher.build_url("admin", "services", "openclash", item[1]) .. "?tab.openclash_resources.navigation=" .. item[1]
+    %>
+        <li id="tab.openclash_resources.navigation.<%=item[1]%>" class="<%=selected == item[1] and 'cbi-tab' or 'cbi-tab-disabled'%>"><a href="<%=pcdata(href)%>"<% if selected == item[1] then %> aria-current="page"<% end %>><%=translate(item[2])%></a></li>
+    <% end %>
+    </ul>
+</fieldset>

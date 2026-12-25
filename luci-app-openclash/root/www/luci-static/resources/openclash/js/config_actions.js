@@ -1,12 +1,17 @@
 // Extracted from luasrc/view/openclash/config_actions.htm - edit this file, not the template.
 // <%:...%> markers and <%=...%> islands are rendered server-side by the translate_js action.
 
+window.configRowSubmit = function(button, id, action) {
+    document.getElementById(id).value = action;
+    return true;
+};
 window.configRowAction = function(select, id) {
     if (!ApiCredentialManager.isValid()) return false;
     var action = select.value;
     var file = select.dataset.file;
     select.value = '';
     if (!action) return false;
+    if (action === 'update') return ocUpdateConfigRow(select);
     if (action === 'rename') {
         ocPrompt('<%:Paste the new file name (including the extension) here:%>', file, function(value, setError, close) {
             if (!value) return;
