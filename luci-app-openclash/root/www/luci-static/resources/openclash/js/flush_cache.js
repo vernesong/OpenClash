@@ -4,13 +4,25 @@
 // Shared by the DNS and Smart cache buttons: only the endpoint, the status element and the
 // success predicate differ, all of which come from the caller.
 function ocFlushCache(btn, opts) {
+    if (!ApiCredentialManager.isValid()) return false;
     var statusEl = document.getElementById(opts.statusId);
+    var originalValue = btn.value;
+    var originalStatusText = statusEl ? statusEl.textContent : '';
+    var originalStatusClass = statusEl ? statusEl.className : '';
     btn.disabled = true;
     btn.value = '<%:Flushing...%> ';
     if (statusEl) { statusEl.textContent = ''; statusEl.className = 'oc-flush-status'; }
     XHR.get(opts.url, null, function(x, status) {
         var msg, ok;
         btn.disabled = false;
+        if (ApiCredentialManager.isAuthFailure(x, status)) {
+            btn.value = originalValue;
+            if (statusEl) {
+                statusEl.textContent = originalStatusText;
+                statusEl.className = originalStatusClass;
+            }
+            return;
+        }
         btn.value = '<%:Flush%>';
         if (x && x.status == 200) {
             ok = opts.ok(status);

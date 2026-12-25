@@ -7,8 +7,12 @@ const load = file => fs.readFileSync(require('node:path').join(__dirname, base, 
     .replace(/<%=[\s\S]*?%>/g, '/update_config').replace(/<%:([\s\S]*?)%>/g, '$1');
 const helper = load('common.js').split('function ocUpdateConfigRow(btn) {')[1].split('\nocInitTheme();')[0];
 const requests = [], errors = [];
-let allowed = true, reloads = 0, responseOK = true;
+let allowed = true, reloads = 0, responseOK = true, credentialsValid = true, authFailure = false;
 const context = vm.createContext({
+    ApiCredentialManager: {
+        isValid: () => credentialsValid,
+        isAuthFailure: () => authFailure,
+    },
     XHR: {get: (url, params, done) => {
         requests.push({...params});
         done({status: 200}, {status: responseOK ? 'success' : 'error'});
@@ -40,4 +44,15 @@ assert.equal(reloads, 1);
 assert.deepEqual(errors, [['Update Failed', 'error']]);
 context.ocUpdateConfigRow({type: 'button', value: 'Update', dataset: {filename: 'legacy'}});
 assert.deepEqual(requests.at(-1), {filename: 'legacy'});
-console.log('PASS confirm/cancel, exact target without restart, failure recovery and legacy update');
+credentialsValid = false;
+const before = requests.length;
+context.configRowAction(row(), 'action');
+assert.equal(requests.length, before);
+credentialsValid = true;
+authFailure = true;
+const expired = {type: 'button', value: 'Update', dataset: {filename: 'legacy'}};
+context.ocUpdateConfigRow(expired);
+assert.equal(expired.disabled, false);
+assert.equal(expired.value, 'Update');
+assert.equal(reloads, 1);
+console.log('PASS confirm/cancel, exact target without restart, failure recovery, legacy update and API credentials');

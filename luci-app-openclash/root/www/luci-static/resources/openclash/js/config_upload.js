@@ -168,6 +168,10 @@ var SubscriptionUrlSetter = {
         });
         var newUrl = urlList.join('\n');
         var statusEl = document.getElementById('subscription-url-status');
+        if (!ApiCredentialManager.isValid()) {
+            if (statusEl) statusEl.textContent = ApiCredentialManager.message || '';
+            return;
+        }
 
         for (var i = 0; i < urlList.length; i++) {
             var result = UrlValidator.validateUrl(urlList[i], false);
@@ -178,17 +182,21 @@ var SubscriptionUrlSetter = {
             }
         }
 
-        XHR.get('<%=url("admin", "services", "openclash", "set_subinfo_url")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "set_subinfo_url")%>', {
             filename: this.filename,
             url: newUrl
         }, function(x, status) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, status)) {
+                if (statusEl) statusEl.textContent = ApiCredentialManager.message || '';
+                return;
+            }
             if (x && x.status == 200 && (status.info === "Success" || status.info === "Delete success")) {
                 SubscriptionUrlSetter.hide();
                 if (SubscriptionUrlSetter.onSuccess) setTimeout(SubscriptionUrlSetter.onSuccess, 0);
             } else if (statusEl) {
                 statusEl.textContent = '<%:Specify subscribe infos sources url failed:%> ' + ((status && status.info) || (x && ('HTTP ' + x.status)) || '<%:Unknown error%>');
             }
-        });
+        }, { ocPriority: 1 });
     },
 
     // strip any existing # markers before appending, or the chain grows on save
@@ -197,13 +205,13 @@ var SubscriptionUrlSetter = {
         if (!textarea) return;
 
         var urls = '';
-        if (urlresult.type && urlresult.type === "multiple") {
+        if (urlresult && urlresult.type && urlresult.type === "multiple") {
             for (var data in urlresult.providers) {
                 var provider = urlresult.providers[data] || {};
                 urls += ocBuildDedicatedLink(provider.url, provider.name, provider.ua) + '\n';
             }
         }
-        if (urlresult.type && urlresult.type === "single") {
+        if (urlresult && urlresult.type && urlresult.type === "single") {
             urls = urlresult.url ? ocBuildDedicatedLink(urlresult.url, '', urlresult.ua) : '';
         }
         textarea.value = urls;
@@ -220,18 +228,35 @@ var SubscriptionUrlSetter = {
             } catch (e) {
                 return;
             }
-            if (existingData.url_result) self.handleSubURL(existingData.url_result);
+            if (existingData && existingData.url_result) self.handleSubURL(existingData.url_result);
         };
 
-        XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_info_data")%>', {
+        if (!ApiCredentialManager.isValid()) {
+            useCached();
+            return;
+        }
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "get_subscribe_info_data")%>', {
             filename: this.filename, config_file: this.configFile
         }, function(x, status) {
-            if (x && x.status == 200 && status) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, status)) {
+                useCached();
+                return;
+            }
+            if (x && x.status == 200) {
+                var cacheKey = 'oc_sub_info_by_file_' + self.configFile;
+                try {
+                    var cachedData = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+                    if (cachedData && typeof cachedData === 'object') {
+                        if (status && typeof status === 'object') cachedData.url_result = status;
+                        else delete cachedData.url_result;
+                        localStorage.setItem(cacheKey, JSON.stringify(cachedData));
+                    }
+                } catch (e) {}
                 self.handleSubURL(status);
             } else {
                 useCached();
             }
-        });
+        }, { ocPriority: 1 });
     }
 };
 
@@ -1329,14 +1354,21 @@ var SubPanel = {
 
     refreshSubInfo: function(params) {
         var self = this;
-        XHR.get('<%=url("admin", "services", "openclash", "sub_info_get")%>', {
+        if (!ApiCredentialManager.isValid()) {
+            this.resultLoadDone();
+            return;
+        }
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "sub_info_get")%>', {
             filename: params.name, config_file: params.config_file
         }, function(x, data) {
             self.resultLoadDone();
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+                return;
+            }
             var box = self.el('sub-subinfo');
             if (!box) return;
-            box.innerHTML = '';
-            var providers = (x && x.status == 200 && data && data.providers) ? data.providers : [];
+            var providers = (x && x.status == 200 && data && Array.isArray(data.providers)) ? data.providers : [];
+            var fragment = document.createDocumentFragment();
             for (var i = 0; i < providers.length; i++) {
                 var provider = providers[i];
                 var block = document.createElement('div');
@@ -1371,12 +1403,14 @@ var SubPanel = {
                 meta.appendChild(traffic);
                 meta.appendChild(expire);
                 block.appendChild(meta);
-                box.appendChild(block);
+                fragment.appendChild(block);
             }
+            box.innerHTML = '';
+            box.appendChild(fragment);
             var visible = providers.length > 0;
             var infoBox = self.el('sub-info-box');
             if (infoBox) infoBox.classList.toggle('oc-hidden', !visible);
-        });
+        }, { ocPriority: 1 });
     },
 
     renderKernelResult: function() {
@@ -1409,38 +1443,46 @@ var SubPanel = {
         }
     },
 
-    showResult: function(params) {
+    showResult: function(params, options) {
+        if (!ApiCredentialManager.isValid()) return;
+        var keepLoading = !!(options && options.keepLoading);
         var self = this;
         this.lastParams = params;
-        this.clearResult();
-        this.setView('result');
-        this.startResultLoading();
+        if (!keepLoading) {
+            this.clearResult();
+            this.setView('result');
+        }
+        this.startResultLoading(keepLoading);
         this.renderKernelResult();
         var nameEl = this.el('sub-result-name');
         if (!params.config_file) params.config_file = params.name + '.yaml';
         if (nameEl) nameEl.textContent = params.config_file;
         this.renderChips(params);
-        XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: params.config_file
         }, function(x, data) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+                self.resultLoadDone();
+                return;
+            }
             if (x && x.status == 200 && data && data.status === 'success') {
                 self.renderFromStats(data, params);
             } else {
                 self.showStatsUnavailable();
                 self.resultLoadDone();
             }
-        });
+        }, { ocPriority: 1 });
         this.refreshSubInfo(params);
     },
 
     // mask the result view until every pane's request is in; a hard timeout keeps a
     // dead request from pinning it
-    startResultLoading: function() {
+    startResultLoading: function(preserveScroll) {
         var view = this.el('sub-view-result');
         if (!view) return;
         var host = view.closest('.config-upload-content') || view;
         this.resultMaskHost = host;
-        host.scrollTop = 0;
+        if (!preserveScroll) host.scrollTop = 0;
         host.classList.add('oc-scroll-lock');
         ocShowLoading(host, '<%:Loading...%>', 160);
         var status = this.el('sub-result-status');
@@ -1457,7 +1499,7 @@ var SubPanel = {
         if (this.pendingLoads <= 0) this.finishResultLoading();
     },
 
-    finishResultLoading: function() {
+    finishResultLoading: function(statusText) {
         if (this.resultLoadTimer) {
             clearTimeout(this.resultLoadTimer);
             this.resultLoadTimer = null;
@@ -1470,7 +1512,10 @@ var SubPanel = {
         }
         this.resultMaskHost = null;
         var status = this.el('sub-result-status');
-        if (status) status.textContent = '<%:File parsed%>';
+        if (status) {
+            if (typeof statusText === 'string') status.textContent = statusText;
+            else status.textContent = ApiCredentialManager.isValid() ? '<%:File parsed%>' : '';
+        }
         this.setRefreshLoading(false);
     },
 
@@ -1494,7 +1539,12 @@ var SubPanel = {
     renderRuntimeStats: function(attempt) {
         var self = this;
         attempt = attempt || 0;
+        if (!ApiCredentialManager.isValid()) return;
         XHR.get('<%=url("admin", "services", "openclash", "runtime_stats")%>', null, function(x, data) {
+            if (ApiCredentialManager.isAuthFailure(x, data)) {
+                self.resultLoadDone();
+                return;
+            }
             var online = x && x.status == 200 && data && data.status === 'success' && data.online;
             var groups = (data && data.structure && data.structure.groups) || [];
             var empty = online && (!data.nodes || !data.nodes.total) && !groups.length;
@@ -1516,11 +1566,15 @@ var SubPanel = {
     renderStaticStats: function() {
         var self = this;
         var params = this.lastParams;
-        XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: params ? params.config_file : '',
             static: '1'
         }, function(x, data) {
             if (self.lastParams !== params) return;
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+                self.resultLoadDone();
+                return;
+            }
             if (x && x.status == 200 && data && data.status === 'success') {
                 self.resultSize = data.size;
                 self.renderStats(data, params);
@@ -1538,8 +1592,9 @@ var SubPanel = {
     runtimeRecheck: function(params) {
         var self = this;
         setTimeout(function() {
-            if (self.lastParams !== params || self.view !== 'result') return;
+            if (self.lastParams !== params || self.view !== 'result' || !ApiCredentialManager.isValid()) return;
             XHR.get('<%=url("admin", "services", "openclash", "runtime_stats")%>', null, function(x, data) {
+                if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 var online = x && x.status == 200 && data && data.status === 'success' && data.online;
                 if (online && self.lastParams === params && self.view === 'result') self.renderRuntime(data);
             });
@@ -1801,6 +1856,7 @@ var SubPanel = {
     },
 
     startSwitch: function(name, onClosed) {
+        if (!ApiCredentialManager.isValid()) return;
         var self = this;
         this.switchName = name;
         this.swOnClosed = onClosed || '';
@@ -1814,6 +1870,10 @@ var SubPanel = {
         XHR.get('<%=url("admin", "services", "openclash", "switch_config")%>', {
             config_file: '/etc/openclash/config/' + name
         }, function(x, data) {
+            if (ApiCredentialManager.isAuthFailure(x, data)) {
+                self.stopPoll();
+                return;
+            }
             if (x && x.status == 200 && data && data.status === 'success') {
                 self.setSwitchStage(1);
                 self.pollRuntime(0);
@@ -1833,7 +1893,7 @@ var SubPanel = {
             return;
         }
         this.stopPoll();
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1 });
         this.pollXhr = xhr;
         var retry = function() {
             if (self.pollXhr !== xhr) return;
@@ -1848,6 +1908,7 @@ var SubPanel = {
             self.pollXhr = null;
             var data = null;
             try { data = JSON.parse(xhr.responseText); } catch (e) {}
+            if (xhr.ocAuthBlocked || ApiCredentialManager.isAuthFailure(xhr, data)) return;
             var online = xhr.status == 200 && data && data.status === 'success' && data.online;
             var groups = (data && data.structure && data.structure.groups) || [];
             var empty = online && (!data.nodes || !data.nodes.total) && !groups.length;
@@ -2024,6 +2085,7 @@ var TemplatePreview = {
     },
 
     load: function(name, url, force) {
+        if (!ApiCredentialManager.isValid()) return;
         var self = this;
         var sameTarget = !!this.last && this.last.name === name && this.last.url === url;
         this.last = { name: name, url: url };
@@ -2047,11 +2109,12 @@ var TemplatePreview = {
         this.reqId = (this.reqId || 0) + 1;
         var reqId = this.reqId;
         var status = this.el('tpl-status');
+        var previousStatus = status ? status.textContent : '';
         if (status) status.textContent = '<%:Loading...%>';
         var model = this.el('template-preview-model');
         var content = model && model.querySelector('.config-upload-content');
         if (content) {
-            content.scrollTop = 0;
+            if (!sameTarget) content.scrollTop = 0;
             content.classList.add('oc-scroll-lock');
         }
         ocShowLoading(content, '<%:Loading...%>', 160);
@@ -2065,6 +2128,10 @@ var TemplatePreview = {
             ocHideLoading(content);
             if (content) content.classList.remove('oc-scroll-lock');
             self.setRefreshing(false);
+            if (ApiCredentialManager.isAuthFailure(x, data)) {
+                if (status) status.textContent = previousStatus;
+                return;
+            }
             if (x && x.status == 200 && data && data.status === 'success') {
                 if (status) status.textContent = '<%:Template parsed%>';
                 self.render(data);
@@ -2762,6 +2829,7 @@ var ConfigUploader = {
 
         if (ageGenerateBtn) {
             ageGenerateBtn.addEventListener('click', function() {
+                if (!ApiCredentialManager.isValid()) return;
                 var algo = document.getElementById('age-algo-select') ? document.getElementById('age-algo-select').value : 'keygen';
                 ageGenerateBtn.disabled = true;
                 self.setAgeError('');
@@ -2769,6 +2837,7 @@ var ConfigUploader = {
                     algo: algo
                 }, function(x, data) {
                     ageGenerateBtn.disabled = false;
+                    if (ApiCredentialManager.isAuthFailure(x, data)) return;
                     if (x && x.status == 200 && data.status === 'success') {
                         if (ageSecretInput) {
                             ageSecretInput.value = data.secret || '';
@@ -2803,6 +2872,7 @@ var ConfigUploader = {
 
         if (ageCalPublic) {
             ageCalPublic.addEventListener('click', function() {
+                if (!ApiCredentialManager.isValid()) return;
                 var secret = ageSecretInput.value || '';
                 if (secret === '') { self.setAgeError('<%:Please enter the Age Secret Key to calculate the public key!%>'); return; }
                 ageCalPublic.disabled = true;
@@ -2811,6 +2881,7 @@ var ConfigUploader = {
                     secret: secret
                 }, function(x, data) {
                     ageCalPublic.disabled = false;
+                    if (ApiCredentialManager.isAuthFailure(x, data)) return;
                     if (x && x.status == 200 && data.status === 'success') {
                         if (agePublicInput) {
                             agePublicInput.value = data.public || '';
@@ -2954,6 +3025,7 @@ var ConfigUploader = {
     },
 
     show: function(onSuccess, resourceKind) {
+        if (!ApiCredentialManager.isValid()) return;
         this.resourceKind = resourceKind || 'config';
         this.onSuccess = onSuccess || '';
         this.overlay.classList.add('show');
@@ -2981,6 +3053,7 @@ var ConfigUploader = {
     },
 
     showSummary: function(configFile, onSuccess) {
+        if (!ApiCredentialManager.isValid()) return;
         var self = this;
         if (!configFile) return;
         var file = configFile.split('/').pop();
@@ -2997,6 +3070,11 @@ var ConfigUploader = {
         XHR.get('<%=url("admin", "services", "openclash", "get_subscribe_data")%>', {
             filename: filename, config_file: file
         }, function(x, data) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, data)) {
+                SubPanel.finishResultLoading('');
+                self.hide();
+                return;
+            }
             var params = { name: filename, config_file: file, sub_convert: '0', plain: true };
             if (x && x.status == 200 && data && data.address) {
                 params.plain = false;
@@ -3009,7 +3087,7 @@ var ConfigUploader = {
                 }
             }
             self.lastParams = params;
-            SubPanel.showResult(params);
+            SubPanel.showResult(params, { keepLoading: true });
         });
     },
 
@@ -3655,7 +3733,7 @@ var ConfigUploader = {
             if (advancedSummaryEnable && advancedSummaryEnable.checked && subOverwriteSummaryInput && subOverwriteSummaryInput.value.trim()) {
                 var parsedSubLinks = (typeof ocParseOverwriteLinks === 'function') ? ocParseOverwriteLinks(subOverwriteSummaryInput.value) : null;
                 var subLinkCount = parsedSubLinks ? parsedSubLinks.links.length : 0;
-                if (subLinkCount > 0) advParts.push('<%:Dedicated Module%> ' + subLinkCount);
+                if (subLinkCount > 0) advParts.push('<%:Dedicated Module: on%>');
             }
             sumAdvanced.textContent = advParts.length > 0 ? advParts.join(' · ') : '<%:Default%>';
         }
@@ -3717,6 +3795,14 @@ var ConfigUploader = {
         return true;
     },
 
+    notifyConfigEditor: function(file) {
+        if (!file) return;
+        var path = String(file).charAt(0) === '/' ? String(file) : '/etc/openclash/config/' + file;
+        if (window.ConfigEditor && typeof window.ConfigEditor.refreshIfOpen === 'function') {
+            window.ConfigEditor.refreshIfOpen(path, { quiet: true, keepDraft: true });
+        }
+    },
+
     finishUpload: function(filename) {
         this.isProcessing = false;
         if (this.resourceKind && this.resourceKind !== 'config') {
@@ -3730,10 +3816,11 @@ var ConfigUploader = {
         var status = document.getElementById('sub-result-status');
         if (status) status.textContent = '<%:Config saved%>';
         SubPanel.showResult(this.lastParams);
+        this.notifyConfigEditor(filename);
         if (this.onSuccess) setTimeout(this.onSuccess, 0);
     },
 
-    saveAgeConfig: function(filename, secret, publicKey, algo, done, create, subOverwriteUrl) {
+    saveAgeConfig: function(filename, secret, publicKey, algo, done, create, subOverwriteUrl, onAbort) {
         var self = this;
         var settings = new FormData();
         settings.append('name', filename);
@@ -3743,9 +3830,11 @@ var ConfigUploader = {
         if (create) settings.append('create', '1');
         if (this.editConfigFile) settings.append('config_file', this.editConfigFile);
         if (subOverwriteUrl) settings.append('sub_overwrite_url', subOverwriteUrl);
-        fetch('<%=url("admin", "services", "openclash", "add_age_config")%>', {
+        ApiCredentialManager.fetch('<%=url("admin", "services", "openclash", "add_age_config")%>', {
             method: 'POST',
-            body: settings
+            body: settings,
+            ocAllowInvalid: true,
+            ocPriority: 1
         }).then(function(response) {
             if (!response.ok) throw new Error();
             return response.json();
@@ -3753,6 +3842,10 @@ var ConfigUploader = {
             if (data.status !== 'success') throw new Error();
             done();
         }).catch(function() {
+            if (!ApiCredentialManager.isValid()) {
+                if (onAbort) onAbort();
+                return;
+            }
             self.handleError('<%:Failed to save%>');
         });
     },
@@ -3793,6 +3886,9 @@ var ConfigUploader = {
         var cancelBtn = document.getElementById('config-upload-cancel');
         var statusText = document.getElementById('config-upload-status-text');
 
+        var previousStatusText = statusText.textContent;
+        var previousStatusError = statusText.classList.contains('is-error');
+        var busyState = { text: previousStatusText, isError: previousStatusError };
         submitBtn.disabled = true;
         cancelBtn.disabled = true;
         statusText.classList.remove('is-error');
@@ -3807,7 +3903,9 @@ var ConfigUploader = {
                 }
                 this.saveAgeConfig(filename, ageSecret, agePublic, ageAlgo, function() {
                     self.finishUpload(file);
-                }, false, subOverwriteFileUrls);
+                }, false, subOverwriteFileUrls, function() {
+                    self.restoreBusyState(busyState);
+                });
                 return;
             }
             var provider = this.resourceKind && this.resourceKind !== 'config';
@@ -3815,7 +3913,9 @@ var ConfigUploader = {
             if (ageSecret || agePublic) {
                 this.saveAgeConfig(targetName, ageSecret, agePublic, ageAlgo, function() {
                     self.finishUpload(targetName);
-                }, true, subOverwriteFileUrls);
+                }, true, subOverwriteFileUrls, function() {
+                    self.restoreBusyState(busyState);
+                });
                 return;
             }
             XHR.get('<%=url("admin", "services", "openclash", "create_file")%>', {
@@ -3823,6 +3923,10 @@ var ConfigUploader = {
                 filepath: '/etc/openclash/' + (this.resourceKind && this.resourceKind !== 'config' ? this.resourceKind + '_provider' : 'config') + '/',
                 sub_overwrite_url: subOverwriteFileUrls
             }, function(x, status) {
+                if (ApiCredentialManager.isAuthFailure(x, status)) {
+                    self.restoreBusyState(busyState);
+                    return;
+                }
                 if (x && x.status == 200) {
                     self.finishUpload(targetName);
                 } else {
@@ -3862,11 +3966,16 @@ var ConfigUploader = {
             }
         })
         .catch(function(error) {
+            if (!ApiCredentialManager.isValid()) {
+                self.restoreBusyState(busyState);
+                return;
+            }
             self.handleError('<%:Upload failed:%> ' + error.message);
         });
     },
 
     processSubscription: function() {
+        if (!ApiCredentialManager.isValid()) return;
         var url = document.getElementById('subscribe-url-input').value.trim();
         var filename = document.getElementById('config-filename-input').value.trim();
         if (this.editFilename && filename !== this.editFilename) {
@@ -3979,6 +4088,7 @@ var ConfigUploader = {
         var submitBtn = document.getElementById('config-upload-submit');
         var cancelBtn = document.getElementById('config-upload-cancel');
         var statusText = document.getElementById('config-upload-status-text');
+        var busyState = { text: statusText.textContent, isError: statusText.classList.contains('is-error') };
 
         submitBtn.disabled = true;
         cancelBtn.disabled = true;
@@ -4043,21 +4153,32 @@ var ConfigUploader = {
         this.lastParams = params;
 
         if (!this.editHasAge && !ageSecret && !agePublic) {
-            this.runSubscription(params);
+            this.runSubscription(params, busyState);
             return;
         }
         this.saveAgeConfig(filename, ageSecret, agePublic, ageAlgo, function() {
+            if (!ApiCredentialManager.isValid()) {
+                self.restoreBusyState(busyState);
+                return;
+            }
             if (!url) {
                 self.isProcessing = false;
                 finishSave();
                 return;
             }
-            self.runSubscription(params);
+            self.runSubscription(params, busyState);
+        }, null, null, function() {
+            self.restoreBusyState(busyState);
         });
     },
 
     // The update call defers the core restart to the switch step of this flow.
-    runSubscription: function(params) {
+    runSubscription: function(params, busyState) {
+        if (!ApiCredentialManager.isValid()) {
+            if (busyState) this.restoreBusyState(busyState);
+            else this.isProcessing = false;
+            return;
+        }
         var self = this;
         this.isProcessing = true;
         this.pendingResult = null;
@@ -4068,11 +4189,25 @@ var ConfigUploader = {
         SubPanel.startTimer('sub-elapsed', 0);
         SubPanel.startStream('sub-log-host', 'openclash.sh', function() {
             XHR.get('<%=url("admin", "services", "openclash", "add_subscription")%>', params, function(x, data) {
+                if (ApiCredentialManager.isAuthFailure(x, data)) {
+                    self.isProcessing = false;
+                    SubPanel.stopTimer();
+                    SubPanel.stopStream();
+                    SubPanel.stopPoll();
+                    return;
+                }
                 if (x && x.status == 200 && data && data.status === 'success') {
                     XHR.get('<%=url("admin", "services", "openclash", "update_config")%>', {
                         filename: params.name,
                         no_restart: '1'
                     }, function(x2, data2) {
+                        if (ApiCredentialManager.isAuthFailure(x2, data2)) {
+                            self.isProcessing = false;
+                            SubPanel.stopTimer();
+                            SubPanel.stopStream();
+                            SubPanel.stopPoll();
+                            return;
+                        }
                         if (x2 && x2.status == 200 && data2 && data2.status === 'success') {
                             SubPanel.stopTimer();
                             self.isProcessing = false;
@@ -4111,6 +4246,10 @@ var ConfigUploader = {
         SubPanel.setStage(4);
         SubPanel.markProgressDone();
         this.pendingResult = { params: params };
+        if (params) {
+            var file = params.config_file || (params.name ? params.name + '.yaml' : '');
+            if (file) this.notifyConfigEditor(file);
+        }
     },
 
     openPendingResult: function() {
@@ -4143,19 +4282,23 @@ var ConfigUploader = {
     },
 
     refreshResult: function() {
-        if (!this.lastParams) return;
+        if (!this.lastParams || !ApiCredentialManager.isValid()) return;
         var self = this;
-        SubPanel.startResultLoading();
-        XHR.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
+        SubPanel.startResultLoading(true);
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: this.lastParams.config_file
         }, function(x, data) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+                SubPanel.resultLoadDone();
+                return;
+            }
             if (x && x.status == 200 && data && data.status === 'success') {
                 SubPanel.renderFromStats(data, self.lastParams);
             } else {
                 SubPanel.showStatsUnavailable();
                 SubPanel.resultLoadDone();
             }
-        });
+        }, { ocPriority: 1 });
         SubPanel.refreshSubInfo(this.lastParams);
     },
 
@@ -4234,6 +4377,19 @@ var ConfigUploader = {
             }
         }
         return headers.join('\n');
+    },
+
+    restoreBusyState: function(state) {
+        this.isProcessing = false;
+        if (this.progressBar) this.progressBar.hide();
+        var cancelBtn = document.getElementById('config-upload-cancel');
+        if (cancelBtn) cancelBtn.disabled = false;
+        var statusText = document.getElementById('config-upload-status-text');
+        if (statusText && state) {
+            statusText.textContent = state.text;
+            statusText.classList.toggle('is-error', !!state.isError);
+        }
+        this.updateSubmitButton();
     },
 
     handleError: function(message) {
@@ -4508,10 +4664,11 @@ var CoreStartFlow = {
 
     // restarts can start elsewhere, so keep polling: the dialog opens mid-restart showing live progress
     viewPoll: function(attempt) {
+        if (!ApiCredentialManager.isValid()) return;
         var self = this;
         if (this.mode !== 'view' || !this.isShown()) return;
         if (attempt > 80) return;
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1 });
         this.viewPollXhr = xhr;
         var retry = function() {
             if (self.viewPollXhr !== xhr) return;
@@ -4527,6 +4684,7 @@ var CoreStartFlow = {
             if (self.mode !== 'view' || !self.isShown()) return;
             var data = null;
             try { data = JSON.parse(xhr.responseText); } catch (e) {}
+            if (xhr.ocAuthBlocked || ApiCredentialManager.isAuthFailure(xhr, data)) return;
             self.applyViewSample(xhr, data, attempt);
             self.viewPollTimer = setTimeout(function() { self.viewPoll(attempt + 1); }, 1500);
         };

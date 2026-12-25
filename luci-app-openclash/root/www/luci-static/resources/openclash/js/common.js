@@ -205,7 +205,7 @@ function ocI18nReady(cb) {
     if (cb) ocI18nWaiters.push(cb);
     if (ocI18nState === 1) return;
     ocI18nState = 1;
-    var xhr = new XMLHttpRequest();
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 3, ocInspect: false });
     xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/translate_lmo?l=' +
         encodeURIComponent((window.ocLang || '').toLowerCase()) + '&v=' + encodeURIComponent(window.ocPluginVer || ''), true);
     xhr.responseType = 'arraybuffer';
@@ -563,7 +563,7 @@ function ocApplyCustomAccent() {
 // the router-side copy (uci theme_mode/theme_name/theme_custom) wins on load so every
 // browser follows the theme that was saved once
 function ocSyncThemeFromUci() {
-    var xhr = new XMLHttpRequest();
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 3, ocInspect: false });
     xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/theme_get', true);
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
     xhr.onreadystatechange = function() {
@@ -584,7 +584,7 @@ function ocSyncThemeFromUci() {
 }
 
 function ocSaveThemeToUci() {
-    var xhr = new XMLHttpRequest();
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2, ocInspect: false });
     xhr.open('POST', '/cgi-bin/luci/admin/services/openclash/theme_save', true);
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
@@ -1667,7 +1667,7 @@ function ocProgressBarUpdater(bar, label) {
 // object resolves the promise (a plain JSON reply resolves the same way).
 function ocPostNdjson(url, formData, onProgress) {
     return new Promise(function(resolve) {
-        var req = new XMLHttpRequest();
+        var req = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
         var settled = false;
         var processed = 0;
         var pending = '';
@@ -1695,7 +1695,11 @@ function ocPostNdjson(url, formData, onProgress) {
                 } catch (e) {
                     continue;
                 }
-                if (data.type === 'progress') {
+                if (ApiCredentialManager.isAuthError(data)) {
+                    ApiCredentialManager.handle(data);
+                    finish(data);
+                    return;
+                } else if (data.type === 'progress') {
                     if (onProgress) onProgress(data.received || 0, data.total || 0);
                 } else {
                     finish(data);
@@ -1715,7 +1719,7 @@ function ocPostNdjson(url, formData, onProgress) {
 // Resolves {status, ok, data} for any HTTP reply; rejects only on network failure.
 function ocPostFormWithProgress(url, formData, onProgress) {
     return new Promise(function(resolve, reject) {
-        var req = new XMLHttpRequest();
+        var req = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
         req.open('POST', url, true);
         req.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
         if (req.upload && onProgress) {
@@ -1727,6 +1731,7 @@ function ocPostFormWithProgress(url, formData, onProgress) {
         req.onload = function() {
             var data = null;
             try { data = JSON.parse(req.responseText || 'null'); } catch (e) {}
+            if (ApiCredentialManager.isAuthError(data)) ApiCredentialManager.handle(data);
             resolve({
                 status: req.status,
                 ok: req.status >= 200 && req.status < 300,
@@ -2145,6 +2150,938 @@ function ocToast(message, kind) {
     return toast;
 }
 
+// Shared validity of the oixCloud sign-in token for panels that poll oix_info, oix_checkin
+// or subscription info. Those replies use code "auth" once the token is rejected; latch that
+// state so other pollers stop before their next request instead of saving empty results, and
+// fail() keeps a single toast for the whole page until reset() follows a fresh sign-in.
+// The manager is also the single LuCI request entry: XHR.get/post/poll, native XHR created by
+// ApiCredentialManager.xhr() and fetch() share one auth gate, stream-aware scheduler and
+// visibility-aware poll control. When invalid, managed LuCI calls are skipped with a
+// synthetic code "auth" reply unless the call opts out with allowInvalid/ocAllowInvalid;
+// external requests never wait on the credential state. Shared options for xhr()/fetch():
+// ocAllowInvalid bypasses the gate for recovery/public calls, ocPriority orders queued normal
+// requests (0 urgent login, 1 UI action, 2 default, 3 background), ocLane "stream" bypasses
+// the normal concurrency cap for long-lived NDJSON/log/backup streams, and ocInspect false
+// skips JSON auth parsing for binary or non-JSON replies. common.js is included by several
+// templates on one page, so the instance lives on window to keep the latch, toast dedupe,
+// scheduler and single XHR wrapper across those re-executions.
+
+var OC_XHR_EVENT_TYPES = ['readystatechange', 'loadstart', 'progress', 'load', 'loadend', 'error', 'timeout', 'abort'];
+var OC_JSON_INSPECT_LIMIT = 65536; // auth replies above this size are not parsed for code "auth"
+var OC_XHR_SLOT_TIMEOUT_MS = 120000; // frees a normal slot when LuCI never reports completion
+
+function ocAbortError() {
+    try {
+        if (typeof DOMException === 'function') return new DOMException('The operation was aborted.', 'AbortError');
+    } catch (e) {}
+    var error = new Error('The operation was aborted.');
+    error.name = 'AbortError';
+    return error;
+}
+
+var OC_DEFAULT_REQUEST_OPTIONS = {
+    ocAllowInvalid: undefined,
+    ocPriority: undefined,
+    ocLane: undefined,
+    ocInspect: undefined
+};
+
+function ocNormalizeRequestOptions(options) {
+    if (!options) return OC_DEFAULT_REQUEST_OPTIONS;
+    var allowInvalid = options.ocAllowInvalid !== undefined ? options.ocAllowInvalid : options.allowInvalid;
+    var priority = options.ocPriority !== undefined ? options.ocPriority : options.priority;
+    var lane = options.ocLane !== undefined ? options.ocLane : options.lane;
+    var inspect = options.ocInspect !== undefined ? options.ocInspect : options.inspect;
+    return {
+        ocAllowInvalid: allowInvalid === undefined ? undefined : !!allowInvalid,
+        ocPriority: typeof priority === 'number' ? priority : undefined,
+        ocLane: lane ? String(lane) : undefined,
+        ocInspect: inspect === undefined ? undefined : inspect !== false
+    };
+}
+
+// Native XHR facade for uploads, downloads and NDJSON streams: the native request is only
+// opened when the scheduler grants a slot, and done/state events still fire on the same wrapper
+// so existing progress parsers and abort cleanup keep working unchanged.
+function OcManagedXhr(manager, options) {
+    this.ocManager = manager;
+    this.ocOptions = ocNormalizeRequestOptions(options);
+    this.ocNative = null;
+    this.ocUpload = { onprogress: null };
+    this.ocHandlers = {};
+    this.ocListeners = {};
+    this.ocHeaders = [];
+    this.ocMethod = '';
+    this.ocUrl = '';
+    this.ocAsync = true;
+    this.ocUser = undefined;
+    this.ocPassword = undefined;
+    this.ocBody = null;
+    this.ocResponseTypeValue = '';
+    this.ocTimeoutValue = 0;
+    this.ocWithCredentialsValue = false;
+    this.ocMimeType = null;
+    this.ocOpened = false;
+    this.ocStarted = false;
+    this.ocSent = false;
+    this.ocBlocked = false;
+    this.ocBlockedState = null;
+    this.ocBlockedTimer = null;
+    this.ocBlockedDone = false;
+    this.ocAborted = false;
+    this.ocRelease = null;
+    this.ocTask = null;
+    this.ocAuthPayload = null;
+    this.ocAuthText = '';
+    this.ocInspected = false;
+}
+
+OcManagedXhr.prototype = {
+    constructor: OcManagedXhr,
+
+    ocEmit: function(type, event) {
+        var evt = event || { type: type, target: this };
+        var handler = this.ocHandlers[type];
+        if (typeof handler === 'function') handler.call(this, evt);
+        var listeners = this.ocListeners[type];
+        if (!listeners || !listeners.length) return;
+        listeners = listeners.slice();
+        for (var i = 0; i < listeners.length; i++) listeners[i].call(this, evt);
+    },
+
+    ocReleaseSlot: function() {
+        if (!this.ocRelease) return;
+        var release = this.ocRelease;
+        this.ocRelease = null;
+        release();
+    },
+
+    ocEnsureNative: function() {
+        if (this.ocNative) return this.ocNative;
+        var native = new window.XMLHttpRequest();
+        var self = this;
+        this.ocNative = native;
+        OC_XHR_EVENT_TYPES.forEach(function(type) {
+            native.addEventListener(type, function(event) {
+                if ((type === 'load' || (type === 'readystatechange' && native.readyState === 4)) && !self.ocBlocked) {
+                    self.ocInspectNative();
+                }
+                if (type === 'loadend') self.ocReleaseSlot();
+                self.ocEmit(type, event);
+            });
+        });
+        if (native.upload && typeof this.ocUpload.onprogress === 'function') {
+            native.upload.onprogress = this.ocUpload.onprogress;
+        }
+        return native;
+    },
+
+    ocApplyOpen: function() {
+        var native = this.ocEnsureNative();
+        native.open(this.ocMethod, this.ocUrl, this.ocAsync, this.ocUser, this.ocPassword);
+        if (this.ocMimeType) native.overrideMimeType(this.ocMimeType);
+        if (this.ocResponseTypeValue) native.responseType = this.ocResponseTypeValue;
+        if (this.ocTimeoutValue) native.timeout = this.ocTimeoutValue;
+        if (this.ocWithCredentialsValue) native.withCredentials = true;
+        for (var i = 0; i < this.ocHeaders.length; i++) {
+            native.setRequestHeader(this.ocHeaders[i][0], this.ocHeaders[i][1]);
+        }
+    },
+
+    ocInspectNative: function() {
+        if (this.ocInspected || this.ocOptions.ocInspect === false || !this.ocManager.isLuciUrl(this.ocUrl)) return;
+        this.ocInspected = true;
+        try {
+            if (this.ocResponseTypeValue === 'json') {
+                var data = this.ocNative.response;
+                if (this.ocManager.isAuthError(data)) {
+                    this.ocAuthPayload = data;
+                    this.ocAuthText = JSON.stringify(data);
+                    this.ocManager.handle(data);
+                }
+                return;
+            }
+            if (this.ocResponseTypeValue && this.ocResponseTypeValue !== 'text') return;
+            var text = this.ocNative.responseText;
+            if (text && text.length <= OC_JSON_INSPECT_LIMIT) {
+                var parsed = this.ocManager.inspectText(text);
+                if (this.ocManager.isAuthError(parsed)) {
+                    this.ocAuthPayload = parsed;
+                    this.ocAuthText = JSON.stringify(parsed);
+                }
+            }
+        } catch (e) {}
+    },
+
+    ocDeliverBlocked: function() {
+        var self = this;
+        var payload = this.ocManager.authPayload();
+        var text = JSON.stringify(payload);
+        this.ocBlocked = true;
+        this.ocBlockedState = {
+            readyState: 1,
+            status: 401,
+            statusText: 'Unauthorized',
+            responseText: text,
+            response: null,
+            responseURL: this.ocUrl
+        };
+        this.ocBlockedTimer = setTimeout(function() {
+            if (self.ocAborted || self.ocBlockedDone) return;
+            self.ocBlockedDone = true;
+            self.ocBlockedState.readyState = 4;
+            if (self.ocResponseTypeValue === 'json') self.ocBlockedState.response = payload;
+            else if (self.ocResponseTypeValue === 'blob' && typeof Blob === 'function') {
+                self.ocBlockedState.response = new Blob([text], { type: 'application/json' });
+            } else if (!self.ocResponseTypeValue || self.ocResponseTypeValue === 'text') {
+                self.ocBlockedState.response = text;
+            }
+            self.ocEmit('readystatechange', { type: 'readystatechange', target: self });
+            self.ocEmit('load', { type: 'load', target: self });
+            self.ocEmit('loadend', { type: 'loadend', target: self });
+        }, 0);
+    },
+
+    open: function(method, url, async, user, password) {
+        this.ocMethod = method;
+        this.ocUrl = String(url);
+        this.ocAsync = async !== false;
+        this.ocUser = user;
+        this.ocPassword = password;
+        this.ocHeaders = [];
+        this.ocOpened = true;
+    },
+
+    setRequestHeader: function(name, value) {
+        this.ocHeaders.push([name, value]);
+    },
+
+    overrideMimeType: function(mime) {
+        this.ocMimeType = mime;
+        if (this.ocStarted && this.ocNative) this.ocNative.overrideMimeType(mime);
+    },
+
+    send: function(body) {
+        if (!this.ocOpened) throw new Error('InvalidStateError: XMLHttpRequest not opened');
+        if (this.ocStarted || this.ocBlocked || this.ocSent) return;
+        this.ocSent = true;
+        this.ocBody = body;
+        var allowInvalid = this.ocOptions.ocAllowInvalid;
+        if (allowInvalid === undefined) allowInvalid = !this.ocManager.isLuciUrl(this.ocUrl);
+        if (!this.ocManager.isValid() && !allowInvalid) {
+            this.ocDeliverBlocked();
+            return;
+        }
+        var self = this;
+        if (this.ocAsync === false) {
+            this.ocStarted = true;
+            this.ocApplyOpen();
+            this.ocNative.send(body);
+            return;
+        }
+        this.ocTask = this.ocManager.scheduleRequest({
+            priority: this.ocOptions.ocPriority,
+            lane: this.ocOptions.ocLane
+        }, function(done) {
+            self.ocRelease = done;
+            self.ocStarted = true;
+            try {
+                self.ocApplyOpen();
+                self.ocNative.send(self.ocBody);
+            } catch (e) {
+                done();
+                self.ocRelease = null;
+                throw e;
+            }
+        });
+    },
+
+    abort: function() {
+        this.ocAborted = true;
+        if (this.ocBlockedTimer) {
+            clearTimeout(this.ocBlockedTimer);
+            this.ocBlockedTimer = null;
+        }
+        if (this.ocBlocked) {
+            if (!this.ocBlockedDone) {
+                this.ocBlockedDone = true;
+                var blockedSelf = this;
+                setTimeout(function() {
+                    blockedSelf.ocEmit('abort', { type: 'abort', target: blockedSelf });
+                    blockedSelf.ocEmit('loadend', { type: 'loadend', target: blockedSelf });
+                }, 0);
+            }
+            return;
+        }
+        if (this.ocTask && this.ocTask.cancel && !this.ocTask.started) {
+            if (this.ocTask.cancel()) {
+                this.ocTask = null;
+                var queuedSelf = this;
+                setTimeout(function() {
+                    queuedSelf.ocEmit('abort', { type: 'abort', target: queuedSelf });
+                    queuedSelf.ocEmit('loadend', { type: 'loadend', target: queuedSelf });
+                }, 0);
+                return;
+            }
+        }
+        if (this.ocStarted) {
+            try { this.ocNative.abort(); } catch (e) {}
+        }
+    },
+
+    getResponseHeader: function(name) {
+        if (this.ocBlocked || this.ocAuthPayload) {
+            return String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null;
+        }
+        if (!this.ocNative) return null;
+        return this.ocNative.getResponseHeader(name);
+    },
+
+    getAllResponseHeaders: function() {
+        if (this.ocBlocked || this.ocAuthPayload) return 'content-type: application/json\r\n';
+        if (!this.ocNative) return '';
+        return this.ocNative.getAllResponseHeaders();
+    },
+
+    addEventListener: function(type, listener) {
+        if (typeof listener !== 'function') return;
+        if (!this.ocListeners[type]) this.ocListeners[type] = [];
+        if (this.ocListeners[type].indexOf(listener) < 0) this.ocListeners[type].push(listener);
+    },
+
+    removeEventListener: function(type, listener) {
+        var list = this.ocListeners[type];
+        if (!list) return;
+        var index = list.indexOf(listener);
+        if (index >= 0) list.splice(index, 1);
+    }
+};
+
+OC_XHR_EVENT_TYPES.forEach(function(type) {
+    Object.defineProperty(OcManagedXhr.prototype, 'on' + type, {
+        get: function() { return this.ocHandlers[type] || null; },
+        set: function(handler) { this.ocHandlers[type] = typeof handler === 'function' ? handler : null; }
+    });
+});
+
+Object.defineProperties(OcManagedXhr.prototype, {
+    ocAuthBlocked: {
+        get: function() { return !!(this.ocBlocked || this.ocAuthPayload); }
+    },
+    readyState: {
+        get: function() {
+            if (this.ocBlocked) return this.ocBlockedState.readyState;
+            if (this.ocAuthPayload) return 4;
+            if (this.ocOpened && !this.ocStarted) return 1;
+            return this.ocNative ? this.ocNative.readyState : 0;
+        }
+    },
+    status: {
+        get: function() {
+            if (this.ocBlocked) return this.ocBlockedState.status;
+            if (this.ocAuthPayload) return 401;
+            return this.ocNative ? this.ocNative.status : 0;
+        }
+    },
+    statusText: {
+        get: function() {
+            if (this.ocBlocked) return this.ocBlockedState.statusText;
+            if (this.ocAuthPayload) return 'Unauthorized';
+            return this.ocNative ? this.ocNative.statusText : '';
+        }
+    },
+    responseText: {
+        get: function() {
+            if (this.ocBlocked) return this.ocBlockedState.responseText;
+            if (this.ocAuthPayload) return this.ocAuthText || (this.ocAuthText = JSON.stringify(this.ocAuthPayload));
+            return this.ocNative ? this.ocNative.responseText : '';
+        }
+    },
+    response: {
+        get: function() {
+            if (this.ocBlocked) return this.ocBlockedState.response;
+            if (this.ocAuthPayload) {
+                if (this.ocResponseTypeValue === 'json') return this.ocAuthPayload;
+                var text = this.ocAuthText || (this.ocAuthText = JSON.stringify(this.ocAuthPayload));
+                if (this.ocResponseTypeValue === 'blob' && typeof Blob === 'function') {
+                    return new Blob([text], { type: 'application/json' });
+                }
+                if (!this.ocResponseTypeValue || this.ocResponseTypeValue === 'text') return text;
+                return null;
+            }
+            return this.ocNative ? this.ocNative.response : null;
+        }
+    },
+    responseURL: {
+        get: function() {
+            if (this.ocBlocked) return this.ocBlockedState.responseURL;
+            return this.ocNative ? this.ocNative.responseURL : '';
+        }
+    },
+    responseType: {
+        get: function() { return this.ocResponseTypeValue; },
+        set: function(value) {
+            this.ocResponseTypeValue = String(value || '');
+            if (this.ocStarted && this.ocNative) this.ocNative.responseType = this.ocResponseTypeValue;
+        }
+    },
+    timeout: {
+        get: function() { return this.ocTimeoutValue; },
+        set: function(value) {
+            this.ocTimeoutValue = Number(value) || 0;
+            if (this.ocStarted && this.ocNative) this.ocNative.timeout = this.ocTimeoutValue;
+        }
+    },
+    withCredentials: {
+        get: function() { return this.ocWithCredentialsValue; },
+        set: function(value) {
+            this.ocWithCredentialsValue = !!value;
+            if (this.ocStarted && this.ocNative) this.ocNative.withCredentials = this.ocWithCredentialsValue;
+        }
+    },
+    upload: {
+        get: function() { return this.ocUpload; }
+    }
+});
+
+var ApiCredentialManager = window.ocApiCredentialManager || {
+    valid: true,
+    notified: false,
+    message: '',
+    pollSeen: false,
+    pollHalted: false,
+    invalidListeners: [],
+    origGet: null,
+    origPost: null,
+    origPoll: null,
+    maxConcurrentRequests: 4,
+    activeRequests: 0,
+    requestQueue: [],
+    requestSeq: 0,
+    visibilityBound: false,
+
+    isValid: function() {
+        return this.valid;
+    },
+
+    isAuthError: function(status) {
+        return !!(status && status.code === 'auth');
+    },
+
+    isAuthFailure: function(xhr, data) {
+        if (xhr && xhr.ocAuthBlocked) return true;
+        if (this.isAuthError(data)) return true;
+        return !!(xhr && this.isAuthError(xhr.response));
+    },
+
+    isLuciUrl: function(url) {
+        var text = String(url || '');
+        if (text.indexOf('/cgi-bin/luci/') === 0 || text.indexOf('cgi-bin/luci/') === 0) return true;
+        if (/^https?:\/\//i.test(text)) {
+            try {
+                var parsed = new URL(text);
+                var origin = window.location && window.location.origin;
+                return (!origin || parsed.origin === origin) && parsed.pathname.indexOf('/cgi-bin/luci/') === 0;
+            } catch (e) {
+                return false;
+            }
+        }
+        return false;
+    },
+
+    handle: function(status) {
+        if (!this.isAuthError(status)) return false;
+        this.fail(status.error || (status.result && typeof status.result === 'object' && status.result.msg) || '');
+        return true;
+    },
+
+    onInvalid: function(listener) {
+        if (typeof listener !== 'function') return null;
+        if (!this.invalidListeners) this.invalidListeners = [];
+        if (this.invalidListeners.indexOf(listener) < 0) this.invalidListeners.push(listener);
+        return listener;
+    },
+
+    notifyInvalid: function() {
+        var list = this.invalidListeners;
+        if (!list || !list.length) return;
+        list = list.slice();
+        for (var i = 0; i < list.length; i++) {
+            try { list[i](); } catch (e) {}
+        }
+    },
+
+    fail: function(message) {
+        if (message) this.message = String(message);
+        if (!this.message) this.message = '<%:Sign-in token is invalid or expired, please sign in again%>';
+        var wasValid = this.valid;
+        this.valid = false;
+        this.pausePolling();
+        if (wasValid) this.notifyInvalid();
+        if (this.notified) return;
+        this.notified = true;
+        if (typeof ocToast === 'function') ocToast(this.message, 'error');
+    },
+
+    reset: function() {
+        this.valid = true;
+        this.notified = false;
+        this.message = '';
+        this.resumePolling();
+    },
+
+    snapshotPollUi: function() {
+        var snap = { displays: [], indicators: [] };
+        var ids = ['xhr_poll_status', 'xhr_poll_status_on', 'xhr_poll_status_off'];
+        var i;
+        for (i = 0; i < ids.length; i++) {
+            var el = document.getElementById(ids[i]);
+            if (el) snap.displays.push({ el: el, display: el.style.display });
+        }
+        var indicators = document.querySelectorAll ? document.querySelectorAll('#indicators span[data-indicator]') : [];
+        for (i = 0; i < indicators.length; i++) {
+            var node = indicators[i];
+            snap.indicators.push({
+                el: node,
+                text: node.firstChild ? node.firstChild.data : node.textContent,
+                hasTextNode: !!(node.firstChild && node.firstChild.nodeType === 3),
+                style: node.getAttribute('data-style')
+            });
+        }
+        return snap;
+    },
+
+    restorePollUi: function(snap) {
+        if (!snap) return;
+        var i;
+        for (i = 0; i < snap.displays.length; i++) {
+            snap.displays[i].el.style.display = snap.displays[i].display;
+        }
+        for (i = 0; i < snap.indicators.length; i++) {
+            var item = snap.indicators[i];
+            if (item.hasTextNode && item.el.firstChild) item.el.firstChild.data = item.text;
+            else item.el.textContent = item.text;
+            if (item.style === null) item.el.removeAttribute('data-style');
+            else item.el.setAttribute('data-style', item.style);
+        }
+    },
+
+    pausePolling: function() {
+        if (!this.pollSeen || this.pollHalted) return;
+        if (typeof window.XHR === 'undefined' || typeof window.XHR.halt !== 'function') return;
+        var snapshot = null;
+        try { snapshot = this.snapshotPollUi(); } catch (e) {}
+        try {
+            window.XHR.halt();
+            this.pollHalted = true;
+        } catch (e) {}
+        // XHR.halt toggles LuCI's poll indicator; expiry must leave the page exactly as it was
+        try { this.restorePollUi(snapshot); } catch (e) {}
+    },
+
+    resumePolling: function() {
+        if (!this.pollHalted || !this.valid) return;
+        if (document.visibilityState === 'hidden') return;
+        this.pollHalted = false;
+        if (typeof window.XHR === 'undefined' || typeof window.XHR.run !== 'function') return;
+        try { window.XHR.run(); } catch (e) {}
+    },
+
+    bindVisibility: function() {
+        if (this.visibilityBound || !document.addEventListener) return;
+        this.visibilityBound = true;
+        var self = this;
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'hidden') self.pausePolling();
+            else self.resumePolling();
+        });
+    },
+
+    authPayload: function() {
+        return {
+            code: 'auth',
+            error: this.message || '<%:Sign-in token is invalid or expired, please sign in again%>'
+        };
+    },
+
+    createAuthXhr: function(payload) {
+        payload = this.isAuthError(payload) ? payload : this.authPayload();
+        var text = JSON.stringify(payload);
+        return {
+            status: 401,
+            statusText: 'Unauthorized',
+            readyState: 4,
+            responseText: text,
+            response: payload,
+            responseURL: '',
+            ocAuthBlocked: true,
+            getResponseHeader: function(name) {
+                return String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null;
+            },
+            getAllResponseHeaders: function() {
+                return 'content-type: application/json\r\n';
+            }
+        };
+    },
+
+    deliverBlocked: function(callback) {
+        if (typeof callback !== 'function') return;
+        var payload = this.authPayload();
+        var xhr = this.createAuthXhr(payload);
+        setTimeout(function() { callback(xhr, payload); }, 0);
+    },
+
+    inspectText: function(text) {
+        if (!text || text.length > OC_JSON_INSPECT_LIMIT) return null;
+        var trimmed = String(text).replace(/^\s+/, '');
+        if (!trimmed || trimmed.charAt(0) !== '{') return null;
+        // skip the JSON.parse on ordinary LuCI replies: auth payloads carry code "auth"
+        if (trimmed.indexOf('"code"') < 0 || trimmed.indexOf('auth') < 0) return null;
+        var payload;
+        try { payload = JSON.parse(trimmed); } catch (e) { return null; }
+        if (!this.isAuthError(payload)) return payload;
+        this.handle(payload);
+        return payload;
+    },
+
+    inspectResponse: function(xhr, data) {
+        if (this.isAuthError(data)) {
+            this.handle(data);
+            return data;
+        }
+        if (!data && xhr && typeof xhr.responseText === 'string' && xhr.responseText.length) {
+            var parsed = this.inspectText(xhr.responseText);
+            if (this.isAuthError(parsed)) return parsed;
+        }
+        return data;
+    },
+
+    scheduleRequest: function(options, start) {
+        options = options || {};
+        var self = this;
+        var lane = options.lane;
+        var task = {
+            priority: typeof options.priority === 'number' ? options.priority : 2,
+            seq: ++this.requestSeq,
+            started: false,
+            finished: false,
+            cancelled: false,
+            start: start
+        };
+        task.done = function() {
+            if (task.finished) return;
+            task.finished = true;
+            if (lane !== 'stream') {
+                self.activeRequests = Math.max(0, self.activeRequests - 1);
+                self.drainRequestQueue();
+            }
+        };
+        task.cancel = function() {
+            if (task.finished || task.started) return false;
+            task.cancelled = true;
+            task.finished = true;
+            var index = self.requestQueue.indexOf(task);
+            if (index >= 0) self.requestQueue.splice(index, 1);
+            return true;
+        };
+        if (lane === 'stream' || (this.activeRequests < this.maxConcurrentRequests && this.requestQueue.length === 0)) {
+            if (lane !== 'stream') this.activeRequests++;
+            task.started = true;
+            try {
+                task.start(task.done);
+            } catch (error) {
+                task.done();
+                throw error;
+            }
+        } else {
+            this.requestQueue.push(task);
+            this.requestQueue.sort(function(a, b) { return a.priority - b.priority || a.seq - b.seq; });
+            this.drainRequestQueue();
+        }
+        return task;
+    },
+
+    drainRequestQueue: function() {
+        while (this.requestQueue.length && this.activeRequests < this.maxConcurrentRequests) {
+            var task = this.requestQueue.shift();
+            if (task.cancelled || task.finished) continue;
+            this.activeRequests++;
+            task.started = true;
+            try {
+                task.start(task.done);
+            } catch (error) {
+                task.done();
+                throw error;
+            }
+        }
+    },
+
+    sendXhr: function(method, args, options) {
+        var opts = ocNormalizeRequestOptions(options);
+        var callback = typeof args[2] === 'function' ? args[2] : null;
+        var allowInvalid = opts.ocAllowInvalid;
+        var priority = opts.ocPriority;
+        var lane = opts.ocLane;
+        if (!this.isValid() && !allowInvalid) {
+            this.deliverBlocked(callback);
+            return undefined;
+        }
+        if (!this.origGet && !this.installXhrGuard()) {
+            this.deliverBlocked(callback);
+            return undefined;
+        }
+        var orig = method === 'POST' ? this.origPost : this.origGet;
+        if (typeof orig !== 'function') {
+            this.deliverBlocked(callback);
+            return undefined;
+        }
+        var self = this;
+        var result;
+        var task = this.scheduleRequest({ priority: priority, lane: lane }, function(done) {
+            var settled = false;
+            var networkErrorDelivered = false;
+            var timer = null;
+            var finish = function() {
+                if (settled) return;
+                settled = true;
+                if (timer) { clearTimeout(timer); timer = null; }
+                done();
+            };
+            var callArgs = Array.prototype.slice.call(args);
+            callArgs[2] = function(xhr, data) {
+                if (networkErrorDelivered) return undefined;
+                finish();
+                var payload = self.inspectResponse(xhr, data);
+                if (!callback) return undefined;
+                var cbArgs = Array.prototype.slice.call(arguments);
+                var authPayload = self.isAuthError(payload) ? payload : null;
+                if (authPayload) cbArgs[0] = self.createAuthXhr(authPayload);
+                cbArgs[1] = payload === undefined ? data : payload;
+                return callback.apply(this, cbArgs);
+            };
+            timer = setTimeout(finish, OC_XHR_SLOT_TIMEOUT_MS);
+            try {
+                result = orig.apply(window.XHR, callArgs);
+            } catch (error) {
+                finish();
+                throw error;
+            }
+            if (result && typeof result.then === 'function') {
+                result.then(finish, function() {
+                    if (settled) return;
+                    finish();
+                    if (!callback) return;
+                    networkErrorDelivered = true;
+                    callback.call(window.XHR, {
+                        status: 0,
+                        statusText: '',
+                        readyState: 4,
+                        responseText: '',
+                        response: null,
+                        ocNetworkError: true
+                    }, undefined);
+                });
+            }
+            return result;
+        });
+        return task.started ? result : undefined;
+    },
+
+    blockedFetchResponse: function(payload) {
+        payload = this.isAuthError(payload) ? payload : this.authPayload();
+        var body = JSON.stringify(payload);
+        if (typeof Response === 'function') {
+            try {
+                var response = new Response(body, {
+                    status: 401,
+                    statusText: 'Unauthorized',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                try { Object.defineProperty(response, 'ocAuthBlocked', { value: true }); } catch (e) {}
+                return response;
+            } catch (e) {}
+        }
+        return {
+            ok: false,
+            status: 401,
+            statusText: 'Unauthorized',
+            ocAuthBlocked: true,
+            headers: {
+                get: function(name) {
+                    return String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null;
+                }
+            },
+            text: function() { return Promise.resolve(body); },
+            json: function() { return Promise.resolve(payload); }
+        };
+    },
+
+    fetch: function(url, options) {
+        var self = this;
+        var opts = ocNormalizeRequestOptions(options);
+        var nativeOptions = {};
+        if (options) {
+            var keys = Object.keys(options);
+            for (var i = 0; i < keys.length; i++) {
+                var key = keys[i];
+                if (key.indexOf('oc') === 0) continue;
+                if (key === 'allowInvalid' || key === 'priority' || key === 'lane' || key === 'inspect') continue;
+                nativeOptions[key] = options[key];
+            }
+        }
+        var allowInvalid = opts.ocAllowInvalid !== undefined ? opts.ocAllowInvalid : !this.isLuciUrl(url);
+        var inspect = opts.ocInspect !== false;
+        var priority = opts.ocPriority !== undefined ? opts.ocPriority : 2;
+        var lane = opts.ocLane || 'normal';
+        var signal = nativeOptions.signal;
+        // an aborted request must reject like native fetch even when the gate is closed
+        if (signal && signal.aborted) return Promise.reject(ocAbortError());
+        if (!this.isValid() && !allowInvalid) {
+            return Promise.resolve(this.blockedFetchResponse());
+        }
+        if (typeof window.fetch !== 'function') return Promise.reject(new Error('Fetch API unavailable'));
+        return new Promise(function(resolve, reject) {
+            var settled = false;
+            var task = null;
+            var abortHandler = null;
+            var cleanup = function() {
+                if (signal && abortHandler && signal.removeEventListener) signal.removeEventListener('abort', abortHandler);
+            };
+            var finish = function(callback, value) {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                callback(value);
+            };
+            if (signal && signal.addEventListener) {
+                abortHandler = function() {
+                    if (task && task.cancel && task.cancel()) finish(reject, ocAbortError());
+                };
+                signal.addEventListener('abort', abortHandler, { once: true });
+            }
+            try {
+                task = self.scheduleRequest({ priority: priority, lane: lane }, function(done) {
+                    var request;
+                    try {
+                        request = window.fetch.call(window, url, nativeOptions);
+                    } catch (error) {
+                        done();
+                        throw error;
+                    }
+                    request.then(function(response) {
+                        done();
+                        var status = response ? response.status : 0;
+                        var canInspect = inspect && self.isLuciUrl(url) && response &&
+                            (response.ok || status === 401 || status === 403);
+                        if (canInspect && response.ok &&
+                            !/application\/json/i.test(response.headers.get('Content-Type') || '')) {
+                            canInspect = false;
+                        }
+                        if (!canInspect) {
+                            finish(resolve, response);
+                            return null;
+                        }
+                        var length = parseInt(response.headers.get('Content-Length') || '', 10);
+                        if (!isNaN(length) && length > OC_JSON_INSPECT_LIMIT) {
+                            finish(resolve, response);
+                            return null;
+                        }
+                        var clone;
+                        try {
+                            clone = response.clone();
+                        } catch (e) {
+                            finish(resolve, response);
+                            return null;
+                        }
+                        try {
+                            clone.text().then(function(text) {
+                                var parsed = self.inspectText(text);
+                                finish(resolve, self.isAuthError(parsed) ? self.blockedFetchResponse(parsed) : response);
+                            }, function() {
+                                finish(resolve, response);
+                            });
+                        } catch (e) {
+                            finish(resolve, response);
+                        }
+                        return null;
+                    }, function(error) {
+                        done();
+                        finish(reject, error);
+                    });
+                });
+            } catch (error) {
+                finish(reject, error);
+            }
+        });
+    },
+
+    xhr: function(options) {
+        return new OcManagedXhr(this, options || {});
+    },
+
+    request: function(method, url, data, callback, options) {
+        return this.sendXhr(String(method || 'GET').toUpperCase(), [url, data, callback], options);
+    },
+
+    get: function(url, data, callback, options) {
+        return this.sendXhr('GET', [url, data, callback], options);
+    },
+
+    post: function(url, data, callback, options) {
+        return this.sendXhr('POST', [url, data, callback], options);
+    },
+
+    installXhrGuard: function() {
+        this.bindVisibility();
+        if (window.ocXhrGuardInstalled) return true;
+        if (typeof window.XHR === 'undefined' || typeof window.XHR.get !== 'function') return false;
+        var self = this;
+        this.origGet = window.XHR.get;
+        this.origPost = typeof window.XHR.post === 'function' ? window.XHR.post : null;
+        this.origPoll = typeof window.XHR.poll === 'function' ? window.XHR.poll : null;
+        window.XHR.get = function(url, data, callback) {
+            return self.sendXhr('GET', arguments);
+        };
+        if (this.origPost) {
+            window.XHR.post = function(url, data, callback) {
+                return self.sendXhr('POST', arguments);
+            };
+        }
+        if (this.origPoll) {
+            window.XHR.poll = function(interval, url, data, callback) {
+                if (!self.isValid()) return undefined;
+                self.pollSeen = true;
+                var args = Array.prototype.slice.call(arguments);
+                args[3] = function(xhr, response) {
+                    var payload = self.inspectResponse(xhr, response);
+                    if (self.isAuthFailure(xhr, payload)) return undefined;
+                    if (typeof callback !== 'function') return undefined;
+                    var cbArgs = Array.prototype.slice.call(arguments);
+                    cbArgs[1] = payload === undefined ? response : payload;
+                    return callback.apply(this, cbArgs);
+                };
+                var result = self.origPoll.apply(window.XHR, args);
+                if (!self.isValid() || document.visibilityState === 'hidden') self.pausePolling();
+                return result;
+            };
+        }
+        window.ocXhrGuardInstalled = true;
+        return true;
+    }
+};
+window.ocApiCredentialManager = ApiCredentialManager;
+
+(function() {
+    if (ApiCredentialManager.installXhrGuard()) return;
+    function retry() {
+        if (!ApiCredentialManager.installXhrGuard()) return;
+        document.removeEventListener('DOMContentLoaded', retry);
+        window.removeEventListener('load', retry);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', retry);
+    window.addEventListener('load', retry);
+})();
+
 // keep toasts clear of the floating action buttons (CSS default when the page has none)
 function ocToastClearance() {
     var clearance = 86;
@@ -2421,6 +3358,7 @@ function ocRowSwap(elem, up, store) {
 }
 
 function ocUpdateConfigRow(btn) {
+    if (!ApiCredentialManager.isValid()) return false;
     var filename = btn.dataset.filename || btn.dataset.file || '';
     var params = { filename: filename };
     if (btn.dataset.noRestart === '1') {
@@ -2433,9 +3371,17 @@ function ocUpdateConfigRow(btn) {
     btn.disabled = true;
     if (btn.type !== 'select-one') btn.value = '<%:Updating Config...%>';
     XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "update_config")%>', params, function(x, status) {
+        if (ApiCredentialManager.isAuthFailure(x, status)) {
+            btn.value = originalValue;
+            btn.disabled = false;
+            return;
+        }
         if (x && x.status == 200 && status && status.status === 'success') {
             if (btn.dataset.reloadAfterUpdate === '1') { location.reload(); return; }
             btn.value = '<%:Update Successful%>';
+            if (window.ConfigEditor && typeof window.ConfigEditor.refreshIfOpen === 'function') {
+                window.ConfigEditor.refreshIfOpen('/etc/openclash/config/' + filename, { quiet: true, keepDraft: true });
+            }
         } else {
             if (btn.type === 'select-one') ocToast('<%:Update Failed%>', 'error');
             else btn.value = '<%:Update Failed%>';

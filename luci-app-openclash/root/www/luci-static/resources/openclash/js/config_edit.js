@@ -19,6 +19,8 @@ var ConfigEditor = {
     sourceDraft: null,
     loadId: 0,
     saving: false,
+    loadingContent: false,
+    syncingEditor: false,
     isModified: false,
     currentZoom: 100,
     currentConfigFile: '',
@@ -211,6 +213,7 @@ var ConfigEditor = {
         this.originalContent = null;
         this.sourceDraft = null;
         this.saving = false;
+        this.loadingContent = false;
         this.loadId++;
         this.runtimeContent = '';
         this.isModified = false;
@@ -277,6 +280,7 @@ var ConfigEditor = {
         this.originalContent = null;
         this.sourceDraft = null;
         this.saving = false;
+        this.loadingContent = false;
         this.loadId++;
         this.runtimeContent = '';
         this.isModified = false;
@@ -390,6 +394,7 @@ var ConfigEditor = {
         this.originalContent = null;
         this.sourceDraft = null;
         this.saving = false;
+        this.loadingContent = false;
         this.loadId++;
         if (this.overwriteSidePanel) this.overwriteSidePanel.classList.add('oc-hidden');
         if (!this.isOverwrite) {
@@ -459,7 +464,7 @@ var ConfigEditor = {
                 tabRuntime.classList.remove('active');
             }
             if (saveBtn) {
-                saveBtn.disabled = !!this.saving || !this.isModified;
+                saveBtn.disabled = !!this.saving || !!this.loadingContent || !this.isModified;
             }
             return;
         }
@@ -468,7 +473,7 @@ var ConfigEditor = {
                 tabOriginal.classList.add('active');
                 tabRuntime.classList.remove('active');
                 if (saveBtn) {
-                    saveBtn.disabled = !!this.saving || !this.isModified;
+                    saveBtn.disabled = !!this.saving || !!this.loadingContent || !this.isModified;
                 }
             } else {
                 tabOriginal.classList.remove('active');
@@ -482,22 +487,82 @@ var ConfigEditor = {
 
     // Only writable documents can update the draft, including the left side of a comparison.
     trackSource: function(update) {
-        if (!update.docChanged) return;
+        if (!update.docChanged || this.syncingEditor) return;
+        if (update.transactions && update.transactions.length) {
+            for (var i = 0; i < update.transactions.length; i++) {
+                var tr = update.transactions[i];
+                if (tr && typeof tr.isUserEvent === 'function' && tr.isUserEvent('oc.refresh')) return;
+            }
+        }
         this.sourceDraft = update.state.doc.toString();
         this.isModified = this.sourceDraft !== this.originalContent;
         this.updateSaveButtonState();
     },
 
-    loadConfigContent: function() {
+    // Replace only the changed span so refreshes keep the cursor, selection and scroll position.
+    applyEditorContent: function(view, content) {
+        if (!view || !view.state || !view.state.doc) return false;
+        var oldText = view.state.doc.toString();
+        if (oldText === content) return false;
+        var start = 0;
+        var oldEnd = oldText.length;
+        var newEnd = content.length;
+        var maxPrefix = Math.min(oldEnd, newEnd);
+        while (start < maxPrefix && oldText.charCodeAt(start) === content.charCodeAt(start)) start++;
+        while (oldEnd > start && newEnd > start && oldText.charCodeAt(oldEnd - 1) === content.charCodeAt(newEnd - 1)) {
+            oldEnd--;
+            newEnd--;
+        }
+        this.syncingEditor = true;
+        try {
+            view.dispatch({
+                changes: { from: start, to: oldEnd, insert: content.slice(start, newEnd) },
+                userEvent: 'oc.refresh'
+            });
+        } finally {
+            this.syncingEditor = false;
+        }
+        return true;
+    },
+
+    exitMergeViewState: function(keepTextareaHidden) {
+        var container = document.getElementById('config-mergeview-container');
+        var textarea = document.getElementById('config-editor-textarea');
+        var tabs = document.getElementById('config-mode-tabs');
+        var editor_help = document.getElementById('config-editor-help');
+        var layoutBtn = document.getElementById('config-editor-layout');
+        if (this.mergeViewActive && this.editorInstance) {
+            this.destroyEditor();
+        }
+        this.mergeViewActive = false;
+        window.mergeViewInstance = null;
+        if (container) {
+            container.innerHTML = '';
+            container.classList.add('oc-hidden');
+        }
+        if (!keepTextareaHidden && !this.isOverwrite && textarea) textarea.classList.remove('oc-hidden');
+        if (!this.isOverwrite && tabs) tabs.classList.remove('oc-hidden');
+        if (layoutBtn) {
+            layoutBtn.classList.remove('active');
+            layoutBtn.title = '<%:Compare%>';
+            layoutBtn.setAttribute('aria-label', '<%:Compare%>');
+            layoutBtn.innerHTML = ocIcons.SVG_COMPARE;
+        }
+        if (editor_help) editor_help.innerHTML = ocEditorHelpHtml(false);
+    },
+
+    loadConfigContent: function(options) {
+        var opts = options || {};
+        var force = !!opts.force;
+        var quiet = !!opts.quiet;
+        var keepDraft = opts.keepDraft !== false;
+        if (this.mergeViewActive) this.exitMergeViewState(true);
+
         var loadId = ++this.loadId;
-        if (this.isOverwrite && this.overwriteTarget !== this.currentConfigFile) {
-            this.overwriteTarget = this.currentConfigFile;
-            if (this.editorInstance) this.destroyEditor();
-            document.getElementById('config-editor-textarea').value = '';
-            this.originalContent = null;
-            this.sourceDraft = null;
-            this.saving = false;
-            this.isModified = false;
+        var targetConfigFile = this.currentConfigFile;
+        var switchingOverwrite = this.isOverwrite && this.overwriteTarget !== targetConfigFile;
+        if (this.loadingContent !== switchingOverwrite) {
+            this.loadingContent = switchingOverwrite;
             this.updateSaveButtonState();
         }
         var self = this;
@@ -506,7 +571,7 @@ var ConfigEditor = {
         var mergeview = document.getElementById('config-mergeview-container');
         if (mergeview) mergeview.classList.add('oc-hidden');
 
-        statusText.textContent = '<%:Loading...%>';
+        if (!quiet && statusText) statusText.textContent = '<%:Loading...%>';
 
         var url, mode;
         if (this.isOverwrite) {
@@ -539,9 +604,7 @@ var ConfigEditor = {
             var editorKey = mode + '|' + (readOnly ? 'r' : 'w') + '|' + (lint ? 'l' : 'n');
 
             if (self.editorInstance && self.currentEditorMode === editorKey && !self.mergeViewActive) {
-                self.editorInstance.dispatch({
-                    changes: { from: 0, to: self.editorInstance.state.doc.length, insert: content }
-                });
+                self.applyEditorContent(self.editorInstance, content);
                 self.updateSaveButtonState();
                 textarea.classList.add('oc-hidden');
                 ocHideLoading(textarea.parentNode);
@@ -614,53 +677,144 @@ var ConfigEditor = {
             if (CM6.mirrorThemeScrollbar) CM6.mirrorThemeScrollbar();
         }
 
-        if (!this.isOverwrite) {
+        if (!force && !this.isOverwrite) {
             if (this.currentViewMode === 'original' && this.originalContent !== null) {
                 renderEditor(this.sourceDraft !== null ? this.sourceDraft : this.originalContent, "text/yaml", false, true);
-                statusText.textContent = '<%:Ready%>';
+                if (!quiet && statusText) statusText.textContent = '<%:Ready%>';
                 self.updateModeTabs();
-                return;
+                return Promise.resolve();
             }
             if (this.currentViewMode === 'runtime' && this.runtimeContent) {
                 renderEditor(this.runtimeContent, "text/yaml", true, false);
-                statusText.textContent = '<%:Runtime config (read only)%>';
+                if (!quiet && statusText) statusText.textContent = '<%:Runtime config (read only)%>';
                 self.updateModeTabs();
-                return;
+                return Promise.resolve();
             }
         }
 
-        fetch(url)
+        return ApiCredentialManager.fetch(url, { ocAllowInvalid: true, ocPriority: 1 })
             .then(function(r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.text();
             })
             .then(function(content) {
                 if (loadId !== self.loadId) return;
+                if (switchingOverwrite) {
+                    self.overwriteTarget = targetConfigFile;
+                    self.originalContent = null;
+                    self.sourceDraft = null;
+                    self.saving = false;
+                    self.loadingContent = false;
+                    self.isModified = false;
+                }
                 if (self.currentViewMode === 'runtime' && !self.isOverwrite) {
                     self.runtimeContent = content;
                     renderEditor(self.runtimeContent, "text/yaml", true, false);
-                    statusText.textContent = '<%:Runtime config (read only)%>';
+                    if (!quiet && statusText) statusText.textContent = '<%:Runtime config (read only)%>';
                 } else {
+                    var previousDraft = keepDraft ? self.sourceDraft : null;
                     self.originalContent = content;
-                    self.sourceDraft = null;
-                    self.isModified = false;
-                    renderEditor(self.originalContent, mode, false, !self.isOverwrite);
-                    statusText.textContent = '<%:Ready%>';
+                    if (previousDraft !== null) {
+                        self.sourceDraft = previousDraft;
+                        self.isModified = previousDraft !== content;
+                        renderEditor(previousDraft, mode, false, !self.isOverwrite);
+                    } else {
+                        self.sourceDraft = null;
+                        self.isModified = false;
+                        renderEditor(content, mode, false, !self.isOverwrite);
+                    }
+                    if (!quiet && statusText) statusText.textContent = '<%:Ready%>';
                 }
                 self.updateModeTabs();
+                self.updateSaveButtonState();
             })
             .catch(function(err) {
                 if (loadId !== self.loadId) return;
                 ocHideLoading(textarea.parentNode);
-                statusText.textContent = '<%:Load failed%>';
+                if (!self.editorInstance && textarea) textarea.classList.remove('oc-hidden');
+                if (switchingOverwrite) {
+                    self.loadingContent = false;
+                    if (self.overwriteTarget && self.currentConfigFile !== self.overwriteTarget) {
+                        self.currentConfigFile = self.overwriteTarget;
+                        var nameEl = document.getElementById('config-file-name');
+                        if (nameEl) nameEl.textContent = self.formatDisplayName(self.currentConfigFile);
+                        self.updateOverwriteActiveState();
+                    }
+                    self.updateSaveButtonState();
+                }
+                if (!quiet && statusText) statusText.textContent = '<%:Load failed%>';
             });
     },
 
-    showMergeView: function() {
+    refreshActiveContent: function(options) {
+        options = options || {};
+        if (!this.overlay || !this.overlay.classList.contains('show') || !this.currentConfigFile) return;
+        if (this.mergeViewActive) {
+            return this.refreshMergeContent(options);
+        }
+        return this.loadConfigContent({ force: true, quiet: !!options.quiet, keepDraft: options.keepDraft !== false });
+    },
+
+    refreshMergeContent: function(options) {
+        options = options || {};
+        var quiet = !!options.quiet;
+        var keepDraft = options.keepDraft !== false;
+        var self = this;
+        if (this.isOverwrite || !this.mergeViewActive || !this.editorInstance ||
+            !this.editorInstance.a || !this.editorInstance.b) {
+            return this.showMergeView({ force: true, quiet: quiet, keepDraft: keepDraft });
+        }
+        var statusText = document.getElementById('config-editor-status-text');
+        var loadId = ++this.loadId;
+        var target = this.currentConfigFile;
+        var runtimePath = '/etc/openclash/' + this.formatDisplayName(target);
+        var readConfig = function(path) {
+            var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + encodeURIComponent(path);
+            return ApiCredentialManager.fetch(url, { ocAllowInvalid: true, ocPriority: 1 }).then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.text();
+            });
+        };
+        return Promise.all([
+            readConfig(target),
+            readConfig(runtimePath)
+        ]).then(function(contents) {
+            if (loadId !== self.loadId) return;
+            self.originalContent = contents[0];
+            self.runtimeContent = contents[1];
+            if (self.sourceDraft !== null && !keepDraft) self.sourceDraft = null;
+            self.isModified = self.sourceDraft !== null && self.sourceDraft !== self.originalContent;
+            var original = self.sourceDraft !== null ? self.sourceDraft : self.originalContent;
+            self.applyEditorContent(self.editorInstance.a, original);
+            self.applyEditorContent(self.editorInstance.b, self.runtimeContent);
+            self.updateSaveButtonState();
+            if (!quiet && statusText) statusText.textContent = '<%:Compare mode: left(Original Config), right(Runtime Config)%>';
+        }).catch(function() {
+            if (loadId !== self.loadId) return;
+            if (!quiet && statusText) statusText.textContent = '<%:Load failed%>';
+        });
+    },
+
+    refreshContent: function(options) {
+        return this.refreshActiveContent(options);
+    },
+
+    refreshIfOpen: function(configFile, options) {
+        if (!this.overlay || !this.overlay.classList.contains('show')) return false;
+        if (configFile && this.currentConfigFile !== configFile) return false;
+        this.refreshActiveContent(options);
+        return true;
+    },
+
+    showMergeView: function(options) {
+        var opts = options || {};
+        var force = !!opts.force;
+        var quiet = !!opts.quiet;
+        var keepDraft = opts.keepDraft !== false;
         var self = this;
         if (this.isOverwrite || !this.editorInstance) return;
         if (typeof CM6 === 'undefined') {
-            ocRequireCM6(function() { self.showMergeView(); });
+            ocRequireCM6(function() { self.showMergeView(options); });
             return;
         }
         var container = document.getElementById('config-mergeview-container');
@@ -675,14 +829,14 @@ var ConfigEditor = {
             ocHideLoading(textarea.parentNode);
         }
         if (container) container.classList.remove('oc-hidden');
-        if (statusText) statusText.textContent = '<%:Loading...%>';
+        if (!quiet && statusText) statusText.textContent = '<%:Loading...%>';
         if (editor_help) editor_help.innerHTML = ocEditorHelpHtml(true);
 
         var loadId = ++this.loadId;
         var readConfig = function(path, cached) {
-            if (cached !== null && cached !== '') return Promise.resolve(cached);
+            if (!force && cached !== null && cached !== '') return Promise.resolve(cached);
             var url = '/cgi-bin/luci/admin/services/openclash/config_file_read?config_file=' + encodeURIComponent(path);
-            return fetch(url).then(function(r) {
+            return ApiCredentialManager.fetch(url, { ocAllowInvalid: true, ocPriority: 1 }).then(function(r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.text();
             });
@@ -697,8 +851,10 @@ var ConfigEditor = {
             readConfig(runtimePath, self.runtimeContent)
         ]).then(function(contents){
             if (loadId !== self.loadId) return;
-            if (self.originalContent === null) self.originalContent = contents[0];
+            self.originalContent = contents[0];
             self.runtimeContent = contents[1];
+            if (self.sourceDraft !== null && !keepDraft) self.sourceDraft = null;
+            self.isModified = self.sourceDraft !== null && self.sourceDraft !== self.originalContent;
             var original = self.sourceDraft !== null ? self.sourceDraft : self.originalContent;
             var runtime = self.runtimeContent;
             self.currentViewMode = 'original';
@@ -730,6 +886,7 @@ var ConfigEditor = {
             }, ocMergeViewOptions({ highlightChanges: self.mergeShowDifferences })));
 
             self.mergeViewActive = true;
+            self.currentEditorMode = 'merge';
             self.updateSaveButtonState();
             window.mergeViewInstance = self.editorInstance;
 
@@ -737,44 +894,23 @@ var ConfigEditor = {
             if (CM6.mergeScrollSync) CM6.mergeScrollSync(self.editorInstance);
             if (CM6.mirrorThemeScrollbar) CM6.mirrorThemeScrollbar();
 
-            if (statusText) statusText.textContent = '<%:Compare mode: left(Original Config), right(Runtime Config)%>';
+            if (!quiet && statusText) statusText.textContent = '<%:Compare mode: left(Original Config), right(Runtime Config)%>';
             var layoutBtn = document.getElementById('config-editor-layout');
             if (layoutBtn) layoutBtn.classList.add('active');
         }, function() {
             if (loadId !== self.loadId) return;
             self.hideMergeView(true);
-            if (statusText) statusText.textContent = '<%:Load failed%>';
+            if (!quiet && statusText) statusText.textContent = '<%:Load failed%>';
         });
     },
 
     hideMergeView: function(keepEditor) {
-        var container = document.getElementById('config-mergeview-container');
-        var textarea = document.getElementById('config-editor-textarea');
-        var tabs = document.getElementById('config-mode-tabs');
-        var editor_help = document.getElementById('config-editor-help');
-        var layoutBtn = document.getElementById('config-editor-layout');
-        if (container) {
-            container.innerHTML = '';
-            container.classList.add('oc-hidden');
-        }
-        if (textarea && !keepEditor) textarea.classList.remove('oc-hidden');
-        if (!this.isOverwrite && tabs) tabs.classList.remove('oc-hidden');
-        this.mergeViewActive = false;
-        window.mergeViewInstance = null;
+        this.exitMergeViewState(!!keepEditor);
         if (!keepEditor) this.loadConfigContent();
-
-        if (layoutBtn) {
-            layoutBtn.classList.remove('active');
-            layoutBtn.title = '<%:Compare%>';
-            layoutBtn.setAttribute('aria-label', '<%:Compare%>');
-            layoutBtn.innerHTML = ocIcons.SVG_COMPARE;
-        }
-
-        if (editor_help) editor_help.innerHTML = ocEditorHelpHtml(false);
     },
 
     saveConfigContent: function(onDone) {
-        if (!this.editorInstance || !this.isModified || this.saving) {
+        if (!this.editorInstance || !this.isModified || this.saving || this.loadingContent) {
             if (onDone) onDone(false);
             return;
         }
@@ -782,6 +918,7 @@ var ConfigEditor = {
         var self = this;
         var statusText = document.getElementById('config-editor-status-text');
         var saveBtn = document.getElementById('config-editor-save');
+        var previousStatus = statusText ? statusText.textContent : '';
 
         statusText.textContent = '<%:Saving...%>';
         saveBtn.disabled = true;
@@ -799,9 +936,11 @@ var ConfigEditor = {
         formData.append('content', new Blob([content.replace(/\r\n?/g, '\n')], { type: 'text/plain' }), target.split('/').pop());
 
         this.saving = formData;
-        fetch('/cgi-bin/luci/admin/services/openclash/config_file_save?config_file=' + encodeURIComponent(target), {
+        ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/config_file_save?config_file=' + encodeURIComponent(target), {
             method: 'POST',
-            body: formData
+            body: formData,
+            ocAllowInvalid: true,
+            ocPriority: 1
         })
         .then(function(r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -810,14 +949,26 @@ var ConfigEditor = {
         .then(function(data) {
             if (self.saving !== formData) return;
             self.saving = false;
-            self.updateSaveButtonState();
+            if (ApiCredentialManager.isAuthError(data)) {
+                if (statusText) statusText.textContent = previousStatus;
+                self.updateSaveButtonState();
+                if (onDone) onDone(false);
+                return;
+            }
 
             if (data.status === 'success') {
+                var noNewEdits = self.sourceDraft === content;
                 self.originalContent = content;
-                self.isModified = self.sourceDraft !== content;
+                if (noNewEdits) self.sourceDraft = null;
+                self.isModified = !noNewEdits;
                 self.updateSaveButtonState();
                 statusText.textContent = '<%:Saved successfully%>';
                 if (onDone) onDone(!self.isModified);
+
+                if (self.overlay && self.overlay.classList.contains('show') &&
+                    self.currentConfigFile === target) {
+                    self.refreshActiveContent({ force: true, quiet: true, keepDraft: true });
+                }
 
                 setTimeout(function() {
                     if (statusText && statusText.textContent === '<%:Saved successfully%>') {
@@ -826,6 +977,7 @@ var ConfigEditor = {
                 }, 3000);
             } else {
                 statusText.textContent = '<%:Save failed%>: ' + (data.message || '<%:Unknown error%>');
+                self.updateSaveButtonState();
                 if (onDone) onDone(false);
 
                 setTimeout(function() {
@@ -838,6 +990,12 @@ var ConfigEditor = {
         .catch(function(err) {
             if (self.saving !== formData) return;
             self.saving = false;
+            if (!ApiCredentialManager.isValid()) {
+                if (statusText) statusText.textContent = previousStatus;
+                self.updateSaveButtonState();
+                if (onDone) onDone(false);
+                return;
+            }
             self.updateSaveButtonState();
             statusText.textContent = '<%:Failed to save config file:%> ' + err.message;
             if (onDone) onDone(false);
@@ -940,9 +1098,10 @@ var ConfigEditor = {
 
     loadOverwriteFiles: function() {
         var self = this;
-        fetch('/cgi-bin/luci/admin/services/openclash/overwrite_file_list')
-        .then(r => r.json())
+        return ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_file_list', { ocAllowInvalid: true, ocPriority: 1 })
+        .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(function(data) {
+            if (ApiCredentialManager.isAuthError(data)) return self.overwriteFiles;
             var files = [];
             if (data.overwrite_files) {
                 files = data.overwrite_files.filter(function(f) {
@@ -956,14 +1115,19 @@ var ConfigEditor = {
             });
             self.overwriteFiles = files;
             self.loadOverwriteSubInfo();
+            return self.overwriteFiles;
+        })
+        .catch(function() {
+            return self.overwriteFiles;
         });
     },
 
     loadOverwriteSubInfo: function() {
         var self = this;
-        fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info')
-        .then(r => r.json())
+        return ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', { ocAllowInvalid: true, ocPriority: 1 })
+        .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(function(data) {
+            if (ApiCredentialManager.isAuthError(data)) return;
             if (data.status === 'success') {
                 self.overwriteSubInfo = (data && data.data) ? data.data : {};
                 Object.keys(self.overwriteSubInfo).forEach(function(key) {
@@ -985,9 +1149,25 @@ var ConfigEditor = {
                 self.renderOverwriteCards();
             } else {
                 var statusText = document.getElementById('config-editor-status-text');
-                if (statusText) statusText.textContent = '<%:Failed to save subscription info:%> ' + (data.message || '');
+                if (statusText) statusText.textContent = '<%:Load failed%>: ' + (data.message || '');
             }
-        });
+        })
+        .catch(function() {});
+    },
+
+    updateOverwriteActiveState: function() {
+        var list = this.getOverwriteList();
+        if (!list) return;
+        var items = list.querySelectorAll('.overwrite-item');
+        for (var i = 0; i < items.length; i++) {
+            items[i].classList.toggle('active', items[i].dataset.file === this.currentConfigFile);
+        }
+    },
+
+    isOverwriteFileActive: function(name, path) {
+        if (!this.isOverwrite) return false;
+        var current = this.currentConfigFile;
+        return current === path || current === '/etc/openclash/overwrite/' + name;
     },
 
     renderOverwriteCards: function() {
@@ -995,6 +1175,7 @@ var ConfigEditor = {
         if (!this.overwriteSidePanel) return;
         var list = document.getElementById('overwrite-side-list');
         if (!list) return;
+        var previousScrollTop = list.scrollTop;
         list.innerHTML = '';
 
         var statusText = document.getElementById('config-editor-status-text');
@@ -1049,7 +1230,7 @@ var ConfigEditor = {
             if (self.currentConfigFile === path) return;
             self.currentConfigFile = path;
             self.loadConfigContent();
-            self.renderOverwriteCards();
+            self.updateOverwriteActiveState();
             var configNameElement = document.getElementById('config-file-name');
             if (configNameElement) {
                 configNameElement.textContent = self.formatDisplayName(path);
@@ -1153,10 +1334,18 @@ var ConfigEditor = {
                     }, 3000);
                 };
 
-                fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
+                ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
                     method: 'POST',
-                    body: formData
-                }).then(function(r) { return r.json(); }).then(function(data) {
+                    body: formData,
+                    ocAllowInvalid: true,
+                    ocPriority: 1
+                }).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(data) {
+                    if (ApiCredentialManager.isAuthError(data)) {
+                        switchInput.dataset.busy = '0';
+                        switchInput.disabled = false;
+                        switchInput.checked = !switchInput.checked;
+                        return;
+                    }
                     if (data.status === 'success') {
                         switchInput.dataset.busy = '0';
                         switchInput.disabled = false;
@@ -1167,6 +1356,12 @@ var ConfigEditor = {
                         fail(data.message);
                     }
                 }).catch(function() {
+                    if (!ApiCredentialManager.isValid()) {
+                        switchInput.dataset.busy = '0';
+                        switchInput.disabled = false;
+                        switchInput.checked = !switchInput.checked;
+                        return;
+                    }
                     fail();
                 });
             };
@@ -1196,6 +1391,7 @@ var ConfigEditor = {
                 var refresh = ocIconButton('update', '<%:Refresh Subscription%>', function(e) {
                     e.stopPropagation();
                     var statusText = document.getElementById('config-editor-status-text');
+                    var previousStatus = statusText ? statusText.textContent : '';
                     if (statusText) {
                         statusText.textContent = '<%:Refreshing subscription...%>';
                     }
@@ -1211,17 +1407,29 @@ var ConfigEditor = {
                     formData.append('config', self.parseOverwriteConfigValue(sub.config).join('\n'));
                     formData.append('enable', typeof sub.enable !== 'undefined' ? sub.enable : 1);
                     formData.append('refresh', '1');
-                    fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
+                    ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
                         method: 'POST',
-                        body: formData
-                    }).then(r=>r.json()).then(function(data){
+                        body: formData,
+                        ocAllowInvalid: true,
+                        ocPriority: 1
+                    }).then(function(r) {
+                        if (!r.ok) throw new Error('HTTP ' + r.status);
+                        return r.json();
+                    }).then(function(data){
                         refresh.disabled = false;
+                        if (ApiCredentialManager.isAuthError(data)) {
+                            if (statusText) statusText.textContent = previousStatus;
+                            return;
+                        }
                         if (statusText) {
                             if (data.status === 'success') {
                                 statusText.textContent = '<%:Subscription refreshed successfully%>';
                             } else {
                                 statusText.textContent = '<%:Subscription refresh failed%>: ' + (data.message || '');
                             }
+                        }
+                        if (data.status === 'success' && self.isOverwriteFileActive(name, file.path)) {
+                            self.refreshActiveContent({ force: true, quiet: true, keepDraft: true });
                         }
                         setTimeout(function(){
                             if (statusText && (statusText.textContent.startsWith('<%:Subscription refreshed successfully%>') || statusText.textContent.startsWith('<%:Subscription refresh failed%>'))) {
@@ -1230,16 +1438,19 @@ var ConfigEditor = {
                         }, 2000);
                     }).catch(function(){
                         refresh.disabled = false;
-                        if (statusText) statusText.textContent = '<%:Subscription refresh failed%>';
+                        if (statusText) {
+                            if (!ApiCredentialManager.isValid()) {
+                                statusText.textContent = previousStatus;
+                                return;
+                            }
+                            statusText.textContent = '<%:Subscription refresh failed%>';
+                        }
                         setTimeout(function(){
                             if (statusText && statusText.textContent.startsWith('<%:Subscription refresh failed%>')) {
                                 statusText.textContent = '<%:Ready%>';
                             }
                         }, 2000);
                     });
-                    setTimeout(function(){
-                        self.loadConfigContent();
-                    }, 1000);
                 });
                 actions.appendChild(refresh);
             }
@@ -1269,30 +1480,44 @@ var ConfigEditor = {
                     if (choice !== 'delete') {
                         return;
                     }
-                    fetch('/cgi-bin/luci/admin/services/openclash/delete_overwrite_file', {
+                    ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/delete_overwrite_file', {
                         method: 'POST',
-                        body: new URLSearchParams({ filename: name })
+                        body: new URLSearchParams({ filename: name }),
+                        ocAllowInvalid: true,
+                        ocPriority: 1
                     })
-                    .then(r => r.json())
+                    .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
                     .then(function(data) {
+                        if (ApiCredentialManager.isAuthError(data)) return;
                         if (data.status === 'success') {
-                            self.loadOverwriteFiles();
-                            setTimeout(function() {
+                            var deletedPath = file.path;
+                            var wasActive = self.currentConfigFile === deletedPath;
+                            return self.loadOverwriteFiles().then(function() {
                                 var remaining = self.overwriteFiles.filter(function(f) {
-                                    return self.getOverwriteFileName(f) !== name;
+                                    return f.path !== deletedPath && self.getOverwriteFileName(f) !== name;
                                 });
-                                var nextPath = remaining.length ? remaining[0].path : '/etc/openclash/custom/openclash_custom_overwrite.sh';
-                                self.currentConfigFile = nextPath;
-                                self.loadConfigContent();
-                                self.renderOverwriteCards();
-                                var configNameElement = document.getElementById('config-file-name');
-                                if (configNameElement) {
-                                    configNameElement.textContent = self.formatDisplayName(nextPath);
+                                if (wasActive) {
+                                    var customPath = '/etc/openclash/custom/openclash_custom_overwrite.sh';
+                                    var modules = remaining.filter(function(f) { return f.path !== customPath; });
+                                    var nextFile = modules.length ? modules[Math.min(idx, modules.length - 1)] : null;
+                                    var nextPath = nextFile ? nextFile.path : customPath;
+                                    self.currentConfigFile = nextPath;
+                                    self.loadConfigContent({ force: true });
+                                    var configNameElement = document.getElementById('config-file-name');
+                                    if (configNameElement) {
+                                        configNameElement.textContent = self.formatDisplayName(nextPath);
+                                    }
                                 }
-                            }, 300);
+                                self.renderOverwriteCards();
+                                self.updateOverwriteActiveState();
+                            });
                         } else if (statusText) {
                             statusText.textContent = '<%:Delete failed%>: ' + (data.message || '');
                         }
+                    })
+                    .catch(function() {
+                        if (!ApiCredentialManager.isValid()) return;
+                        if (statusText) statusText.textContent = '<%:Delete failed%>';
                     });
                 });
             });
@@ -1360,6 +1585,7 @@ var ConfigEditor = {
 
         var count = document.getElementById('overwrite-side-count');
         if (count) count.textContent = itemCount;
+        if (list.scrollTop !== previousScrollTop) list.scrollTop = previousScrollTop;
     },
 
     getOverwriteFileName: function(file) {
@@ -1413,11 +1639,14 @@ var ConfigEditor = {
         formData.append('filename', name);
         formData.append('new_name', newName);
         if (btn) btn.disabled = true;
-        fetch('/cgi-bin/luci/admin/services/openclash/duplicate_overwrite_module', {
+        ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/duplicate_overwrite_module', {
             method: 'POST',
-            body: formData
-        }).then(function(r) { return r.json(); }).then(function(data) {
+            body: formData,
+            ocAllowInvalid: true,
+            ocPriority: 1
+        }).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(data) {
             if (btn) btn.disabled = false;
+            if (ApiCredentialManager.isAuthError(data)) return;
             if (data.status !== 'success') {
                 if (statusText) statusText.textContent = '<%:Copy failed%>: ' + (data.message || '');
                 return;
@@ -1425,13 +1654,14 @@ var ConfigEditor = {
             if (btn) ocShowCopySuccess(btn);
             self.currentConfigFile = '/etc/openclash/overwrite/' + newName;
             self.loadOverwriteFiles();
-            self.loadConfigContent();
+            self.loadConfigContent({ force: true });
             var configNameElement = document.getElementById('config-file-name');
             if (configNameElement) {
                 configNameElement.textContent = self.formatDisplayName(self.currentConfigFile);
             }
         }).catch(function() {
             if (btn) btn.disabled = false;
+            if (!ApiCredentialManager.isValid()) return;
             if (statusText) statusText.textContent = '<%:Copy failed%>';
         });
     },
@@ -1692,12 +1922,15 @@ var ConfigEditor = {
 
         if (!pending.length) return;
 
+        var previousStatus = statusText ? statusText.textContent : '';
         if (statusText) statusText.textContent = '<%:Saving...%>';
 
         var failed = false;
+        var authFailed = false;
         var chain = Promise.resolve();
         pending.forEach(function(item) {
             chain = chain.then(function() {
+                if (authFailed) return undefined;
                 var formData = new FormData();
                 formData.append('filename', item.name);
                 formData.append('type', item.sub.type || 'file');
@@ -1708,18 +1941,26 @@ var ConfigEditor = {
                 formData.append('config', self.parseOverwriteConfigValue(item.sub.config).join('\n'));
                 formData.append('order', item.order);
                 formData.append('enable', parseInt(item.sub.enable, 10) === 1 ? '1' : '0');
-                return fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
+                return ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', {
                     method: 'POST',
-                    body: formData
-                }).then(function(r) { return r.json(); }).then(function(data) {
-                    if (!data || data.status !== 'success') failed = true;
+                    body: formData,
+                    ocAllowInvalid: true,
+                    ocPriority: 1
+                }).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(data) {
+                    if (ApiCredentialManager.isAuthError(data)) authFailed = true;
+                    else if (!data || data.status !== 'success') failed = true;
                 }).catch(function() {
-                    failed = true;
+                    if (!ApiCredentialManager.isValid()) authFailed = true;
+                    else failed = true;
                 });
             });
         });
 
         chain.then(function() {
+            if (authFailed) {
+                if (statusText) statusText.textContent = previousStatus;
+                return;
+            }
             if (!failed) {
                 pending.forEach(function(item) {
                     if (self.overwriteSubInfo[item.name]) {
@@ -2647,6 +2888,11 @@ var ConfigEditor = {
                     self.refreshAddWizard();
                     return;
                 }
+                if (ApiCredentialManager.isAuthError(data)) {
+                    bar.hide();
+                    self.refreshAddWizard();
+                    return;
+                }
                 if (!data || data.status !== 'success') {
                     failedUrl = url;
                     var failMessage = (data && data.message) ? data.message : '<%:Download failed%>';
@@ -2797,14 +3043,20 @@ var ConfigEditor = {
                 self.refreshAddWizard();
             };
 
+            var abortAuth = function() {
+                overlay.dataset.busy = '0';
+                bar.hide();
+                backBtn.disabled = false;
+                cancelBtn.disabled = false;
+                submitBtn.disabled = false;
+                self.refreshAddWizard();
+            };
+
             var openAddedModule = function() {
                 document.body.removeChild(ocDiv);
-                self.loadOverwriteFiles();
-                setTimeout(function() {
-                    self.currentConfigFile = '/etc/openclash/overwrite/' + filename;
-                    self.isOverwrite = true;
-                    self.showOverwrite(self.currentConfigFile);
-                }, 300);
+                self.currentConfigFile = '/etc/openclash/overwrite/' + filename;
+                self.isOverwrite = true;
+                self.showOverwrite(self.currentConfigFile);
             };
 
             if (source === 'file') {
@@ -2823,6 +3075,10 @@ var ConfigEditor = {
                     ocProgressBarUpdater(bar, '<%:Uploading...%>')
                 ).then(function(res) {
                     var data = res.data;
+                    if (ApiCredentialManager.isAuthError(data)) {
+                        abortAuth();
+                        return;
+                    }
                     if (data && data.status === 'success') {
                         bar.done('<%:Upload completed%>');
                         statusText.textContent = '<%:Upload successful%>';
@@ -2831,6 +3087,7 @@ var ConfigEditor = {
                         fail('<%:Upload failed:%> ' + ((data && data.message) || ''));
                     }
                 }).catch(function() {
+                    if (!ApiCredentialManager.isValid()) { abortAuth(); return; }
                     fail('<%:Upload failed:%>');
                 });
                 return;
@@ -2853,6 +3110,10 @@ var ConfigEditor = {
             ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData,
                 ocProgressBarUpdater(bar, '<%:Downloading...%>')
             ).then(function(data) {
+                if (ApiCredentialManager.isAuthError(data)) {
+                    abortAuth();
+                    return;
+                }
                 if (!data || data.status !== 'success') {
                     bar.fail('<%:Download failed%>');
                     fail('<%:Failed to save subscription info:%> ' + ((data && data.message) || ''));
@@ -2860,7 +3121,7 @@ var ConfigEditor = {
                 }
                 bar.done('<%:Download completed%>');
                 statusText.textContent = '<%:Subscription added successfully%>';
-                setTimeout(openAddedModule, 800);
+                openAddedModule();
             });
         };
     },
@@ -3058,6 +3319,11 @@ var ConfigEditor = {
                 progress = ocProgressBarUpdater(editBar, '<%:Downloading...%>');
             }
             ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData, progress).then(function(data) {
+                if (ApiCredentialManager.isAuthError(data)) {
+                    submitBtn.disabled = false;
+                    validateEditOverwriteForm();
+                    return;
+                }
                 if (data && data.status === 'success') {
                     if (type === 'http') {
                         editBar.done('<%:Download completed%>');
@@ -3065,20 +3331,18 @@ var ConfigEditor = {
                     } else {
                         statusText.textContent = '<%:Saved successfully%>';
                     }
-                    setTimeout(function() {
-                        document.body.removeChild(ocDiv);
-                        if (newName !== name) {
-                            self.currentConfigFile = '/etc/openclash/overwrite/' + newName;
+                    var wasActive = self.isOverwriteFileActive(name, filePath || ('/etc/openclash/overwrite/' + name));
+                    document.body.removeChild(ocDiv);
+                    if (wasActive) {
+                        var nextPath = '/etc/openclash/overwrite/' + newName;
+                        self.currentConfigFile = nextPath;
+                        self.loadConfigContent({ force: true });
+                        var configNameElement = document.getElementById('config-file-name');
+                        if (configNameElement) {
+                            configNameElement.textContent = self.formatDisplayName(nextPath);
                         }
-                        self.loadOverwriteFiles();
-                        setTimeout(function() {
-                            self.loadConfigContent();
-                            var configNameElement = document.getElementById('config-file-name');
-                            if (configNameElement) {
-                                configNameElement.textContent = self.formatDisplayName(self.currentConfigFile);
-                            }
-                        }, 300);
-                    }, 800);
+                    }
+                    self.loadOverwriteFiles();
                 } else {
                     if (type === 'http') {
                         editBar.fail('<%:Download failed%>');

@@ -121,8 +121,10 @@ function get_log_level() {
 
 function switch_log_level(value)
 {
+    if (!ApiCredentialManager.isValid()) return false;
     if (!coreWebSocket || coreWebSocket.readyState !== WebSocket.OPEN) {
         XHR.get('<%=url("admin", "services", "openclash", "switch_log")%>', {log_level: value}, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) return;
             if (!x || x.status != 200) {
                 ocToast('<%:Switch failed%>', 'error');
                 return
@@ -133,6 +135,7 @@ function switch_log_level(value)
     currentLogLevel = value;
     setLogTab(currentLogLevel);
     coreLogWebSocket();
+    return true;
 };
 
 function stop_refresh() {
@@ -142,6 +145,7 @@ function stop_refresh() {
 };
 
 function start_refresh() {
+    if (!ApiCredentialManager.isValid()) return;
     clearTimeout(r);
     coreLogWebSocket();
     r=setTimeout("poll_log()",1000);
@@ -149,6 +153,7 @@ function start_refresh() {
 };
 
 function toggle_refresh(btn) {
+    if (!ApiCredentialManager.isValid()) return false;
     var paused = btn.dataset.paused === '1';
     if (paused) start_refresh(); else stop_refresh();
     setRefreshButton(btn, !paused);
@@ -247,6 +252,7 @@ function restoreDebugEditor() {
 }
 
 function del_log() {
+    if (!ApiCredentialManager.isValid()) return;
     var activeTabId = 0;
     var titles = document.getElementsByName('tab-header');
     for(var i=0; i<titles.length; i++){
@@ -257,12 +263,16 @@ function del_log() {
     }
 
     if (activeTabId === 2) {
-        restoreDebugEditor();
         XHR.get('<%=url("admin", "services", "openclash", "del_log")%>', {type: "debug"}, function(x, data){
+            if (ApiCredentialManager.isAuthFailure(x, data)) return;
+            if (!(x && x.status == 200)) return;
+            restoreDebugEditor();
             ensureDebugEditor();
         });
     } else {
         XHR.get('<%=url("admin", "services", "openclash", "del_log")%>', null, function(x, data){
+            if (ApiCredentialManager.isAuthFailure(x, data)) return;
+            if (!(x && x.status == 200)) return;
             resetLogDisplay();
             log_pos = 0;
             logTotalLines = 0;
@@ -374,6 +384,7 @@ function coreLogWebSocket() {
 
 function gen_debug_logs()
 {
+    if (!ApiCredentialManager.isValid()) return;
     var btn = document.getElementById('gen_debug_button');
     var btnText = btn ? btn.querySelector('span') : null;
     var btnSvg = btn ? btn.querySelector('svg') : null;
@@ -404,13 +415,14 @@ function gen_debug_logs()
 
     ensureDebugEditor();
 
-    var xhr = new XMLHttpRequest();
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
     xhr.timeout = 0;
     xhr.open('GET', '<%=url("admin", "services", "openclash", "gen_debug_logs")%>', true);
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
 
     var lastLen = 0;
     xhr.onprogress = function() {
+        if (xhr.ocAuthBlocked) return;
         var text = xhr.responseText;
         if (text.length <= lastLen) return;
         lastLen = text.length;
@@ -430,6 +442,7 @@ function gen_debug_logs()
 
     xhr.onload = function() {
         restoreGenerateBtn();
+        if (xhr.ocAuthBlocked) return;
         var finalText = xhr.responseText || '';
 
         if (xhr.status != 200 && finalText == "") {
@@ -479,7 +492,9 @@ function ensureDebugEditor() {
 
 function load_debug_log()
 {
+    if (!ApiCredentialManager.isValid()) return;
     XHR.get('<%=url("admin", "services", "openclash", "get_debug_logs")%>', null, function(x, status) {
+        if (ApiCredentialManager.isAuthFailure(x, status)) return;
         if (x && x.status == 200 && x.responseText != "")
         {
             dl.value = x.responseText;
@@ -973,6 +988,7 @@ function poll_log(){
     var bufferToProcess = [];
 
     clearTimeout(r);
+    if (!ApiCredentialManager.isValid()) return;
 
     for(var i=0; i<titles.length; i++){
         if(titles[i].className === 'oc-tab') {
@@ -1089,6 +1105,7 @@ function poll_log(){
                 logInitialized = true;
                 applyLogPlaceholders();
             }
+            if (ApiCredentialManager.isAuthFailure(x, status)) return;
             adjustPollInterval(fresh);
             r = setTimeout("poll_log()", pollInterval);
         }

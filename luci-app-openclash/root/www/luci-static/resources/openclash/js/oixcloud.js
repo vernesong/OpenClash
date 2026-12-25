@@ -69,11 +69,20 @@
     else clearTimeout(oixExpiryTimer);
   }
 
+  function oixHandleAuthFailure() {
+    stopOixPoll();
+  }
+
   function oixPollRefresh() {
+    if (!ApiCredentialManager.isValid()) return;
     expireOixUsage();
     var request = ++oixInfoRequest;
     XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_info")%>', null, function(x, status) {
       if (request !== oixInfoRequest) return;
+      if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+        oixHandleAuthFailure();
+        return;
+      }
       if (x && x.status === 200 && status && status.result && typeof status.result === 'object') {
         renderOixFields(status.result);
         stopOixPoll();
@@ -85,12 +94,8 @@
         if (showmore) collapseCard();
         else expandCard();
       } else {
-        if (status && (status.code === 'auth' || status.code === 'team_unavailable')) {
+        if (status && status.code === 'team_unavailable') {
           renderOixFields(null);
-        }
-        if (status && status.code === 'auth') {
-          oix_plan.classList.remove('oc-hidden');
-          oix_container.classList.add('oc-hidden');
         }
         expandCard();
       }
@@ -100,7 +105,7 @@
   oixPollRefresh();
 
   function startOixPoll() {
-    if (oixPollTimer) return;
+    if (oixPollTimer || !ApiCredentialManager.isValid()) return;
     var remaining = 86400000 - (oixUsageNow() + 28800000) % 86400000;
     var untilExpiry = (Number(oixUsageUpdated) + 900) * 1000 - oixUsageNow();
     oixPollTimer = setTimeout(function() {
@@ -174,9 +179,14 @@
   function oix_checkin_btn(btn)
   {
     if (btn && btn.disabled) return;
+    if (!ApiCredentialManager.isValid()) return;
     if (btn) btn.disabled = true;
     XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_checkin")%>', null, function(x, status) {
       if (btn) btn.disabled = false;
+      if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+        oixHandleAuthFailure();
+        return;
+      }
       if (x && x.status === 200 && status && status.result && typeof status.result === 'object') {
         if (status.result.ret == 200 && status.result.data) {
           ocToast("<%:oixCloud check-in succeeded:%> " + status.result.data.checkin, 'success');
@@ -184,7 +194,6 @@
         }
         else if (status.result.msg) {
           ocToast("<%:oixCloud check-in failed:%> " + status.result.msg, 'error');
-          if (status.code === 'auth') oixPollRefresh();
         }
         else {
           ocToast("<%:oixCloud check-in failed, please try again later%>", 'error');

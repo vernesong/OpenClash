@@ -1,12 +1,15 @@
 #!/bin/sh
 
 START_LOG="/tmp/openclash_start.log"
+START_LOG_SOURCE="/tmp/openclash_start.log.source"
 LOG_FILE="/tmp/openclash.log"
 
 # The first start-log line of an operation truncates the file, so a viewer reads one
 # session and the first line owns the clock. Only operation entries write here: the
 # background scripts use LOG_INFO/LOG_WATCHDOG, which touch the runtime log alone.
 # Children inherit OC_START_LOG_SESSION, so a nested script leaves the file alone.
+# The session records its job identity and source script beside the log so the LuCI
+# probe can tell a running or just-finished job's output from an earlier session.
 START_LOG_BEGIN()
 {
     [ -n "$OC_START_LOG_SESSION" ] && return 0
@@ -24,6 +27,15 @@ START_LOG_BEGIN()
     OC_START_LOG_SESSION=1
     export OC_START_LOG_SESSION
     : > "$START_LOG"
+    local source_id="${OC_JOB_ID:-direct}"
+    local source_epoch="${OC_JOB_START:-}"
+    local source_name="${OC_JOB_SOURCE:-}"
+    [ -n "$source_epoch" ] || source_epoch=$(date +%s)
+    if [ -z "$source_name" ]; then
+        source_name="${initscript##*/}"
+        [ -n "$source_name" ] || source_name="${0##*/}"
+    fi
+    printf '%s %s %s\n' "$source_id" "$source_epoch" "$source_name" > "$START_LOG_SOURCE"
 }
 
 LOG_OUT()

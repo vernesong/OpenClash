@@ -179,6 +179,8 @@
     function displayProgressbar(inst, status) {
         var target = document.getElementById(inst.id);
         if (!target) return;
+        inst.loadingSnapshot = null;
+        inst.lastRenderedData = (status && status.providers && status.providers.length > 0) ? status : null;
         target.className = 'sub_tab_show';
         if (status && status.providers && status.providers.length > 0) {
             if (status.providers.length === 1) {
@@ -207,26 +209,67 @@
         }
     }
 
+    function showLoadingState(inst) {
+        var target = document.getElementById(inst.id);
+        if (!target) return;
+        if (!inst.loadingSnapshot) {
+            inst.loadingSnapshot = { className: target.className, innerHTML: target.innerHTML };
+        }
+        target.className = 'sub_tab_show';
+        target.innerHTML = SKELETON;
+    }
+
+    function restoreLoadingState(inst) {
+        if (!inst || !inst.loadingSnapshot) return;
+        var snap = inst.loadingSnapshot;
+        inst.loadingSnapshot = null;
+        var target = document.getElementById(inst.id);
+        if (!target) return;
+        if (inst.lastRenderedData) {
+            storeSubInfo(inst, inst.lastRenderedData);
+            displayProgressbar(inst, inst.lastRenderedData);
+            return;
+        }
+        target.className = snap.className;
+        target.innerHTML = snap.innerHTML;
+    }
+
     function storeSubInfo(inst, data) {
         var save = function() {
-            localStorage.setItem('oc_sub_info_by_file_' + inst.file, JSON.stringify(data));
+            try { localStorage.setItem('oc_sub_info_by_file_' + inst.file, JSON.stringify(data)); } catch (e) {}
         };
         (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(save);
     }
 
     function refresh(inst, force) {
         if (inst.timer) clearTimeout(inst.timer);
-
-        if (force) {
-            localStorage.removeItem('oc_sub_info_by_file_' + inst.file);
-            inst.retry = 0;
-        }
+        if (force) inst.retry = 0;
 
         var cached = localStorage.getItem('oc_sub_info_by_file_' + inst.file);
-        var saveInfo = cached ? JSON.parse(cached) : null;
+        var saveInfo = null;
+        if (cached) {
+            try {
+                saveInfo = JSON.parse(cached);
+            } catch (e) {
+                localStorage.removeItem('oc_sub_info_by_file_' + inst.file);
+            }
+        }
+
+        if (!ApiCredentialManager.isValid()) {
+            if (saveInfo) {
+                displayProgressbar(inst, saveInfo);
+            } else if (inst.lastRenderedData) {
+                storeSubInfo(inst, inst.lastRenderedData);
+                displayProgressbar(inst, inst.lastRenderedData);
+            } else {
+                restoreLoadingState(inst);
+            }
+            return;
+        }
+
         var shouldFetchNew = true;
-        if (!force) {
-            displayProgressbar(inst, saveInfo);
+        if (!force && inst.retry <= 0) {
+            if (saveInfo) displayProgressbar(inst, saveInfo);
             if (saveInfo && saveInfo.get_time) {
                 var timeDiff = Math.floor(Date.now() / 1000) - parseInt(saveInfo.get_time);
                 if (timeDiff <= 30 * 60) shouldFetchNew = false;
@@ -238,15 +281,15 @@
             return;
         }
 
-        if (!saveInfo) {
-            var loading = document.getElementById(inst.id);
-            if (loading) {
-                loading.className = 'sub_tab_show';
-                loading.innerHTML = SKELETON;
-            }
-        }
+        showLoadingState(inst);
 
-        XHR.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
+        ApiCredentialManager.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
+            if (!ApiCredentialManager.isValid() ||
+                ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+                inst.retry = 0;
+                restoreLoadingState(inst);
+                return;
+            }
             var providers = status && status.providers ? status.providers : null;
             var hasData = !!(x && x.status == 200 && providers && providers.length > 0);
             var needsErrorHandling = !hasData;
@@ -259,8 +302,7 @@
 
             if (needsErrorHandling && !noSubUrl && inst.retry <= 0) {
                 inst.retry++;
-                var retryBox = document.getElementById(inst.id);
-                if (retryBox) retryBox.innerHTML = SKELETON;
+                showLoadingState(inst);
                 inst.timer = setTimeout(function() { refresh(inst, false); }, 5000);
                 return;
             }
@@ -275,7 +317,7 @@
                 displayProgressbar(inst, failInfo);
             }
             inst.timer = setTimeout(function() { refresh(inst, false); }, 15 * 60 * 1000);
-        });
+        }, { ocPriority: (force || inst.retry > 0) ? 1 : 3 });
     }
 
     function initInstance(root) {
@@ -289,7 +331,9 @@
             filename: root.getAttribute('data-sub-name') || file,
             file: file,
             retry: 0,
-            timer: null
+            timer: null,
+            loadingSnapshot: null,
+            lastRenderedData: null
         };
         instances[id] = inst;
         refresh(inst, false);
@@ -327,6 +371,7 @@
             return false;
         },
         uploadConfig: function(btn) {
+            if (!ApiCredentialManager.isValid()) return false;
             var inst = findInstance(btn);
             if (!inst) return false;
             if (typeof ConfigUploader === 'undefined') {
@@ -335,7 +380,8 @@
             }
             var filename = inst.filename;
             var callback = "OcSubInfo.refreshById('" + inst.id + "', true)";
-            XHR.get(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
+            ApiCredentialManager.get(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
+                if (ApiCredentialManager.isAuthFailure(x, status) || !ApiCredentialManager.isValid()) return;
                 if (!x || x.status !== 200 || !status) {
                     ocAlert('<%:Failed to get subscribe data%>');
                     return;
@@ -345,10 +391,16 @@
                 } else {
                     ConfigUploader.show(callback);
                 }
-            });
+            }, { ocPriority: 1 });
             return false;
         }
     };
+
+    if (typeof ApiCredentialManager !== 'undefined' && typeof ApiCredentialManager.onInvalid === 'function') {
+        ApiCredentialManager.onInvalid(function() {
+            Object.keys(instances).forEach(function(id) { restoreLoadingState(instances[id]); });
+        });
+    }
 
     function initAll() {
         var roots = document.querySelectorAll('.oc-sub-info[data-sub-id]');

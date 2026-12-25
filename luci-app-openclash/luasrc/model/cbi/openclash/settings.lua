@@ -893,27 +893,33 @@ o.template = "openclash/other_stream_option"
 o.value = "Bilibili"
 o:depends("stream_auto_select_bilibili", "1")
 
---Google not cn
-o = s:taboption("stream_enhance", Flag, "stream_auto_select_google_not_cn", font_red..translate("Google Not CN")..font_off)
+--Google Service
+o = s:taboption("stream_enhance", Flag, "stream_auto_select_google_service", font_red..translate("Google Service")..font_off)
 o.default = 0
 o:depends("stream_auto_select", "1")
 
-o = s:taboption("stream_enhance", Value, "stream_auto_select_group_key_google_not_cn", translate("Group Filter"))
+o = s:taboption("stream_enhance", Value, "stream_auto_select_group_key_google_service", translate("Group Filter"))
 o.placeholder = "Google"
 o.description = translate("It Will Be Searched According To The Regex When Auto Search Group Fails")
-o:depends("stream_auto_select_google_not_cn", "1")
+o:depends("stream_auto_select_google_service", "1")
 o.rmempty = true
 
-o = s:taboption("stream_enhance", Value, "stream_auto_select_node_key_google_not_cn", translate("Unlock Nodes Filter"))
+o = s:taboption("stream_enhance", Value, "stream_auto_select_region_key_google_service", translate("Unlock Region Filter"))
+o.placeholder = "HK|SG|US"
+o.description = translate("It Will Be Selected Region(Country Shortcode) According To The Regex")
+o:depends("stream_auto_select_google_service", "1")
+o.rmempty = true
+
+o = s:taboption("stream_enhance", Value, "stream_auto_select_node_key_google_service", translate("Unlock Nodes Filter"))
 o.description = translate("It Will Be Selected Nodes According To The Regex")
-o:depends("stream_auto_select_google_not_cn", "1")
+o:depends("stream_auto_select_google_service", "1")
 o.rmempty = true
 
-o = s:taboption("stream_enhance", DummyValue, "Google", translate("Manual Test"))
+o = s:taboption("stream_enhance", DummyValue, "Google Service", translate("Manual Test"))
 o.rawhtml = true
 o.template = "openclash/other_stream_option"
-o.value = "Google"
-o:depends("stream_auto_select_google_not_cn", "1")
+o.value = "Google Service"
+o:depends("stream_auto_select_google_service", "1")
 
 --OpenAI
 o = s:taboption("stream_enhance", Flag, "stream_auto_select_openai", font_red..translate("OpenAI")..font_off)
@@ -1064,7 +1070,7 @@ o:depends("stream_auto_select_steam", "1")
 o.rmempty = true
 
 o = s:taboption("stream_enhance", Value, "stream_auto_select_region_key_steam", translate("Unlock Region Filter"))
-o.placeholder = "CNY|USD"
+o.placeholder = "HK|US|CN"
 o.description = translate("It Will Be Selected Region(Country Shortcode) According To The Regex")
 o:depends("stream_auto_select_steam", "1")
 o.rmempty = true
@@ -1627,5 +1633,11 @@ end
 
 m:append(Template("openclash/config_editor"))
 m:append(Template("openclash/settings_assets"))
+
+local render_children = m.render_children
+m.render_children = function(self, ...)
+	fs.render_page_head()
+	render_children(self, ...)
+end
 
 return m

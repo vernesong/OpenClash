@@ -4,12 +4,14 @@
 //<![CDATA[
 	function show_diag_info(addr)
 	{
+		if (!ApiCredentialManager.isValid()) return;
 		var legend = document.getElementById('diag-rc-legend');
 		var output = document.getElementById('diag-rc-output');
 
 		if (legend && output)
 		{
 			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_connection")%>', {addr: addr}, function(x, status) {
+				if (ApiCredentialManager.isAuthFailure(x, status)) return;
 				legend.textContent = '<%:Connection Test Result%>';
 				if (x && x.status == 200 && x.responseText != "")
 				{
@@ -34,6 +36,7 @@
 
 	function update_status(field)
 	{
+		if (!ApiCredentialManager.isValid()) return;
 		var addr = field.value;
 		var legend = document.getElementById('diag-rc-legend');
 		var output = document.getElementById('diag-rc-output');
@@ -78,6 +81,7 @@
 
 	function diag_dns(field)
 	{
+		if (!ApiCredentialManager.isValid()) return;
 		var addr = field.value;
 		var legend = document.getElementById('dns-rc-legend');
 		var output = document.getElementById('dns-rc-output');
@@ -96,6 +100,7 @@
 		if (legend && output)
 		{
 			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_dns")%>', {addr: addr}, function(x, status) {
+				if (ApiCredentialManager.isAuthFailure(x, status)) return;
 				legend.textContent = '<%:DNS Test Result%>';
 				if (x && x.status == 200 && x.responseText != "")
 				{

@@ -163,7 +163,15 @@ var ocLang = window.ocLang || '';
         cache_ttl: 5000,
         pending_requests: new Map(),
 
-        cachedXHR: function(url, params, callback, force) {
+        cachedXHR: function(url, params, callback, force, options) {
+            var allowInvalid = !!(options && options.ocAllowInvalid);
+            if (!allowInvalid && !ApiCredentialManager.isValid()) {
+                setTimeout(function() {
+                    StateManager.deliverBlockedCallbacks([callback]);
+                }, 0);
+                return;
+            }
+
             var cacheKey = params ? url + JSON.stringify(params) : url;
             var now = Date.now();
 
@@ -177,6 +185,10 @@ var ocLang = window.ocLang || '';
 
             if (!force && cacheExists && !isCacheStale) {
                 setTimeout(function() {
+                    if (!allowInvalid && !ApiCredentialManager.isValid()) {
+                        StateManager.deliverBlockedCallbacks([callback]);
+                        return;
+                    }
                     callback({ status: 200, fromCache: true }, StateManager.request_cache[cacheKey]);
                 }, 0);
                 return;
@@ -184,20 +196,27 @@ var ocLang = window.ocLang || '';
 
             if (!force && cacheExists && isCacheStale) {
                 setTimeout(function() {
+                    if (!allowInvalid && !ApiCredentialManager.isValid()) {
+                        StateManager.deliverBlockedCallbacks([callback]);
+                        return;
+                    }
                     callback({ status: 200, fromCache: true, stale: true }, StateManager.request_cache[cacheKey]);
                 }, 0);
-                this.refreshCacheSilent(url, params, cacheKey);
+                if (ApiCredentialManager.isValid()) this.refreshCacheSilent(url, params, cacheKey);
                 return;
             }
 
             this.pending_requests.set(cacheKey, [callback]);
             var self = this;
-
-            XHR.get(url, params, function(x, data) {
+            var onResponse = function(x, data) {
                 var callbacks = self.pending_requests.get(cacheKey) || [];
                 self.pending_requests.delete(cacheKey);
+                if (!allowInvalid && !ApiCredentialManager.isValid()) {
+                    self.deliverBlockedCallbacks(callbacks);
+                    return;
+                }
 
-                if (x && x.status == 200 && data) {
+                if (x && x.status == 200 && data && !ApiCredentialManager.isAuthError(data)) {
                     self.request_cache[cacheKey] = data;
                     self.last_request_time[cacheKey] = Date.now();
                 }
@@ -209,15 +228,42 @@ var ocLang = window.ocLang || '';
                         console.warn('StateManager: XHR callback error for ' + cacheKey, e);
                     }
                 });
-            });
+            };
+            if (options) ApiCredentialManager.get(url, params, onResponse, options);
+            else XHR.get(url, params, onResponse);
         },
 
-        cachedXHRGet: function(url, callback, force) {
-            this.cachedXHR(url, null, callback, force);
+        deliverBlockedCallbacks: function(callbacks) {
+            if (!callbacks || !callbacks.length) return;
+            var payload = typeof ApiCredentialManager.authPayload === 'function'
+                ? ApiCredentialManager.authPayload()
+                : { code: 'auth' };
+            var xhr = typeof ApiCredentialManager.createAuthXhr === 'function'
+                ? ApiCredentialManager.createAuthXhr(payload)
+                : {
+                    status: 401,
+                    statusText: 'Unauthorized',
+                    readyState: 4,
+                    responseText: JSON.stringify(payload),
+                    response: payload,
+                    ocAuthBlocked: true
+                };
+            for (var i = 0; i < callbacks.length; i++) {
+                if (typeof callbacks[i] !== 'function') continue;
+                try {
+                    callbacks[i](xhr, payload);
+                } catch (e) {
+                    console.warn('StateManager: blocked callback error', e);
+                }
+            }
         },
 
-        cachedXHRGetWithParams: function(url, params, callback, force) {
-            this.cachedXHR(url, params, callback, force);
+        cachedXHRGet: function(url, callback, force, options) {
+            this.cachedXHR(url, null, callback, force, options);
+        },
+
+        cachedXHRGetWithParams: function(url, params, callback, force, options) {
+            this.cachedXHR(url, params, callback, force, options);
         },
 
         clearAllCache: function() {
@@ -239,7 +285,7 @@ var ocLang = window.ocLang || '';
         refreshCacheSilent: function(url, params, cacheKey) {
             var self = this;
             XHR.get(url, params, function(x, data) {
-                if (x && x.status == 200 && data) {
+                if (x && x.status == 200 && data && !ApiCredentialManager.isAuthError(data)) {
                     self.request_cache[cacheKey] = data;
                     self.last_request_time[cacheKey] = Date.now();
                 }
@@ -533,7 +579,16 @@ var ocLang = window.ocLang || '';
         },
 
         loadConfigFileList: function(force) {
-            this.updateSelectOptions([{value: '', text: '<%:Collecting data...%>', disabled: true}]);
+            if (!ApiCredentialManager.isValid()) {
+                if (this.retryGetConfigList) {
+                    clearInterval(this.retryGetConfigList);
+                    this.retryGetConfigList = null;
+                }
+                if (this.configList.length > 0) return;
+            }
+            if (this.configList.length === 0) {
+                this.updateSelectOptions([{value: '', text: '<%:Collecting data...%>', disabled: true}]);
+            }
 
             // the fingerprint rides in the query string: a long one overflows the request line
             // and takes the whole list down, so drop it above the cap (cache is an optimization)
@@ -555,12 +610,13 @@ var ocLang = window.ocLang || '';
             }
 
             StateManager.cachedXHRGetWithParams('<%=url("admin", "services", "openclash", "config_file_list")%>', params, function(x, data) {
+                if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 if (x && x.status == 200) {
                     ConfigFileManager.handleConfigListResponse(data, params.fingerprint);
                 } else {
                     ConfigFileManager.handleConfigListError();
                 }
-            }, !!force);
+            }, !!force, { ocAllowInvalid: true, ocPriority: 1 });
         },
 
         normalizeConfigEntry: function(entry) {
@@ -698,6 +754,7 @@ var ocLang = window.ocLang || '';
         },
 
         handleConfigListError: function() {
+            if (!ApiCredentialManager.isValid()) return;
             if (this.configList.length > 0) {
                 this.updateConfigSelect(this.configList, this.rawCurrentConfig);
                 this.toggleEmptyState(false);
@@ -1002,6 +1059,10 @@ var ocLang = window.ocLang || '';
         },
 
         onConfigChange: function(event) {
+            if (!ApiCredentialManager.isValid()) {
+                if (this.selectElement) this.selectElement.value = this.currentConfig || '';
+                return;
+            }
             var selectedValue = event.target.value;
 
             if (selectedValue) {
@@ -1084,6 +1145,7 @@ var ocLang = window.ocLang || '';
         },
 
         switchToConfigByIndex: function(index) {
+            if (!ApiCredentialManager.isValid()) return false;
             if (this.configList.length === 0) {
                 return false;
             }
@@ -1140,7 +1202,11 @@ var ocLang = window.ocLang || '';
         retryCount: 0,
         maxRetries: 1,
         updateTimer: null,
+        retryTimer: null,
         isInitialized: false,
+        loadingSnapshot: null,
+        lastRenderedData: null,
+        renderedConfigFile: '',
 
         enableOverflowDrag: function(element) {
             if (!element) return;
@@ -1235,6 +1301,9 @@ var ocLang = window.ocLang || '';
         init: function() {
             if (this.isInitialized) return;
             this.isInitialized = true;
+            if (typeof ApiCredentialManager.onInvalid === 'function') {
+                ApiCredentialManager.onInvalid(function() { SubscriptionManager.restoreLoadingSnapshot(); });
+            }
             SubscriptionManager.loadSubscriptionInfo();
             SubscriptionManager.startAutoUpdate();
         },
@@ -1247,7 +1316,11 @@ var ocLang = window.ocLang || '';
             }
         },
 
-        getSubscriptionInfo: function() {
+        getSubscriptionInfo: function(force) {
+            if (this.retryTimer) {
+                clearTimeout(this.retryTimer);
+                this.retryTimer = null;
+            }
             if (ConfigFileManager.configList.length === 0) {
                 return;
             }
@@ -1260,13 +1333,14 @@ var ocLang = window.ocLang || '';
 
             var file = requestConfigFile.split('/').pop();
             var cachedData = localStorage.getItem('oc_sub_info_by_file_' + file);
+            var parsedData = null;
             var shouldFetchNew = true;
 
             if (cachedData) {
                 try {
-                    var parsedData = JSON.parse(cachedData);
+                    parsedData = JSON.parse(cachedData);
 
-                    if (parsedData.providers) {
+                    if (parsedData && parsedData.providers) {
                         if (parsedData.providers.length > 0) {
                             if (this.currentConfigFile === requestConfigFile) {
                                 this.displaySubscriptionInfo(parsedData);
@@ -1278,7 +1352,7 @@ var ocLang = window.ocLang || '';
                         }
                     }
 
-                    if (parsedData.get_time) {
+                    if (parsedData && parsedData.get_time && !force) {
                         var currentTime = Math.floor(Date.now() / 1000);
                         var cacheTime = parseInt(parsedData.get_time);
                         var timeDiff = currentTime - cacheTime;
@@ -1289,12 +1363,18 @@ var ocLang = window.ocLang || '';
                         }
                     }
                 } catch (e) {
+                    parsedData = null;
                     shouldFetchNew = true;
                 }
             }
 
+            if (!ApiCredentialManager.isValid()) {
+                this.restoreLoadingSnapshot();
+                return;
+            }
+
             if (shouldFetchNew) {
-                if (!cachedData) {
+                if (force || !cachedData) {
                     this.showLoading();
                 }
 
@@ -1302,10 +1382,15 @@ var ocLang = window.ocLang || '';
                     if (SubscriptionManager.currentConfigFile !== requestConfigFile) {
                         return;
                     }
+                    if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+                        SubscriptionManager.retryCount = 0;
+                        SubscriptionManager.restoreLoadingSnapshot();
+                        return;
+                    }
 
                     var needsErrorHandling = false;
                     var skipRetry = false;
-                    if (x && x.status == 200 && status.providers.length > 0) {
+                    if (x && x.status == 200 && status && Array.isArray(status.providers) && status.providers.length > 0) {
                         var newProvidersLength = status.providers.length;
                         var cachedProvidersLength = (parsedData && parsedData.providers) ? parsedData.providers.length : 0;
 
@@ -1315,10 +1400,9 @@ var ocLang = window.ocLang || '';
 
                         if (!needsErrorHandling) {
                             SubscriptionManager.retryCount = 0;
-                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + file, JSON.stringify(status)); });
-                            if (status.providers && status.providers.length === 0) {
-                                SubscriptionManager.showNoInfo();
-                            }
+                            (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() {
+                                try { localStorage.setItem('oc_sub_info_by_file_' + file, JSON.stringify(status)); } catch (e) {}
+                            });
                             SubscriptionManager.displaySubscriptionInfo(status);
                         }
                     } else {
@@ -1329,13 +1413,24 @@ var ocLang = window.ocLang || '';
                     if (needsErrorHandling) {
                         SubscriptionManager.handleError(status, skipRetry);
                     }
-                }, true);
+                }, true, { ocPriority: force ? 1 : 3 });
             }
         },
 
         displaySubscriptionInfo: function(data) {
             if (ConfigFileManager.configList.length === 0) {
                 return;
+            }
+            this.loadingSnapshot = null;
+            this.lastRenderedData = (data && data.providers && data.providers.length > 0) ? data : null;
+            this.renderedConfigFile = this.currentConfigFile;
+            if (this.lastRenderedData) {
+                var cachedFile = (this.renderedConfigFile || '').split('/').pop();
+                if (cachedFile) {
+                    try {
+                        localStorage.setItem('oc_sub_info_by_file_' + cachedFile, JSON.stringify(this.lastRenderedData));
+                    } catch (e) {}
+                }
             }
 
             var container = document.getElementById('subscription-info-display');
@@ -1533,6 +1628,9 @@ var ocLang = window.ocLang || '';
         },
 
         showNoInfo: function() {
+            this.loadingSnapshot = null;
+            this.lastRenderedData = null;
+            this.renderedConfigFile = this.currentConfigFile;
             if (ConfigFileManager.configList.length === 0) {
                 return;
             }
@@ -1585,6 +1683,17 @@ var ocLang = window.ocLang || '';
                 return;
             }
 
+            if (!this.loadingSnapshot) {
+                this.loadingSnapshot = {
+                    containerHidden: container.classList.contains('oc-hidden'),
+                    progressHtml: progressSection ? progressSection.innerHTML : null,
+                    progressClass: progressSection ? progressSection.className : null,
+                    progressVisible: progressSection ? !progressSection.classList.contains('oc-hidden') : null,
+                    progressCount: progressSection ? progressSection.getAttribute('data-count') : null,
+                    detailsDisplay: detailsSection ? detailsSection.style.display : null
+                };
+            }
+
             container.classList.remove('oc-hidden');
 
             if (progressSection) {
@@ -1594,8 +1703,36 @@ var ocLang = window.ocLang || '';
             }
 
             if (detailsSection) {
-                detailsSection.style.display = 'none';
+                detailsSection.style.display = 'flex';
             }
+        },
+
+        restoreLoadingSnapshot: function() {
+            if (!this.loadingSnapshot) return;
+            var snap = this.loadingSnapshot;
+            this.loadingSnapshot = null;
+
+            var container = document.getElementById('subscription-info-display');
+            if (!container) return;
+
+            if (this.lastRenderedData && this.renderedConfigFile === this.currentConfigFile) {
+                this.displaySubscriptionInfo(this.lastRenderedData);
+                return;
+            }
+
+            var progressSection = document.getElementById('subscription-progress-section');
+            var detailsSection = document.getElementById('subscription-info-details');
+            if (progressSection) {
+                progressSection.innerHTML = snap.progressHtml !== null ? snap.progressHtml : '';
+                progressSection.className = snap.progressClass || 'subscription-progress';
+                if (snap.progressCount !== null && snap.progressCount !== undefined) progressSection.setAttribute('data-count', snap.progressCount);
+                else progressSection.removeAttribute('data-count');
+                if (snap.progressVisible !== null) progressSection.classList.toggle('oc-hidden', !snap.progressVisible);
+            }
+            if (detailsSection && snap.detailsDisplay !== null) {
+                detailsSection.style.display = snap.detailsDisplay;
+            }
+            container.classList.toggle('oc-hidden', !!snap.containerHidden);
         },
 
         handleError: function(status, skipRetry) {
@@ -1605,7 +1742,9 @@ var ocLang = window.ocLang || '';
                 if (this.currentConfigFile) {
                     var errFilename = (this.currentConfigFile || '').split('/').pop();
                     if (errFilename) {
-                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() { localStorage.setItem('oc_sub_info_by_file_' + errFilename, JSON.stringify(fail_info)); });
+                        (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(function() {
+                            try { localStorage.setItem('oc_sub_info_by_file_' + errFilename, JSON.stringify(fail_info)); } catch (e) {}
+                        });
                     }
                 }
                 if (!fail_info.providers || fail_info.providers.length === 0) {
@@ -1616,8 +1755,12 @@ var ocLang = window.ocLang || '';
             } else {
                 this.retryCount++;
                 this.showLoading();
-                setTimeout(function() {
-                    SubscriptionManager.getSubscriptionInfo();
+                var targetConfig = this.currentConfigFile;
+                this.retryTimer = setTimeout(function() {
+                    SubscriptionManager.retryTimer = null;
+                    if (SubscriptionManager.currentConfigFile === targetConfig) {
+                        SubscriptionManager.getSubscriptionInfo(true);
+                    }
                 }, 5000);
             }
         },
@@ -1631,11 +1774,13 @@ var ocLang = window.ocLang || '';
         },
 
         startAutoUpdate: function() {
+            if (!ApiCredentialManager.isValid()) return;
             if (this.updateTimer) {
                 clearTimeout(this.updateTimer);
             }
 
             this.updateTimer = setTimeout(function() {
+                if (!ApiCredentialManager.isValid()) return;
                 SubscriptionManager.getSubscriptionInfo();
                 SubscriptionManager.startAutoUpdate();
             }, 60000 * 15);
@@ -1779,7 +1924,7 @@ var ocLang = window.ocLang || '';
         },
 
         load: function(force) {
-            if (!this.container || this.isLoading) {
+            if (!this.container || this.isLoading || !ApiCredentialManager.isValid()) {
                 return;
             }
 
@@ -1788,13 +1933,14 @@ var ocLang = window.ocLang || '';
 
             StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "overwrite_subscribe_info")%>', function(x, status) {
                 self.isLoading = false;
+                if (ApiCredentialManager.isAuthFailure(x, status)) return;
                 if (x && x.status == 200 && status && status.status === 'success' && status.data) {
                     self.data = status.data;
                     self.render(status.data);
                 } else {
                     self.render(null);
                 }
-            }, !!force);
+            }, !!force, { ocPriority: force ? 1 : 3 });
         },
 
         getTypeClass: function(type) {
@@ -2267,8 +2413,21 @@ var ocLang = window.ocLang || '';
             if (!this.isEnabled) return;
 
             var self = this;
+            if (!ApiCredentialManager.isValid()) {
+                this.pollTimer = setTimeout(function() {
+                    self.poll();
+                }, this.pollInterval);
+                return;
+            }
             StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "toolbar_show_sys")%>', function(x, status) {
-                if (x && x.status == 200 && x.responseText != "" && status) {
+                if (!ApiCredentialManager.isValid()) {
+                    if (self.isEnabled) {
+                        self.pollTimer = setTimeout(function() { self.poll(); }, self.pollInterval);
+                    }
+                    return;
+                }
+                var authFailed = ApiCredentialManager.isAuthFailure(x, status);
+                if (!authFailed && x && x.status == 200 && x.responseText != "" && status) {
                     self.retryCount = 0;
                     // two cumulative tick samples give the usage; USER_HZ is 100, so ticks/s is percent
                     var ticks = Number(status.cpu_ticks);
@@ -2296,7 +2455,7 @@ var ocLang = window.ocLang || '';
                     document.getElementById("load_a").innerHTML = ocStatHtml(loadText + " %", loadColor);
                     StatsChart.feed("cpu", cpuValueNumber);
                     StatsChart.feed("load", loadValue);
-                } else {
+                } else if (!authFailed) {
                     self.handleError();
                 }
 
@@ -2305,7 +2464,7 @@ var ocLang = window.ocLang || '';
                         self.poll();
                     }, self.pollInterval);
                 }
-            }, true);
+            }, true, { ocPriority: 3 });
         },
 
         handleError: function() {
@@ -2373,12 +2532,23 @@ var ocLang = window.ocLang || '';
             if (!this.isEnabled) return;
 
             var self = this, generation = this.generation;
+            if (!ApiCredentialManager.isValid()) {
+                this.pollTimer = setTimeout(function() {
+                    self.poll();
+                }, this.pollInterval);
+                return;
+            }
             XHR.get('<%=url("admin", "services", "openclash", "toolbar_show")%>', null, function(x, status) {
                 if (!self.isEnabled || generation !== self.generation) return;
-                if (x && x.status == 200 && x.responseText != "" && status) {
+                if (!ApiCredentialManager.isValid()) {
+                    self.pollTimer = setTimeout(function() { self.poll(); }, self.pollInterval);
+                    return;
+                }
+                var authFailed = ApiCredentialManager.isAuthFailure(x, status);
+                if (!authFailed && x && x.status == 200 && x.responseText != "" && status) {
                     self.retryCount = 0;
                     self.updateNetworkStats(status);
-                } else {
+                } else if (!authFailed) {
                     self.handleError();
                 }
 
@@ -2515,6 +2685,7 @@ var ocLang = window.ocLang || '';
         },
 
         switchSetting: function(setting, value, endpoint, additionalParams) {
+            if (!ApiCredentialManager.isValid()) return false;
             var operationKey = setting + '_' + value;
 
             if (this.pendingSettings.has(setting)) {
@@ -2553,20 +2724,27 @@ var ocLang = window.ocLang || '';
             var self = this;
 
             XHR.get(endpoint, params, function(x, status) {
-                setTimeout(function() {
+                var authFailed = ApiCredentialManager.isAuthFailure(x, status);
+                var finish = function() {
                     LogManager.endSettingLog();
                     self.pendingOperations.delete(operationKey);
                     self.pendingSettings.delete(setting);
                     self.pausedPolls.delete(pollName);
                     self.setDisabled(setting, false);
 
+                    if (authFailed) {
+                        if (previousValue !== null) self.applyValue(setting, previousValue);
+                        return;
+                    }
                     if (!x || x.status !== 200) {
                         if (previousValue !== null) self.applyValue(setting, previousValue);
                         ocAlert(self.getErrorMessage(setting));
                     } else if (window.ocToast) {
                         ocToast('<%:Switch Successful%>', 'success');
                     }
-                }, 1500);
+                };
+                if (authFailed) finish();
+                else setTimeout(finish, 1500);
             });
 
             return false;
@@ -3672,6 +3850,7 @@ var ocLang = window.ocLang || '';
 
         // the flag lives in the router's device meta file so every browser sees the same order
         togglePin: function(d, btn) {
+            if (!ApiCredentialManager.isValid()) return;
             if (!d || !d.mac) return;
             var self = this;
             var next = !d.pin;
@@ -3751,7 +3930,7 @@ var ocLang = window.ocLang || '';
         scheduleStats: function(delay) {
             var self = this;
             if (this.statsTimer) { clearInterval(this.statsTimer); this.statsTimer = null; }
-            if (!this.running) return;
+            if (!this.running || !ApiCredentialManager.isValid()) return;
             this.statsTimer = setTimeout(function() { self.refreshStats(); }, delay);
         },
 
@@ -3778,8 +3957,16 @@ var ocLang = window.ocLang || '';
         },
 
         refreshEnv: function(cb) {
+            if (!ApiCredentialManager.isValid()) {
+                if (cb) cb(false);
+                return;
+            }
             var self = this;
             XHR.get(this.endpoints.ac, null, function(x, data) {
+                if (!ApiCredentialManager.isValid()) {
+                    if (cb) cb(false);
+                    return;
+                }
                 var ok = !!(x && x.status == 200 && data && data.ok);
                 if (ok) {
                     self.envFails = 0;
@@ -3793,7 +3980,7 @@ var ocLang = window.ocLang || '';
                         if (self.probeTimer) clearTimeout(self.probeTimer);
                         self.probeTimer = setTimeout(function() { self.probeTimer = null; self.refreshEnv(); }, 3000);
                     }
-                } else if (self.running) {
+                } else if (self.running && ApiCredentialManager.isValid()) {
                     // a failed poll retries sooner than the regular 15 s tick
                     self.envFails = (self.envFails || 0) + 1;
                     if (self.envRetryTimer) clearTimeout(self.envRetryTimer);
@@ -3804,7 +3991,7 @@ var ocLang = window.ocLang || '';
         },
 
         refreshStats: function() {
-            if (!this.running) return;
+            if (!this.running || !ApiCredentialManager.isValid()) return;
             if (document.visibilityState === 'hidden') return;
             var self = this;
             var finish = function() {
@@ -3815,14 +4002,45 @@ var ocLang = window.ocLang || '';
                 var ctl = new AbortController();
                 this.statsAbort = ctl;
                 // lines are consumed while they arrive, so the parse overlaps the transfer
-                fetch(this.endpoints.stats, { cache: 'no-store', signal: ctl.signal }).then(function(res) {
+                ApiCredentialManager.fetch(this.endpoints.stats, {
+                    cache: 'no-store',
+                    signal: ctl.signal,
+                    ocPriority: 1,
+                    ocLane: 'stream',
+                    ocInspect: false
+                }).then(function(res) {
+                    if (!ApiCredentialManager.isValid()) {
+                        if (self.statsAbort === ctl) self.statsAbort = null;
+                        try { ctl.abort(); } catch (e) {}
+                        return;
+                    }
                     if (!res.ok || !res.body) throw new Error('http ' + res.status);
                     var reader = res.body.getReader();
                     var dec = new TextDecoder('utf-8');
                     var pend = '';
                     var started = false;
+                    var authAborted = false;
+                    var abortStream = function() {
+                        if (self.statsAbort === ctl) self.statsAbort = null;
+                        try { ctl.abort(); } catch (e) {}
+                        try {
+                            var cancel = reader.cancel();
+                            if (cancel && cancel.catch) cancel.catch(function() {});
+                        } catch (e) {}
+                    };
                     var onLine = function(line) {
                         if (!started) {
+                            var trimmed = String(line || '').replace(/^\s+/, '');
+                            if (trimmed.charAt(0) === '{') {
+                                var parsed = null;
+                                try { parsed = JSON.parse(trimmed); } catch (e) {}
+                                if (parsed && ApiCredentialManager.isAuthError(parsed)) {
+                                    authAborted = true;
+                                    ApiCredentialManager.handle(parsed);
+                                    abortStream();
+                                    return;
+                                }
+                            }
                             started = true;
                             self.statsBegin(line === '#acct=1');
                         } else if (line) {
@@ -3832,9 +4050,23 @@ var ocLang = window.ocLang || '';
                     var pump = function() {
                         return reader.read().then(function(step) {
                             if (ctl !== self.statsAbort) return;
+                            if (!ApiCredentialManager.isValid()) {
+                                abortStream();
+                                return;
+                            }
+                            if (authAborted) {
+                                abortStream();
+                                finish();
+                                return;
+                            }
                             if (step.done) {
                                 pend += dec.decode();
                                 if (pend) onLine(pend);
+                                if (authAborted) {
+                                    abortStream();
+                                    finish();
+                                    return;
+                                }
                                 self.statsEnd();
                                 self.statsAbort = null;
                                 finish();
@@ -3843,7 +4075,15 @@ var ocLang = window.ocLang || '';
                             pend += dec.decode(step.value, { stream: true });
                             var lines = pend.split('\n');
                             pend = lines.pop();
-                            for (var i = 0; i < lines.length; i++) onLine(lines[i]);
+                            for (var i = 0; i < lines.length; i++) {
+                                onLine(lines[i]);
+                                if (authAborted) break;
+                            }
+                            if (authAborted) {
+                                abortStream();
+                                finish();
+                                return;
+                            }
                             return pump();
                         });
                     };
@@ -3853,10 +4093,15 @@ var ocLang = window.ocLang || '';
                 });
                 return;
             }
-            var req = new XMLHttpRequest();
+            var req = ApiCredentialManager.xhr({ ocPriority: 1, ocLane: 'stream', ocInspect: false });
             req.open('GET', this.endpoints.stats, true);
             req.onload = function() {
-                if (req.status != 200) {
+                if (!ApiCredentialManager.isValid() || req.status != 200 || req.ocAuthBlocked) {
+                    self.scheduleStats(self.statsDelay());
+                    return;
+                }
+                var authPayload = ApiCredentialManager.inspectText(req.responseText || '');
+                if (ApiCredentialManager.isAuthError(authPayload)) {
                     self.scheduleStats(self.statsDelay());
                     return;
                 }
@@ -4077,6 +4322,7 @@ var ocLang = window.ocLang || '';
         },
 
         acErrorToast: function(x, data) {
+            if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (data && data.need_fix) {
                 ocToast('<%:Switch DNS forwarding first%>', 'info');
                 this.refreshEnv();
@@ -4089,11 +4335,13 @@ var ocLang = window.ocLang || '';
         },
 
         rescan: function(btn) {
+            if (!ApiCredentialManager.isValid()) return;
             var self = this;
             if (btn) btn.classList.add('ac-working');
             this.kickStats();
             this.refreshEnv(function(ok) {
                 if (btn) btn.classList.remove('ac-working');
+                if (!ApiCredentialManager.isValid()) return;
                 if (ok) ocToast('<%:Rescanned%>', 'success');
                 else ocToast('<%:Rescan failed%>', 'error');
             });
@@ -4113,6 +4361,7 @@ var ocLang = window.ocLang || '';
         },
 
         setDevice: function(key, dir) {
+            if (!ApiCredentialManager.isValid()) return;
             if (!this.canControl()) return;
             var d = this.deviceByKey(key);
             if (!d || d.dir === dir) return;
@@ -4132,6 +4381,11 @@ var ocLang = window.ocLang || '';
             }
             XHR.get(this.endpoints.set, { action: dir, scope: 'item', ip: d.ip || '', mac: d.mac || '' }, function(x, data) {
                 self.busy--;
+                if (ApiCredentialManager.isAuthFailure(x, data)) {
+                    self.lastStruct = null;
+                    self.renderList();
+                    return;
+                }
                 if (x && x.status == 200 && data && data.ok) {
                     d.dir = dir;
                     self.showDnsHint(dir);
@@ -4146,6 +4400,7 @@ var ocLang = window.ocLang || '';
         },
 
         setAll: function(dir) {
+            if (!ApiCredentialManager.isValid()) return;
             if (!this.canControl()) return;
             var self = this;
             var btn = document.getElementById(dir === 'proxy' ? 'ac-all-proxy' : 'ac-all-direct');
@@ -4158,6 +4413,13 @@ var ocLang = window.ocLang || '';
             XHR.get(this.endpoints.set, { action: dir, scope: 'all' }, function(x, data) {
                 self.busy--;
                 if (btn) { btn.classList.remove('ac-working'); }
+                if (ApiCredentialManager.isAuthFailure(x, data)) {
+                    if (btn) btn.disabled = false;
+                    if (other) other.disabled = false;
+                    self.lastStruct = null;
+                    self.renderList();
+                    return;
+                }
                 if (x && x.status == 200 && data && data.ok) {
                     for (var i = 0; i < self.devices.length; i++) self.devices[i].dir = dir;
                     if (self.env) {
@@ -4176,6 +4438,7 @@ var ocLang = window.ocLang || '';
         },
 
         switchDns: function() {
+            if (!ApiCredentialManager.isValid()) return;
             var self = this;
             var btn = document.getElementById('ac-warn-fix-btn');
             if (!btn || btn.classList.contains('ac-working')) return;
@@ -4183,6 +4446,10 @@ var ocLang = window.ocLang || '';
             btn.classList.add('ac-working');
             XHR.get(this.endpoints.dns, null, function(x, data) {
                 btn.classList.remove('ac-working');
+                if (ApiCredentialManager.isAuthFailure(x, data)) {
+                    self.busy--;
+                    return;
+                }
                 if (!(x && x.status == 200 && data && (data.ok || data.already))) {
                     self.busy--;
                     self.acErrorToast(x, data);
@@ -4190,6 +4457,7 @@ var ocLang = window.ocLang || '';
                 }
                 self.refreshEnv(function() {
                     self.busy--;
+                    if (!ApiCredentialManager.isValid()) return;
                     var fixed = self.env && !self.env.need_fix;
                     ocToast(fixed ? '<%:DNS forwarding switched%>' : '<%:Operation timeout%>', fixed ? 'success' : 'error');
                     self.renderList();
@@ -4756,6 +5024,7 @@ var ocLang = window.ocLang || '';
         },
 
         saveRename: function() {
+            if (!ApiCredentialManager.isValid()) return;
             var d = this.renaming;
             if (!d) return;
             var self = this;
@@ -4776,6 +5045,7 @@ var ocLang = window.ocLang || '';
         },
 
         restoreAuto: function() {
+            if (!ApiCredentialManager.isValid()) return;
             var d = this.renaming;
             if (!d) return;
             var self = this;
@@ -4953,6 +5223,7 @@ var ocLang = window.ocLang || '';
     get_op_mode();
 
     XHR.poll(5, '<%=url("admin", "services", "openclash", "status")%>', null, function(x, status) {
+        if (!ApiCredentialManager.isValid()) return;
         if (x && x.status == 200) {
             StateManager.current_status = status;
             var updates = [];
@@ -5243,12 +5514,15 @@ var ocLang = window.ocLang || '';
         var headers = {};
         if (token) headers.Authorization = 'Bearer ' + token;
         var timer = setTimeout(function() { finish(null); }, 4000);
-        window.fetch(apiOrigin + '/version', {
+        ApiCredentialManager.fetch(apiOrigin + '/version', {
             method: 'GET',
             redirect: 'manual',
             cache: 'no-store',
             credentials: 'omit',
-            headers: headers
+            headers: headers,
+            ocAllowInvalid: true,
+            ocPriority: 3,
+            ocInspect: false
         }).then(function(res) {
             clearTimeout(timer);
             // only a 404 proves the proxy is missing; 502/503 and other codes stay unknown
@@ -5477,6 +5751,7 @@ var ocLang = window.ocLang || '';
         if (!bannerElement || !contentElement) return;
 
         StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "announcement")%>', function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) return;
             var remoteData = null;
             if (x && x.status == 200 && status.content) {
                 try {
@@ -5512,6 +5787,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_rule_mode(value) {
+        if (!ApiCredentialManager.isValid()) return false;
         return SettingsManager.switchSetting(
             'rule_mode',
             value,
@@ -5541,6 +5817,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_run_mode(value) {
+        if (!ApiCredentialManager.isValid()) return false;
         LogManager.startSettingLog('<%:Saving...%>', 'init');
         return SettingsManager.switchSetting(
             'run_mode',
@@ -5569,6 +5846,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_dns_mode(value) {
+        if (!ApiCredentialManager.isValid()) return false;
         var opKey = 'dns_mode_' + value;
         if (SettingsManager.isPending('dns_mode') || value === currentDnsMode) {
             return false;
@@ -5596,7 +5874,7 @@ var ocLang = window.ocLang || '';
             }
         }
 
-        function finish(success) {
+        function finish(success, silent) {
             LogManager.endSettingLog();
             SettingsManager.pendingOperations.delete(opKey);
             SettingsManager.pendingSettings.delete('dns_mode');
@@ -5609,16 +5887,24 @@ var ocLang = window.ocLang || '';
                 get_op_mode();
             } else {
                 setDnsModeUI(previous);
-                ocAlert('<%:Switch mode failed!%>');
+                if (!silent) ocAlert('<%:Switch mode failed!%>');
             }
         }
 
-        XHR.get('<%=url("admin", "services", "openclash", "switch_mode")%>', null, function(x1) {
+        XHR.get('<%=url("admin", "services", "openclash", "switch_mode")%>', null, function(x1, d1) {
+            if (ApiCredentialManager.isAuthFailure(x1, d1)) {
+                finish(false, true);
+                return;
+            }
             if (!x1 || x1.status != 200) {
                 setTimeout(function() { finish(false); }, 1500);
                 return;
             }
-            XHR.get('<%=url("admin", "services", "openclash", "switch_run_mode")%>', { run_mode: suffix }, function(x2) {
+            XHR.get('<%=url("admin", "services", "openclash", "switch_run_mode")%>', { run_mode: suffix }, function(x2, d2) {
+                if (ApiCredentialManager.isAuthFailure(x2, d2)) {
+                    finish(false, true);
+                    return;
+                }
                 setTimeout(function() { finish(x2 && x2.status == 200); }, 1500);
             });
         });
@@ -5709,6 +5995,7 @@ var ocLang = window.ocLang || '';
     }
 
     var all_one_key_update = debounceButton(function(btn) {
+        if (!ApiCredentialManager.isValid()) return false;
         btn.value = '<%:Checking...%>';
         ocShowUpdatePopup(function() {
             btn.value = '<%:Check Update%>';
@@ -5717,10 +6004,16 @@ var ocLang = window.ocLang || '';
     });
 
     var b_flush_dns_cache = debounceButton(function(btn) {
+        if (!ApiCredentialManager.isValid()) return false;
+        var originalValue = btn.value;
         btn.disabled = true;
         btn.value = '<%:Flushing...%> ';
         XHR.get('<%=url("admin", "services", "openclash", "flush_dns_cache")%>', null, function(x, status) {
             btn.disabled = false;
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                btn.value = originalValue;
+                return;
+            }
             if (x && x.status == 200) {
                 btn.value = (status.fakeip_flush === "" && status.dns_flush === "") ? '<%:Flush Successful%>' : '<%:Flush Failed%>';
             } else {
@@ -5731,21 +6024,34 @@ var ocLang = window.ocLang || '';
     });
 
     var b_reload_firewall = debounceButton(function(btn) {
+        if (!ApiCredentialManager.isValid()) return false;
+        var originalValue = btn.value;
         btn.disabled = true;
         btn.value = '<%:Reloading...%>';
         LogManager.startLogDisplay('<%:Reloading...%>', false, 'init');
         XHR.get('<%=url("admin", "services", "openclash", "reload_firewall")%>', null, function(x, status) {
             btn.disabled = false;
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                btn.value = originalValue;
+                LogManager.stopLogDisplay();
+                return;
+            }
             btn.value = (x && x.status == 200) ? '<%:Reload Firewall%>' : '<%:Firewall Rules Reset Failed%>';
         });
         return false;
     });
 
     var b_close_all_connection = debounceButton(function(btn) {
+        if (!ApiCredentialManager.isValid()) return false;
+        var originalValue = btn.value;
         btn.disabled = true;
         btn.value = '<%:Reloading...%>';
         XHR.get('<%=url("admin", "services", "openclash", "close_all_connection")%>', null, function(x, status) {
             btn.disabled = false;
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                btn.value = originalValue;
+                return;
+            }
             btn.value = (x && x.status == 200) ? '<%:Close Connect%>' : '<%:Close Connect Failed%>';
         });
         return false;
@@ -5894,6 +6200,7 @@ var ocLang = window.ocLang || '';
         }
 
         StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "update")%>', function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) return;
             if (x && x.status == 200) {
                 if (status.coremetacv && status.coremetacv !== "0") {
                     var coreVersionText = status.coremetacv;
@@ -5928,6 +6235,7 @@ var ocLang = window.ocLang || '';
 
         function checkLatestVersions() {
             StateManager.cachedXHRGet('<%=url("admin", "services", "openclash", "last_version")%>', function(x, data) {
+                if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 if (x && x.status == 200 && data) {
                     updateCoreDot(data.corelv);
                     updatePluginDot(data.oplv);
@@ -5978,6 +6286,7 @@ var ocLang = window.ocLang || '';
         }
 
         XHR.get('<%=url("admin", "services", "openclash", "dashboard_type")%>', null, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) return;
             if (x && x.status == 200) {
                 var panel = status.default_dashboard;
                 if (panel && StateManager.current_status[panel]) {
@@ -6037,6 +6346,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switch_oc_setting_oversea(value) {
+        if (!ApiCredentialManager.isValid()) return false;
         LogManager.startSettingLog('<%:Saving...%>', 'view');
         return SettingsManager.switchSetting(
             'oversea',
@@ -6070,6 +6380,7 @@ var ocLang = window.ocLang || '';
     }
 
     function generatePacConfig() {
+        if (!ApiCredentialManager.isValid()) return false;
         if (StateManager.current_status.daip) {
             var currentUrl = {
                 protocol: window.location.protocol,
@@ -6086,13 +6397,14 @@ var ocLang = window.ocLang || '';
                 client_port: currentUrl.port || '',
                 client_href: currentUrl.href
             }, function(x, data) {
-                if (x && x.status == 200 && data.pac_url) {
+                if (ApiCredentialManager.isAuthFailure(x, data)) return;
+                if (x && x.status == 200 && data && data.pac_url) {
                     if (data.error && data.error !== "") {
                         ocAlert(data.error);
                     }
                     ocCopyToClipboard(data.pac_url, DOMCache.copy_pac_config, '<%:Copy failed, please copy manually:%>');
-                } else if (data.error) {
-                    errorinfos = {
+                } else if (data && data.error) {
+                    var errorinfos = {
                         'Proxy service not running': '<%:Proxy service not running%>',
                         'Unable to get proxy IP': '<%:Unable to get proxy IP%>',
                         'Failed to write PAC file': '<%:Failed to write PAC file%>'
@@ -6111,6 +6423,12 @@ var ocLang = window.ocLang || '';
 
     function togglePlugin(toggleElement) {
         var isEnabled = toggleElement.checked;
+        if (!ApiCredentialManager.isValid()) {
+            toggleElement.checked = !isEnabled;
+            toggleElement.disabled = false;
+            return false;
+        }
+        var previousClashHtml = DOMCache.clash ? DOMCache.clash.innerHTML : null;
 
         if (isEnabled) {
             var currentConfig = ConfigFileManager.getCurrentConfig() || ConfigFileManager.getSelectedConfig();
@@ -6148,6 +6466,15 @@ var ocLang = window.ocLang || '';
 
         LogManager.startLogDisplay(isEnabled ? '<%:Starting...%>' : '<%:Stopping...%>', false, 'init');
         XHR.get('<%=url("admin", "services", "openclash", "action")%>', requestParams, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                toggleElement.checked = !isEnabled;
+                StateManager.current_status.clash = !isEnabled;
+                if (DOMCache.clash && previousClashHtml !== null) DOMCache.clash.innerHTML = previousClashHtml;
+                LogManager.stopLogDisplay();
+                pluginToggleUserAction = false;
+                toggleElement.disabled = false;
+                return;
+            }
             if (x && x.status == 200 && status && status.status === 'success') {
                 setTimeout(function() {
                     pluginToggleUserAction = false;
@@ -6191,6 +6518,7 @@ var ocLang = window.ocLang || '';
     }
 
     function switchConfig() {
+        if (!ApiCredentialManager.isValid()) return false;
         var currentConfig = ConfigFileManager.getSelectedConfig();
         if (!currentConfig) {
             ocAlert('<%:Please select a config file first%>');
@@ -6204,6 +6532,11 @@ var ocLang = window.ocLang || '';
         XHR.get('<%=url("admin", "services", "openclash", "switch_config")%>', {
             config_file: currentConfig
         }, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                pluginToggleUserAction = false;
+                LogManager.stopLogDisplay();
+                return;
+            }
             var ok = x && x.status == 200 && status && status.status === 'success';
             if (ok) {
                 ConfigFileManager.refreshConfigList();
@@ -6223,6 +6556,7 @@ var ocLang = window.ocLang || '';
     }
 
     function updateConfig() {
+        if (!ApiCredentialManager.isValid()) return false;
         var currentConfig = ConfigFileManager.getSelectedConfig();
         if (!currentConfig) {
             ocAlert('<%:Please select a config file first%>');
@@ -6243,6 +6577,11 @@ var ocLang = window.ocLang || '';
             filename: filename,
             config_file: currentConfig
         }, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                pluginToggleUserAction = false;
+                LogManager.stopLogDisplay();
+                return;
+            }
             if (x && x.status == 200) {
                 if (status && status.status === 'success') {
                     setTimeout(function() {
@@ -6250,6 +6589,10 @@ var ocLang = window.ocLang || '';
                         refreshSubscriptionInfo();
 
                         ConfigFileManager.refreshConfigList();
+
+                        if (window.ConfigEditor && typeof ConfigEditor.refreshIfOpen === 'function') {
+                            ConfigEditor.refreshIfOpen(currentConfig, { quiet: true, keepDraft: true });
+                        }
 
                         pluginToggleUserAction = false;
 
@@ -6274,6 +6617,7 @@ var ocLang = window.ocLang || '';
     }
 
     function restartCore() {
+        if (!ApiCredentialManager.isValid()) return false;
         var currentConfig = ConfigFileManager.getCurrentConfig() || ConfigFileManager.getSelectedConfig();
         if (!currentConfig) {
             ocAlert('<%:Please select a config file first%>');
@@ -6306,6 +6650,14 @@ var ocLang = window.ocLang || '';
             if (restartBtn) {
                 restartBtn.disabled = false;
             }
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                if (toggleElement) {
+                    toggleElement.disabled = false;
+                }
+                LogManager.stopLogDisplay();
+                pluginToggleUserAction = false;
+                return;
+            }
             if (x && x.status == 200 && status && status.status === 'success') {
                 setTimeout(function() {
                     pluginToggleUserAction = false;
@@ -6325,6 +6677,7 @@ var ocLang = window.ocLang || '';
     }
 
     function refreshSubscriptionInfo() {
+        if (!ApiCredentialManager.isValid()) return false;
         var currentConfig = ConfigFileManager.getSelectedConfig();
         if (!currentConfig) {
             ocAlert('<%:Please select a config file first%>');
@@ -6334,8 +6687,7 @@ var ocLang = window.ocLang || '';
         SubscriptionManager.currentConfigFile = currentConfig;
         SubscriptionManager.retryCount = 0;
 
-        localStorage.removeItem('oc_sub_info_by_file_' + currentConfig.split('/').pop());
-        SubscriptionManager.getSubscriptionInfo();
+        SubscriptionManager.getSubscriptionInfo(true);
         OverwriteSubscribeManager.load(true);
         return false;
     }
@@ -6416,9 +6768,12 @@ var ocLang = window.ocLang || '';
                 var formData = new FormData();
                 formData.append('backup_file', file, file.name);
 
-                fetch('<%=url("admin", "services", "openclash", "restore_backup")%>', {
+                ApiCredentialManager.fetch('<%=url("admin", "services", "openclash", "restore_backup")%>', {
                     method: 'POST',
-                    body: formData
+                    body: formData,
+                    ocAllowInvalid: true,
+                    ocPriority: 1,
+                    ocLane: 'stream'
                 }).then(function(r) {
                     if (!r.ok) throw new Error('HTTP ' + r.status);
                     return r.json();
@@ -6472,6 +6827,7 @@ var ocLang = window.ocLang || '';
     }
 
     function editSubscribe() {
+        if (!ApiCredentialManager.isValid()) return false;
         var currentConfig = ConfigFileManager.getSelectedConfig();
         if (!currentConfig) {
             ocAlert('<%:Please select a config file first%>');
@@ -6488,6 +6844,7 @@ var ocLang = window.ocLang || '';
             filename: filename,
             config_file: currentConfig
         }, function(x, status) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) return;
             if (x.status == 200) {
                     requireEditorScript('config_upload.js', 'ConfigUploader', function() {
                         if (typeof ConfigUploader !== 'undefined' && ConfigUploader.showEditSubscribe) {

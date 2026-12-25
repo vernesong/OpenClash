@@ -1589,7 +1589,7 @@ msgstr "下载失败，请检查网络或稍后再试..."
 msgid "Start Picking Nodes..."
 msgstr "检测到已启用节点筛选，开始挑选节点..."
 
-msgid "Config File Test Successful, Check If There is Any Update..."
+msgid "Config File Test Successful, Check If There Is Any Update..."
 msgstr "配置文件测试成功，检查是否有更新..."
 
 msgid "Are Updates, Start Replacing..."
@@ -1691,8 +1691,8 @@ msgstr "下载失败：检测到 HTML 响应（可能为 CDN 错误页面），�
 msgid "Download Failed: Database Content Invalid, Abort Update..."
 msgstr "下载失败：数据库内容无效（可能为限流或错误页面），终止更新..."
 
-msgid "Local Database File Damaged, Delete And Re-Download..."
-msgstr "本地数据库文件已损坏，删除并重新下载..."
+msgid "Local Database File Damaged, Re-Download..."
+msgstr "本地数据库文件已损坏，重新下载..."
 
 msgid "Download Success, Check Updated..."
 msgstr "下载成功，检查数据库是否已更新..."
@@ -1925,6 +1925,9 @@ msgstr "下载成功"
 msgid "Load File Failed,"
 msgstr "文件解析失败，"
 
+msgid "Load Config File Failed"
+msgstr "加载配置文件失败"
+
 msgid "Set General Failed,"
 msgstr "修改 General 配置失败，"
 
@@ -1961,11 +1964,20 @@ msgstr "设置自定义规则失败，"
 msgid "Set BT/P2P DIRECT Rules Failed,"
 msgstr "设置仅代理命中规则流量（BT/P2P 直连）失败，"
 
-msgid "Filter Proxies Failed,"
-msgstr "节点筛选失败，"
+msgid "Filter Proxies Failed, existing configuration was kept"
+msgstr "节点筛选失败，已保留现有配置"
 
 msgid "Unable To Parse Config File,"
 msgstr "配置文件解析失败，"
+
+msgid "Ambiguous AGE key"
+msgstr "AGE 密钥不明确"
+
+msgid "Unable To Prepare Overwrite Schedule"
+msgstr "无法准备覆写定时任务"
+
+msgid "Skipping overwrite download with invalid schedule"
+msgstr "覆写模块定时设置无效，跳过下载"
 
 msgid "Edit Provider Path Failed,"
 msgstr "修改集路径失败，"
@@ -2657,8 +2669,8 @@ msgstr "随机选择"
 msgid "You have seted the authentication of SOCKS5/HTTP(S) proxy with"
 msgstr "您为 SOCKS5/HTTP(S) 代理设置的账户密码为"
 
-msgid "Google Not CN"
-msgstr "Google 非送中"
+msgid "Google Service"
+msgstr "Google 服务"
 
 msgid "In Fake-ip Mode, Even If This Option is Turned Off, Domain Type Connections Still Pass Through The Core For The Availability"
 msgstr "在 Fake-IP 模式时，即使关闭此选项，域名类型的连接可能仍将通过核心以保证可用性"
@@ -6113,6 +6125,9 @@ msgstr "本月"
 msgid "Update the oixCloud core to use team plans"
 msgstr "使用团队套餐请先更新 oixCloud 内核"
 
+msgid "Team plans require an updated oixCloud core"
+msgstr "使用团队套餐请先更新 oixCloud 内核"
+
 msgid "Invalid connection plan"
 msgstr "连接套餐无效"
 
@@ -6143,6 +6158,9 @@ msgstr "已暂停"
 msgid "Dedicated Module"
 msgstr "专属模块"
 
+msgid "Dedicated Module: on"
+msgstr "专属模块：开启"
+
 msgid "Dedicated"
 msgstr "专属"
 
@@ -6163,6 +6181,9 @@ msgstr "订阅专属覆写模块内容无效..."
 
 msgid "Invalid overwrite module content"
 msgstr "覆写模块内容无效"
+
+msgid "Overwrite Module Content Invalid, Skip Loading"
+msgstr "覆写模块内容无效，跳过加载"
 
 msgid "Subscribe URL cannot be empty"
 msgstr "订阅链接不能为空"

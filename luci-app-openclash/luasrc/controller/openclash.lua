@@ -1066,8 +1066,30 @@ function sub_info_get()
 		end
 	)
 
-	if managed and fs.uci_get_config("config", "oix_token") and not is_start() then
-		local reply = fs.oix_current_config({token = fs.uci_get_config("config", "oix_token")})
+	local token = fs.uci_get_config("config", "oix_token")
+	if managed and (not token or token == "") then
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({
+			providers = {},
+			get_time = os.time(),
+			code = "auth",
+			error = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")
+		})
+		return
+	end
+
+	if managed and token and not is_start() then
+		local reply = fs.oix_current_config({token = token})
+		if reply and reply.code == "auth" then
+			HTTP.prepare_content("application/json")
+			HTTP.write_json({
+				providers = {},
+				get_time = os.time(),
+				code = "auth",
+				error = luci.i18n.translate(reply.error or "Sign-in token is invalid or expired, please sign in again")
+			})
+			return
+		end
 		url_result = {type = "single"}
 		local info = reply and reply.subscription_info
 			and fetch_sub_info(nil, nil, nil, "subscription-userinfo: " .. reply.subscription_info .. "\nhttp_code=200")
@@ -1832,15 +1854,6 @@ function process_status(name)
 	return result ~= nil and result ~= "" and not result:match("^%s*$")
 end
 
--- Liveness of a start-log session: every LOG_* line refreshes the file's mtime, so a
--- viewer that only tails the file can tell a running run from a settled one by age.
-local START_LOG_IDLE = 10
-
-local function start_log_live(logfile)
-	local stat = fs.stat(logfile)
-	return stat ~= nil and (stat.size or 0) > 0 and os.time() - (stat.mtime or 0) < START_LOG_IDLE
-end
-
 -- One definition of "an updater or the restart it triggers is still running": every
 -- updater keeps a PID file in the job registry until it exits, and the restart runs as
 -- the init script. The watcher defines it as a shell function, the Lua side calls it once.
@@ -1855,12 +1868,28 @@ local function start_log_op_running()
 	return SYS.call(OP_RUNNING_DEF .. "op_running") == 0
 end
 
--- start_log_busy answers whether an operation can still write the file. A download can
--- stay silent for minutes (curl prints nothing while it transfers), and a tail-only
--- viewer would take that quiet stretch for the end of the run, dropping every line of
--- the update and restart that follow.
-local function start_log_busy(logfile)
-	return start_log_live(logfile) or start_log_op_running()
+-- The start-log session records its owning job in a sidecar written by log.sh, while the
+-- job registry keeps active entries and .last for the job that most recently owned the log.
+-- A replay window covers the redirect page load after a fast job has already finished.
+local START_LOG_SOURCE = "/tmp/openclash_start.log.source"
+local JOB_REGISTRY_DIR = "/tmp/openclash_jobs.d"
+local START_LOG_REPLAY_WINDOW = 10
+
+local function read_start_log_jobs()
+	local active = {}
+	for _, name in ipairs(fs.listdir(JOB_REGISTRY_DIR) or {}) do
+		if name:match("^%d+$") then
+			local pid, started = (nixio.fs.readfile(JOB_REGISTRY_DIR .. "/" .. name) or ""):match("^(%d+)%s+(%d+)")
+			if pid then
+				active[pid .. ":" .. started] = true
+			end
+		end
+	end
+	local last_id, _, last_end = (nixio.fs.readfile(JOB_REGISTRY_DIR .. "/.last") or ""):match("^(%S+)%s+(%d+)%s+(%d+)")
+	local last = last_id and last_end and { id = last_id, finish = tonumber(last_end) } or nil
+	local owner_id, owner_start = (nixio.fs.readfile(START_LOG_SOURCE) or ""):match("^(%S+)%s+(%d+)")
+	local owner = owner_id and { id = owner_id, start = tonumber(owner_start) or 0 } or nil
+	return active, last, owner
 end
 
 -- grep patterns for the script a viewer asked to follow; the bracket around the first
@@ -1980,6 +2009,13 @@ local function stream_log_and_parse(reader, opts)
 	return finished, session_first
 end
 
+-- Streams the start log over SSE or plain text. A page-load probe (probe=1) uses the job
+-- registry and the log's source sidecar: when a job runs and owns the log it tails from
+-- the current session; when a job runs but the file still holds an earlier session (or is
+-- empty) it skips that content and waits for the job to write its own first line. Without
+-- a running job only the log of the job that just finished owning this session is replayed
+-- inside a short window, which covers operations that finish before the redirect lands
+-- (e.g. a geo database that reports No Change in about a second).
 function action_start()
 	-- script names reach a grep pattern and a string.format template, so only file-name characters pass
 	local logfile = "/tmp/openclash_start.log"
@@ -1999,19 +2035,18 @@ function action_start()
 	-- disk; any other name is the script that caller just started to follow
 	local script = (HTTP.formvalue("script") or ""):gsub("[^%w_.%-]", "")
 	local patterns = (script ~= "" and script ~= "view") and liveness_patterns(script) or nil
-	-- a viewer that just started an operation must not replay a finished session; keep
-	-- young files (the new run may already have written its first line). EventSource
-	-- repeats the whole URL on every reconnect, so a session that can still receive lines
-	-- must not be wiped here: the replay is skipped by line id and the tail survives
-	if fresh then
-		local first = (fs.readfile(logfile) or ""):match("^([^\n]*)")
-		local ts = first and start_log_time(first)
-		if ts and os.time() - ts > 10 and not start_log_busy(logfile) then
-			fs.writefile(logfile, "")
-		end
+	-- a viewer that just started an operation must not replay a finished session: a run
+	-- that is not live cannot own the file, even when its last line is still inside the
+	-- settle window. EventSource repeats the whole URL on every reconnect, so a running
+	-- operation's file must not be wiped here: its replay is skipped by line id and the
+	-- tail survives
+	if fresh and not start_log_op_running() then
+		fs.writefile(logfile, "")
+		fs.unlink(START_LOG_SOURCE)
 	end
 
 	local cmd
+	local show_init = true
 	if patterns then
 		local pattern_cases = {}
 		for idx, p in ipairs(patterns) do
@@ -2070,23 +2105,44 @@ function action_start()
 			logfile, #patterns
 		)
 	else
-		-- the log is append-only and several scripts write it: a page-load probe shows it
-		-- only while a start script runs, otherwise it replays output from earlier runs
-		if HTTP.formvalue("probe") == "1" and not start_log_busy(logfile) then
-			if sse then
-				sse_frame(nil, "done", "{}")
+		if HTTP.formvalue("probe") == "1" then
+			local st = nixio.fs.stat(logfile)
+			local has_log = st and (tonumber(st.size) or 0) > 0
+			local active, last, owner = read_start_log_jobs()
+			local any_active = next(active) ~= nil
+			if owner and owner.id ~= "direct" and active[owner.id] then
+				show_init = has_log and true or false
+			elseif owner and owner.id == "direct" then
+				if not start_log_op_running() then
+					if sse then
+						sse_frame(nil, "done", "{}")
+					else
+						stream_line("##FINISHED##")
+					end
+					return
+				end
+				show_init = has_log and true or false
+			elseif any_active or start_log_op_running() then
+				show_init = false
+			elseif has_log and owner and last and owner.id == last.id
+				and os.time() - last.finish <= START_LOG_REPLAY_WINDOW then
+				show_init = true
 			else
-				stream_line("##FINISHED##")
+				if sse then
+					sse_frame(nil, "done", "{}")
+				else
+					stream_line("##FINISHED##")
+				end
+				return
 			end
-			return
 		end
 		cmd = string.format(
 			"logfile='%s'; " ..
 			OP_RUNNING_DEF ..
 			"bytes=$(wc -c < \"$logfile\" 2>/dev/null); bytes=${bytes:-0}; " ..
-			"[ \"$bytes\" -gt 0 ] && tail -c +1 \"$logfile\" 2>/dev/null; " ..
 			"first_line=$(head -n1 \"$logfile\" 2>/dev/null); " ..
-			"observed=0; [ \"$bytes\" -gt 0 ] && observed=1; " ..
+			"observed=0; show_init=%d; " ..
+			"if [ \"$show_init\" -eq 1 ] && [ \"$bytes\" -gt 0 ]; then tail -c +1 \"$logfile\" 2>/dev/null; observed=1; fi; " ..
 			"elapsed=0; idle=0; " ..
 			"while true; do " ..
 			"new_bytes=$(wc -c < \"$logfile\" 2>/dev/null); new_bytes=${new_bytes:-0}; " ..
@@ -2112,7 +2168,7 @@ function action_start()
 			"if [ \"$observed\" -eq 0 ] && [ \"$elapsed\" -ge 3 ] && ! op_running; then echo '##FINISHED##'; exit 0; fi; " ..
 			"sleep 1; elapsed=$((elapsed + 1)); " ..
 			"done",
-			logfile
+			logfile, show_init and 1 or 0
 		)
 	end
 
@@ -2135,6 +2191,7 @@ function action_start()
 		local now_first = (fs.readfile(logfile) or ""):match("^([^\n]*)") or ""
 		if now_first == "" or (watched_first and now_first == watched_first) then
 			fs.writefile(logfile, "")
+			fs.unlink(START_LOG_SOURCE)
 		end
 	end
 end
@@ -2381,6 +2438,7 @@ end
 
 function action_del_start_log()
 	fs.writefile("/tmp/openclash_start.log", "")
+   fs.unlink(START_LOG_SOURCE)
 end
 
 function action_diag_connection()
@@ -3294,7 +3352,7 @@ local unlock_service_labels = {
 	discovery = "Discovery Plus",
 	disney = "Disney Plus",
 	gemini = "Gemini",
-	google = "Google",
+	google = "Google Service",
 	hbo_max = "HBO Max",
 	netflix = "Netflix",
 	openai = "OpenAI",
@@ -7378,6 +7436,46 @@ local function oix_same_plan(token, seat)
 		and (uci:get("openclash", "config", "oix_team_member_id") or "") == seat
 end
 
+-- Some firmwares lack timeout and LuCI workers may mask SIGTERM. Wait for
+-- the core directly so an early signal cannot be mistaken for our deadline.
+local function oix_test_config(path, token, seat, age_secret)
+	local pid = nixio.fork()
+	if not pid or pid < 0 then return false end
+	if pid == 0 then
+		local null = nixio.open("/dev/null", "w")
+		if not null or not nixio.dup(null, nixio.stdout) or not nixio.dup(null, nixio.stderr) then
+			os.exit(1)
+		end
+		null:close()
+		if nixio.setenv("OIX_TOKEN", token) and nixio.setenv("OIX_TEAM_MEMBER_ID", seat)
+			and nixio.setenv("OIX_CLIENT", "openclash") then
+			nixio.exec(meta_core_path, "-t", "-d", "/etc/openclash", "-f", path, "-age-secret-key", age_secret)
+		end
+		os.exit(1)
+	end
+
+	-- waitpid returns false while running, nil on error. Check again before
+	-- sending SIGKILL, and reap even if the core exited at the deadline.
+	local child, reason, status = nixio.waitpid(pid, "nohang")
+	local remaining_ms, interval_ms = 30000, 100
+	while child == false and remaining_ms > 0 do
+		local slept, sec, nsec = nixio.nanosleep(0, interval_ms * 1000000)
+		while slept == false do
+			slept, sec, nsec = nixio.nanosleep(sec, nsec)
+		end
+		if not slept then break end
+		remaining_ms = remaining_ms - interval_ms
+		child, reason, status = nixio.waitpid(pid, "nohang")
+	end
+	local timed_out = false
+	if child == false then
+		local killed = nixio.kill(pid, 9)
+		child, reason, status = nixio.waitpid(pid)
+		timed_out = remaining_ms == 0 and killed and child == pid and reason == "signaled" and status == 9
+	end
+	return child == pid and reason == "exited" and status == 0, timed_out
+end
+
 local function prepare_oix_sub(token, select_profile, seat, previous)
 	local switching = seat ~= previous
 	if not oix_same_plan(token, previous) then
@@ -7413,25 +7511,15 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	elseif validation ~= "OK" then
 		return fail("Subscription validation could not run; check Ruby dependencies. Existing configuration was kept")
 	end
-	local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
-	-- A missing geodata file makes the test download it first and fail on cold boot,
-	-- so the test only runs when the database is present; a timeout only warns.
-	-- uWSGI multi-thread workers can mask SIGALRM/SIGTERM (breaking busybox timeout
-	-- timers), so bound this test with an unblockable SIGKILL watchdog.
-	local test_rc = 0
+	-- A missing geodata file makes the test download it first and fail on cold boot.
 	if fs.access("/etc/openclash/Country.mmdb") then
-		local test_cmd = "OIX_TEAM_MEMBER_ID=" .. oix_quote(seat)
-			.. " OIX_TOKEN=" .. oix_quote(token)
-			.. " OIX_CLIENT=openclash " .. oix_quote(meta_core_path)
-			.. " -t -d /etc/openclash -f " .. oix_quote(temporary)
-			.. " -age-secret-key " .. oix_quote(age_secret)
-		test_rc = SYS.call("(" .. test_cmd .. " >/dev/null 2>&1 & _oix_pid=$!; ( sleep 30; kill -9 $_oix_pid 2>/dev/null ) & _oix_wd=$!; wait $_oix_pid; _oix_rc=$?; kill -9 $_oix_wd 2>/dev/null; wait $_oix_wd 2>/dev/null; exit $_oix_rc) >/dev/null 2>&1")
-	end
-	if test_rc ~= 0 and test_rc ~= 124 and test_rc ~= 137 and test_rc ~= 143 then
-		return fail("Subscription failed core validation; existing configuration was kept")
-	end
-	if test_rc ~= 0 then
-		fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
+		local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
+		local passed, timed_out = oix_test_config(temporary, token, seat, age_secret)
+		if timed_out then
+			fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
+		elseif not passed then
+			return fail("Subscription failed core validation; existing configuration was kept")
+		end
 	end
 	if not oix_same_plan(token, previous) then
 		return fail("Sign-in changed; please retry the subscription update", "session_changed")

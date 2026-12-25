@@ -355,10 +355,12 @@
     }
 
     function toggleProxy(row) {
+        if (!ApiCredentialManager.isValid()) return;
         var val = row.dataset.value;
         if (!val) return;
         var newVal = (val === currentProxyAddr) ? '0' : val;
-        XHR.get('<%=url("admin", "services", "openclash", "save_github_address_mod")%>', {value: newVal}, function(x) {
+        XHR.get('<%=url("admin", "services", "openclash", "save_github_address_mod")%>', {value: newVal}, function(x, data) {
+            if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (x && x.status == 200) {
                 currentProxyAddr = newVal;
                 renderProxyStates();
@@ -369,6 +371,7 @@
     }
 
     function fetchUpdateInfo(opts) {
+        if (!ApiCredentialManager.isValid()) return;
         var silent = !!(opts && opts.silent);
         if (!silent) {
             core_version.disabled = true;
@@ -378,6 +381,20 @@
             document.getElementById('select-core-ver').disabled = true;
         }
         XHR.get('<%=url("admin", "services", "openclash", "update")%>', null, function(x, st) {
+            if (ApiCredentialManager.isAuthFailure(x, st)) {
+                if (!silent) {
+                    core_version.disabled = false;
+                    release_branch.disabled = false;
+                    smart_enable.disabled = false;
+                    document.getElementById('select-plugin-ver').disabled = false;
+                    document.getElementById('select-core-ver').disabled = false;
+                }
+                if (opts && opts.addrSnapshot) {
+                    restoreAddrView(opts.addrSnapshot);
+                    setAddrListLoading(false);
+                }
+                return;
+            }
             if (x && x.status == 200) {
                 if (st.corever && st.corever != '0') core_version.value = st.corever; else core_version.value = '0';
                 if (st.release_branch) release_branch.value = st.release_branch; else release_branch.value = 'master';
@@ -403,7 +420,7 @@
             updateDataStatus({ update: true });
             if (!silent) {
                 fetchVersionHistory(!!(opts && opts.force), {cancel: true});
-                refreshAddrInfo({cancel: true, user: true});
+                refreshAddrInfo({cancel: true, user: true, addrSnapshot: opts && opts.addrSnapshot});
             }
         });
     }
@@ -417,6 +434,7 @@
     }
 
     function fetchVersionHistory(force, opts) {
+        if (!ApiCredentialManager.isValid()) return;
         if (document.getElementById('selectPopup').classList.contains('hidden')) return;
         if (versionHistoryBusy) {
             if (!(opts && opts.cancel)) return;
@@ -452,6 +470,27 @@
 
         if (force) params.force = '1';
 
+        var prevPluginDisabled = pluginSelect.disabled;
+        var prevCoreDisabled = coreSelect.disabled;
+        var prevPluginHtml = pluginSelect.innerHTML;
+        var prevCoreHtml = coreSelect.innerHTML;
+        var prevPluginValue = pluginSelect.value;
+        var prevCoreValue = coreSelect.value;
+        var statusBar = document.getElementById('addr-list-status');
+        var prevStatusText = statusBar ? statusBar.textContent : null;
+        var historyViewRestored = false;
+        var restoreHistoryView = function() {
+            if (historyViewRestored) return;
+            historyViewRestored = true;
+            pluginSelect.innerHTML = prevPluginHtml;
+            coreSelect.innerHTML = prevCoreHtml;
+            pluginSelect.value = prevPluginValue;
+            coreSelect.value = prevCoreValue;
+            pluginSelect.disabled = prevPluginDisabled;
+            coreSelect.disabled = prevCoreDisabled;
+            if (statusBar && prevStatusText !== null) statusBar.textContent = prevStatusText;
+        };
+
         pluginSelect.disabled = true;
         coreSelect.disabled = true;
 
@@ -460,14 +499,23 @@
 
         var url = '<%=url("admin", "services", "openclash", "version_history")%>?' +
             Object.keys(params).map(function(k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
         xhr.timeout = 0;
         xhr.open('GET', url, true);
         xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
         var lastLen = 0;
         var pendingBuf = '';
+        var authStopped = false;
+        var isAuthEntry = function(entry) {
+            if (!entry || !ApiCredentialManager.isAuthError(entry)) return false;
+            authStopped = true;
+            ApiCredentialManager.handle(entry);
+            restoreHistoryView();
+            if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
+            return true;
+        };
         xhr.onprogress = function() {
-            if (xhr.status != 200) return;
+            if (authStopped || xhr.ocAuthBlocked || xhr.status != 200) return;
             var text = xhr.responseText;
             if (text.length <= lastLen) return;
             var newText = text.substring(lastLen);
@@ -480,6 +528,7 @@
                 if (!line) continue;
                 try {
                     var entry = JSON.parse(line);
+                    if (isAuthEntry(entry)) return;
                     if (entry.complete) {
                         if (entry.error) {
                             showHint('<%:Failed to get version history%>');
@@ -500,6 +549,12 @@
             }
         };
         xhr.onload = function() {
+            if (xhr.ocAuthBlocked || xhr.status === 401) {
+                ApiCredentialManager.fail();
+                restoreHistoryView();
+                return;
+            }
+            if (authStopped) return;
             if (xhr.status != 200 || !xhr.responseText) {
                 showHint('<%:Failed to get version history%>');
                 if (!versionRetryTimer) {
@@ -519,6 +574,7 @@
                     if (!line) continue;
                     try {
                         var entry = JSON.parse(line);
+                        if (isAuthEntry(entry)) return;
                         if (entry.complete) {
                             if (entry.error) {
                                 showHint('<%:Failed to get version history%>');
@@ -538,11 +594,13 @@
                     } catch(e) {}
                 }
             }
+            if (authStopped) return;
             if (pendingBuf && pendingBuf.trim()) {
                 var line = pendingBuf.trim();
                 pendingBuf = '';
                 try {
                     var entry = JSON.parse(line);
+                    if (isAuthEntry(entry)) return;
                     if (entry.complete) {
                         if (entry.error) {
                             showHint('<%:Failed to get version history%>');
@@ -564,6 +622,7 @@
 
         };
         xhr.onerror = function() {
+            if (authStopped || xhr.ocAuthBlocked || !ApiCredentialManager.isValid()) return;
             showHint('<%:Failed to get version history%>');
             if (!versionRetryTimer) {
                 versionRetryTimer = setInterval(fetchVersionHistory, 10000);
@@ -574,7 +633,7 @@
                 versionHistoryXHR = null;
                 versionHistoryBusy = false;
             }
-            updateDataStatus({ version: true });
+            if (!authStopped && ApiCredentialManager.isValid()) updateDataStatus({ version: true });
         };
         xhr.send();
         versionHistoryXHR = xhr;
@@ -638,6 +697,44 @@
         });
         addrSortDirty = true;
         updateAddrListState();
+    }
+
+    function captureAddrView() {
+        var rows = [];
+        document.querySelectorAll('#addr-list-body .addr-row').forEach(function(row) {
+            rows.push({ row: row, html: row.innerHTML });
+        });
+        var hint = document.getElementById('version-hint');
+        var status = document.getElementById('addr-list-status');
+        return {
+            infoCache: infoCache,
+            addrDataReceived: addrDataReceived,
+            rows: rows,
+            hintHtml: hint ? hint.innerHTML : null,
+            hintClass: hint ? hint.className : null,
+            statusText: status ? status.textContent : null
+        };
+    }
+
+    function restoreAddrView(snapshot) {
+        if (!snapshot) return;
+        infoCache = snapshot.infoCache;
+        addrDataReceived = snapshot.addrDataReceived;
+        snapshot.rows.forEach(function(item) {
+            if (item.row && item.row.parentNode) item.row.innerHTML = item.html;
+        });
+        var hint = document.getElementById('version-hint');
+        if (hint && snapshot.hintHtml !== null) {
+            if (hint.ocScrollAnimId) { cancelAnimationFrame(hint.ocScrollAnimId); hint.ocScrollAnimId = null; }
+            hint.innerHTML = snapshot.hintHtml;
+            hint.className = snapshot.hintClass;
+            hint.style.willChange = '';
+        }
+        var status = document.getElementById('addr-list-status');
+        if (status && snapshot.statusText !== null) status.textContent = snapshot.statusText;
+        addrSortDirty = true;
+        updateAddrListState();
+        queueVersionColumns();
     }
 
     function addrLatencyRank(addrUrl) {
@@ -716,7 +813,9 @@
     }
 
     function refreshAddrInfo(opts) {
+        if (!ApiCredentialManager.isValid()) return;
         if (document.getElementById('selectPopup').classList.contains('hidden')) return;
+        var authSnapshot = (opts && opts.addrSnapshot) || null;
         var addrs = [];
         document.querySelectorAll('#addr-list-body .addr-row').forEach(function(row) {
             var v = row.dataset.value;
@@ -746,6 +845,7 @@
             params.merge = '1';
         }
         if (forceRefresh) {
+            if (!authSnapshot) authSnapshot = captureAddrView();
             params.force = '1';
             forceRefresh = false;
             infoCache = {};
@@ -756,14 +856,46 @@
         if (opts && opts.user && !addrDataReceived) setAddrListLoading(true);
         var url = '<%=url("admin", "services", "openclash", "addr_info")%>?' +
             Object.keys(params).map(function(k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
         xhr.timeout = 0;
         xhr.open('GET', url, true);
         xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
         var lastLen = 0;
         var pendingBuf = '';
+        var authStopped = false;
+        var isAuthInfo = function(info) {
+            if (!info || !ApiCredentialManager.isAuthError(info)) return false;
+            authStopped = true;
+            ApiCredentialManager.handle(info);
+            if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+            if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+            setAddrListLoading(false);
+            restoreAddrView(authSnapshot);
+            return true;
+        };
+        var processAddrInfo = function(info) {
+            if (!info) return false;
+            if (isAuthInfo(info)) return true;
+            if (info.complete) {
+                if (info.error === 'version_stale') {
+                    fetchVersionHistory(true);
+                }
+                if (addrSortDirty) {
+                    addrSortDirty = false;
+                    sortAddrRows();
+                }
+                updateAddrListState();
+                return false;
+            }
+            var addrUrl = info.addr;
+            if (!addrUrl) return false;
+            if (!addrDataReceived) { addrDataReceived = true; setAddrListLoading(false); }
+            var rows = document.querySelectorAll('#addr-list-body .addr-row[data-value="' + CSS.escape(addrUrl) + '"]');
+            rows.forEach(function(row) { updateAddrRow(row, addrUrl, info); });
+            return false;
+        };
         xhr.onprogress = function() {
-            if (xhr.status != 200) return;
+            if (authStopped || xhr.ocAuthBlocked || xhr.status != 200) return;
             var text = xhr.responseText;
             if (text.length <= lastLen) return;
             var newText = text.substring(lastLen);
@@ -775,31 +907,27 @@
                 var line = lines[i].trim();
                 if (!line) continue;
                 try {
-                    var info = JSON.parse(line);
-                    if (info.complete) {
-                        if (info.error === 'version_stale') {
-                            fetchVersionHistory(true);
-                        }
-                        if (addrSortDirty) {
-                            addrSortDirty = false;
-                            sortAddrRows();
-                        }
-                        updateAddrListState();
-                        continue;
-                    }
-                    var addrUrl = info.addr;
-                    if (!addrUrl) continue;
-                    if (!addrDataReceived) { addrDataReceived = true; setAddrListLoading(false); }
-                    var rows = document.querySelectorAll('#addr-list-body .addr-row[data-value="' + CSS.escape(addrUrl) + '"]');
-                    rows.forEach(function(row) { updateAddrRow(row, addrUrl, info); });
+                    if (processAddrInfo(JSON.parse(line))) return;
                 } catch(e) {}
             }
         };
         xhr.onload = function() {
+            if (xhr.ocAuthBlocked || xhr.status === 401) {
+                ApiCredentialManager.fail();
+                authStopped = true;
+                if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+                if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+                setAddrListLoading(false);
+                restoreAddrView(authSnapshot);
+                return;
+            }
+            if (authStopped) return;
             if (xhr.status != 200 || !xhr.responseText) {
                 if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
                 if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
                 addrInfoError = true;
+                setAddrListLoading(false);
+                restoreAddrView(authSnapshot);
                 if (!retryTimer) {
                     retryTimer = setInterval(refreshAddrInfo, 10000);
                 }
@@ -817,25 +945,16 @@
                     var line = lines[i].trim();
                     if (!line) continue;
                     try {
-                        var info = JSON.parse(line);
-                        if (info.complete) {
-                            if (info.error === 'version_stale') {
-                                fetchVersionHistory(true);
-                            }
-                            if (addrSortDirty) {
-                                addrSortDirty = false;
-                                sortAddrRows();
-                            }
-                            updateAddrListState();
-                            continue;
-                        }
-                        var addrUrl = info.addr;
-                        if (!addrUrl) continue;
-                        if (!addrDataReceived) { addrDataReceived = true; setAddrListLoading(false); }
-                        var rows = document.querySelectorAll('#addr-list-body .addr-row[data-value="' + CSS.escape(addrUrl) + '"]');
-                        rows.forEach(function(row) { updateAddrRow(row, addrUrl, info); });
+                        if (processAddrInfo(JSON.parse(line))) return;
                     } catch(e) {}
                 }
+            }
+            if (pendingBuf && pendingBuf.trim()) {
+                var tail = pendingBuf.trim();
+                pendingBuf = '';
+                try {
+                    if (processAddrInfo(JSON.parse(tail))) return;
+                } catch(e) {}
             }
 
             if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
@@ -844,9 +963,12 @@
             }
         };
         xhr.onerror = function() {
+            if (authStopped || xhr.ocAuthBlocked || !ApiCredentialManager.isValid()) return;
             if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
             if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
             addrInfoError = true;
+            setAddrListLoading(false);
+            restoreAddrView(authSnapshot);
             retryTimer = setInterval(refreshAddrInfo, 10000);
         };
         xhr.onloadend = function() {
@@ -854,7 +976,7 @@
                 addrInfoXHR = null;
                 addrInfoBusy = false;
             }
-            if (opts && opts.user) updateDataStatus({ addr: true });
+            if (!authStopped && ApiCredentialManager.isValid() && opts && opts.user) updateDataStatus({ addr: true });
         };
         xhr.send();
         addrInfoXHR = xhr;
@@ -908,6 +1030,7 @@
     }
 
     function update(btn, type) {
+        if (!ApiCredentialManager.isValid()) return;
         var selectPopup = document.getElementById('selectPopup');
         var customOptionInput = document.getElementById('customOptionInput');
         var addCustomOption = document.getElementById('addCustomOption');
@@ -1027,6 +1150,7 @@
     }
 
     function click_handler(event) {
+        if (!ApiCredentialManager.isValid()) return;
         var target = event.target;
         var customInput = document.getElementById('customOptionInput');
         var addBtn = document.getElementById('addCustomOption');
@@ -1082,7 +1206,8 @@
                 addrSortDirty = true;
                 renderProxyStates();
                 refreshAddrInfo({merge: true, cancel: true, user: true});
-                XHR.get('<%=url("admin", "services", "openclash", "save_custom_addr")%>', {addr: val}, function(x) {
+                XHR.get('<%=url("admin", "services", "openclash", "save_custom_addr")%>', {addr: val}, function(x, data) {
+                    if (ApiCredentialManager.isAuthFailure(x, data)) return;
                     if (!x || x.status != 200) showHint('<%:Failed to save%>');
                 });
             } else {
@@ -1196,6 +1321,8 @@
     }
 
     function refreshAllData() {
+        if (!ApiCredentialManager.isValid()) return;
+        var addrSnapshot = captureAddrView();
         showDefaultNote();
         infoCache = {};
         addrDataReceived = false;
@@ -1208,7 +1335,7 @@
         if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
         if (updateInfoTimer) { clearInterval(updateInfoTimer); updateInfoTimer = null; }
         fetchedBranch = null;
-        fetchUpdateInfo({force: true});
+        fetchUpdateInfo({force: true, addrSnapshot: addrSnapshot});
         refreshTimer = setInterval(refreshAddrInfo, ocRandomInterval(10000, 20000));
         updateInfoTimer = setInterval(function() { fetchUpdateInfo({silent: true}); }, ocRandomInterval(30000, 60000));
     }
@@ -1238,6 +1365,7 @@
     }
 
     function remove_all_core(btn) {
+        if (!ApiCredentialManager.isValid()) return false;
         ocConfirm({
             title: '<%:Remove all core files%>',
             body: '<%:Are you sure want to remove all core files?%>',
@@ -1250,9 +1378,10 @@
                 return;
             }
             ocSetBtnBusy(btn, true, '<%:Removing...%>');
-            XHR.get('<%=url("admin", "services", "openclash", "remove_all_core")%>', null, function(x) {
-                showHint((x && x.status == 200) ? '<%:Remove succeeded!%>' : '<%:Remove failed!%>');
+            XHR.get('<%=url("admin", "services", "openclash", "remove_all_core")%>', null, function(x, data) {
                 ocSetBtnBusy(btn, false);
+                if (ApiCredentialManager.isAuthFailure(x, data)) return;
+                showHint((x && x.status == 200) ? '<%:Remove succeeded!%>' : '<%:Remove failed!%>');
             });
         });
         return false;
@@ -1262,12 +1391,13 @@
         var endpoint = document.getElementById('BACKUP_SELECT').value;
         var url = '<%=url("admin", "services", "openclash")%>/' + endpoint;
         ocSetBtnBusy(btn, true, '<%:Backing up...%>');
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
         xhr.open('GET', url, true);
         xhr.responseType = 'blob';
         xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
         xhr.onload = function() {
             ocSetBtnBusy(btn, false);
+            if (xhr.ocAuthBlocked || xhr.status === 401) return;
             if (xhr.status == 200 && xhr.response) {
                 var disposition = xhr.getResponseHeader('Content-Disposition') || '';
                 var match = disposition.match(/filename="?([^";]+)"?/);
@@ -1286,6 +1416,7 @@
     }
 
     function restore_config(btn) {
+        if (!ApiCredentialManager.isValid()) return false;
         ocConfirm({
             title: '<%:Restore default configuration%>',
             body: '<%:Are you sure want to restore the default config?%> <%:This cannot be undone%>',
@@ -1298,8 +1429,9 @@
                 return;
             }
             ocSetBtnBusy(btn, true, '<%:Restoring...%>');
-            XHR.get('<%=url("admin", "services", "openclash", "restore")%>', null, function(x) {
+            XHR.get('<%=url("admin", "services", "openclash", "restore")%>', null, function(x, data) {
                 ocSetBtnBusy(btn, false);
+                if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 if (x && x.status == 200) {
                     window.location.href = '<%=url("admin", "services", "openclash", "settings")%>';
                 } else {

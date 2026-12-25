@@ -362,7 +362,7 @@
     let random = parseInt(Math.random() * 100000000);
     let IP = {
         get: (url, type) =>
-            fetch(url, { method: 'GET' }).then((resp) => {
+            ApiCredentialManager.fetch(url, { method: 'GET', ocAllowInvalid: true, ocPriority: 3, ocInspect: false }).then((resp) => {
                 if (type === 'text')
                     return Promise.all([resp.ok, resp.status, resp.text(), resp.headers]);
                 else {
@@ -383,16 +383,22 @@
                 return ip;
             })();
 
-            fetch(`https://api.ip.sb/geoip/${anonymizedIp}`, {
+            ApiCredentialManager.fetch(`https://api.ip.sb/geoip/${anonymizedIp}`, {
             referrerPolicy: 'no-referrer-when-downgrade',
+            ocAllowInvalid: true,
+            ocPriority: 3,
+            ocInspect: false
             }).then(r => r.json())
             .then(resp => {
                 if ( resp.country && resp.country != '' && resp.isp && resp.isp != '' ) {
                     $$.getElementById(elID).innerHTML = resp.country + ' ' + resp.isp;
                 }
                 else {
-                    fetch(`https://qqwry.api.skk.moe/${anonymizedIp}`, {
+                    ApiCredentialManager.fetch(`https://qqwry.api.skk.moe/${anonymizedIp}`, {
                     referrerPolicy: 'no-referrer-when-downgrade',
+                    ocAllowInvalid: true,
+                    ocPriority: 3,
+                    ocInspect: false
                     }).then(r => r.json())
                     .then(resp => {
                         if ( resp.geo.indexOf('skk.moe') == -1 ) {
@@ -459,7 +465,7 @@
             }).catch(function() {})
         },
         getIpsbIP: () => {
-            fetch(`https://api.ip.sb/geoip?z=${random}`)
+            ApiCredentialManager.fetch(`https://api.ip.sb/geoip?z=${random}`, { ocAllowInvalid: true, ocPriority: 3, ocInspect: false })
                 .then(response => response.json())
                 .then(data => {
                     $$.getElementById('ip-ipsb').innerHTML = localStorage.getItem('privacy_my_ip') == 'true' ? '***.***.***.***' : data.ip;
@@ -513,7 +519,7 @@
             svcDomains.forEach(function(d) { domainToSvc[d.domain] = d.svc; });
 
             if (httpCheckXHR) { try { httpCheckXHR.abort(); } catch(e) {} httpCheckXHR = null; }
-            var xhr = new XMLHttpRequest();
+            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2, ocLane: 'stream', ocInspect: false });
             xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/website_check?domains=' + domainParam, true);
             xhr.timeout = 0;
             var lastIndex = 0;
@@ -562,7 +568,7 @@
         { key: 'discovery', name: 'Discovery Plus', short: 'Discovery+', icon: 'oc-icon-brand-warnerbros', iconClass: 'ic-discovery' },
         { key: 'disney', name: 'Disney Plus', short: 'Disney+', icon: 'oc-icon-brand-disney', iconClass: 'ic-disney' },
         { key: 'gemini', name: 'Gemini', icon: 'oc-icon-brand-gemini', iconClass: 'ic-gemini' },
-        { key: 'google', name: 'Google', icon: 'oc-icon-brand-google', iconClass: 'ic-google' },
+        { key: 'google', name: 'Google Service', icon: 'oc-icon-brand-google', iconClass: 'ic-google' },
         { key: 'hbo_max', name: 'HBO Max', icon: 'oc-icon-brand-hbomax', iconClass: 'ic-hbomax' },
         { key: 'netflix', name: 'Netflix', icon: 'oc-icon-brand-netflix', iconClass: 'ic-netflix' },
         { key: 'openai', name: 'OpenAI', icon: 'oc-icon-brand-openai', iconClass: 'ic-openai' },
@@ -605,7 +611,7 @@
     } catch (e) {}
 
     function unlock_load_services() {
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2 });
         xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/unlock_services', true);
         xhr.timeout = 10000;
         xhr.onloadend = function() {
@@ -949,7 +955,7 @@
         if (selected.length !== 4) return;
         var ok = panel.querySelector('.myip-gear-ok');
         ok.disabled = true;
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1 });
         xhr.open('POST', '/cgi-bin/luci/admin/services/openclash/unlock_services', true);
         xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
         xhr.timeout = 15000;
@@ -1247,7 +1253,7 @@
         keys.forEach(function(key) {
             if (unlock_xhrs[key]) { left--; return; }
             unlock_set_pending(key, manual || !unlock_results[key], quiet);
-            var xhr = new XMLHttpRequest();
+            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
             xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/unlock_check?service=' + encodeURIComponent(key), true);
             xhr.timeout = 90000;
             xhr.onloadend = function() {
@@ -1302,7 +1308,7 @@
             unlock_set_pending(key, manual || !unlock_results[key], quiet);
         });
 
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
         var url = '/cgi-bin/luci/admin/services/openclash/unlock_check';
         if (list.length === 1) url += '?service=' + encodeURIComponent(list[0]);
         xhr.open('GET', url, true);
@@ -1398,7 +1404,7 @@
             unlock_find_keys[key] = true;
             unlock_set_find_buttons();
             unlock_set_pending(key, true);
-            var xhr = new XMLHttpRequest();
+            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
             xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/manual_stream_unlock_test?type=' + encodeURIComponent(UNLOCK_SERVICES[i].name) + '&result=1', true);
             xhr.timeout = 300000;
             xhr.onloadend = function() {
@@ -1699,7 +1705,7 @@
 
     function get_router_ip_info() {
         if (ipCheckXHR) { try { ipCheckXHR.abort(); } catch(e) {} ipCheckXHR = null; }
-        var xhr = new XMLHttpRequest();
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
         xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/myip_check', true);
         xhr.timeout = 35000;
         var lastIndex = 0;

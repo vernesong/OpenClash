@@ -103,12 +103,13 @@ function uploadShowResult(message, isError)
 function backup_all_file(btn)
 {
 	ocSetBtnLoading(btn, true);
-	var xhr = new XMLHttpRequest();
+	var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
 	xhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "openclash", "backup")%>', true);
 	xhr.responseType = 'blob';
 	xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
 	xhr.onload = function() {
 		ocSetBtnLoading(btn, false);
+		if (xhr.ocAuthBlocked || xhr.status === 401) return;
 		if (xhr.status == 200 && xhr.response) {
 			var disposition = xhr.getResponseHeader('Content-Disposition') || '';
 			var match = disposition.match(/filename="?([^";]+)"?/);
