@@ -28,7 +28,7 @@ REPO_CDN_PATH="gh/${REPO_OWNER}/${REPO_NAME}"
 
 JSDELIVR_MIRRORS="https://cdn.jsdelivr.net https://fastly.jsdelivr.net https://testingcf.jsdelivr.net"
 # Built-in copy of luci-app-openclash/root/usr/share/openclash/res/cdn.list
-BUILTIN_MIRRORS="https://github.chenc.dev/ https://xsadwsd.kdns.fr/ https://cdn.akaere.online/ https://githubproxy.gohj99.site/ https://gh-proxy.com/ https://gh.acmsz.top/ https://git.yylx.win/ https://gh.b52m.cn/ https://ghm.078465.xyz/ https://gh.sixyin.com/ https://ghproxy.felicity.land/ https://cfgh.ikgy.top/ https://github.tbap.top/ https://gh.jjj.gv.uy/"
+BUILTIN_MIRRORS="https://gh-proxy.com/ https://xsadwsd.kdns.fr/ https://githubproxy.gohj99.site/ https://cdn.gh-proxy.com/ https://github.chenc.dev/ https://gitproxy.127731.xyz/ https://cdn.akaere.online/ https://gh.07150721.xyz/ https://gh.beimengvv.xyz/ https://gh.qfmc0721.cc.cd/ https://cfgh.ikgy.top/ https://ghproxy.felicity.land/ https://gh.acmsz.top/ https://pull.525301.xyz/ https://gh.jjj.gv.uy/ https://pull.bhop.si/ https://gh.monlor.com/ https://ghm.078465.xyz/ https://gh.my-website.ccwu.cc/ https://gh.catmak.name/ https://ghproxy.icu/ https://mousegithubproxy.cc.cd/ https://rapidgit.jjda.de5.net/ https://fastgit.cc/ https://gh.sixyin.com/ https://github-proxy.memory-echoes.cn/ https://github.tbap.top/ https://github.ednovas.xyz/ https://ghproxy.net/ https://g.blfrp.cn/ https://gh.noki.icu/ https://gh.chjina.com/ https://gh.dpik.top/ https://gh.inkchills.cn/"
 
 BRANCH=""
 CORE_KIND=""

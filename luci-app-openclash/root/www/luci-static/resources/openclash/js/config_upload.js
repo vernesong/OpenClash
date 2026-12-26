@@ -1362,7 +1362,11 @@ var SubPanel = {
             filename: params.name, config_file: params.config_file
         }, function(x, data) {
             self.resultLoadDone();
-            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, data)) {
+                return;
+            }
+            if (OixAuth.isAuthFailure(x, data)) {
+                OixAuth.fail(OixAuth.messageFrom(x, data));
                 return;
             }
             var box = self.el('sub-subinfo');
@@ -1461,7 +1465,7 @@ var SubPanel = {
         ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: params.config_file
         }, function(x, data) {
-            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, data)) {
                 self.resultLoadDone();
                 return;
             }
@@ -1571,7 +1575,7 @@ var SubPanel = {
             static: '1'
         }, function(x, data) {
             if (self.lastParams !== params) return;
-            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, data)) {
                 self.resultLoadDone();
                 return;
             }
@@ -4328,7 +4332,7 @@ var ConfigUploader = {
         ApiCredentialManager.get('<%=url("admin", "services", "openclash", "config_stats")%>', {
             filename: this.lastParams.config_file
         }, function(x, data) {
-            if (!ApiCredentialManager.isValid() || ApiCredentialManager.handle(data) || ApiCredentialManager.isAuthFailure(x, data)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, data)) {
                 SubPanel.resultLoadDone();
                 return;
             }

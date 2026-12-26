@@ -4,14 +4,26 @@
 //<![CDATA[
 	function show_diag_info(addr)
 	{
-		if (!ApiCredentialManager.isValid()) return;
 		var legend = document.getElementById('diag-rc-legend');
 		var output = document.getElementById('diag-rc-output');
+		if (!ApiCredentialManager.isValid()) {
+			if (legend) legend.textContent = '<%:Connection Test Result%>';
+			if (output) {
+				output.innerHTML = '<span class="error"></span>';
+				output.querySelector('.error').textContent = ApiCredentialManager.message || '<%:Could not find any connection logs!%>';
+			}
+			return;
+		}
 
 		if (legend && output)
 		{
 			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_connection")%>', {addr: addr}, function(x, status) {
-				if (ApiCredentialManager.isAuthFailure(x, status)) return;
+				if (ApiCredentialManager.isAuthFailure(x, status)) {
+					legend.textContent = '<%:Connection Test Result%>';
+					output.innerHTML = '<span class="error"></span>';
+					output.querySelector('.error').textContent = ApiCredentialManager.message || '<%:Could not find any connection logs!%>';
+					return;
+				}
 				legend.textContent = '<%:Connection Test Result%>';
 				if (x && x.status == 200 && x.responseText != "")
 				{
@@ -100,7 +112,12 @@
 		if (legend && output)
 		{
 			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_dns")%>', {addr: addr}, function(x, status) {
-				if (ApiCredentialManager.isAuthFailure(x, status)) return;
+				if (ApiCredentialManager.isAuthFailure(x, status)) {
+					legend.textContent = '<%:DNS Test Result%>';
+					output.innerHTML = '<span class="error"></span>';
+					output.querySelector('.error').textContent = ApiCredentialManager.message || '<%:No Response Found!%>';
+					return;
+				}
 				legend.textContent = '<%:DNS Test Result%>';
 				if (x && x.status == 200 && x.responseText != "")
 				{

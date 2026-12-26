@@ -28,7 +28,7 @@
   });
 
   // open the cover on its own; slow or failed data requests must not trap the card
-  setTimeout(collapseCard, 2000);
+  var oixCollapseTimer = setTimeout(collapseCard, 2000);
 
   var oixPollTimer = null;
   var oixInfoRequest = 0;
@@ -69,18 +69,52 @@
     else clearTimeout(oixExpiryTimer);
   }
 
-  function oixHandleAuthFailure() {
+  // The invalid token replaces account fields with an inline message; collapsing the
+  // cover keeps the data side visible and blocks further check-in requests.
+  function showOixInvalid(message) {
+    clearTimeout(oixCollapseTimer);
+    renderOixFields(null);
+    var card = document.getElementById('card');
+    if (card) card.classList.add('oix-invalid');
+    if (oix_plan) {
+      oix_plan.classList.remove('oc-hidden');
+      oix_plan.textContent = message || '<%:Sign-in token is invalid or expired, please sign in again%>';
+      oix_plan.title = oix_plan.textContent;
+    }
+    if (oix_container) oix_container.classList.add('oc-hidden');
+    var checkin = document.querySelector('.oix-btn-container .btn');
+    if (checkin) checkin.disabled = true;
+    collapseCard();
+  }
+
+  function oixHandleAuthFailure(x, status) {
     stopOixPoll();
+    if (x && ApiCredentialManager.isAuthFailure(x, status)) return;
+    var wasValid = OixAuth.isValid();
+    if (x) OixAuth.fail(OixAuth.messageFrom(x, status), true);
+    if (!wasValid || !x) showOixInvalid(OixAuth.message);
+  }
+
+  if (typeof OixAuth !== 'undefined' && typeof OixAuth.onInvalid === 'function') {
+    OixAuth.onInvalid(function(message) {
+      stopOixPoll();
+      showOixInvalid(message);
+    });
   }
 
   function oixPollRefresh() {
     if (!ApiCredentialManager.isValid()) return;
+    if (!OixAuth.isValid()) { oixHandleAuthFailure(); return; }
     expireOixUsage();
     var request = ++oixInfoRequest;
     XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_info")%>', null, function(x, status) {
       if (request !== oixInfoRequest) return;
-      if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
-        oixHandleAuthFailure();
+      if (ApiCredentialManager.isAuthFailure(x, status)) {
+        stopOixPoll();
+        return;
+      }
+      if (OixAuth.isAuthFailure(x, status)) {
+        oixHandleAuthFailure(x, status);
         return;
       }
       if (x && x.status === 200 && status && status.result && typeof status.result === 'object') {
@@ -90,6 +124,8 @@
         if (!announcementShown && status.result.announcement) {
           announcementShown = true;
           loadOixAnnouncement(status.result.announcement);
+        } else if (!announcementShown && oix_container) {
+          oix_container.classList.add('oc-hidden');
         }
         if (showmore) collapseCard();
         else expandCard();
@@ -105,7 +141,7 @@
   oixPollRefresh();
 
   function startOixPoll() {
-    if (oixPollTimer || !ApiCredentialManager.isValid()) return;
+    if (oixPollTimer || !ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
     var remaining = 86400000 - (oixUsageNow() + 28800000) % 86400000;
     var untilExpiry = (Number(oixUsageUpdated) + 900) * 1000 - oixUsageNow();
     oixPollTimer = setTimeout(function() {
@@ -179,12 +215,16 @@
   function oix_checkin_btn(btn)
   {
     if (btn && btn.disabled) return;
-    if (!ApiCredentialManager.isValid()) return;
+    if (!ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
     if (btn) btn.disabled = true;
     XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_checkin")%>', null, function(x, status) {
       if (btn) btn.disabled = false;
-      if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
-        oixHandleAuthFailure();
+      if (ApiCredentialManager.isAuthFailure(x, status)) {
+        stopOixPoll();
+        return;
+      }
+      if (OixAuth.isAuthFailure(x, status)) {
+        oixHandleAuthFailure(x, status);
         return;
       }
       if (x && x.status === 200 && status && status.result && typeof status.result === 'object') {

@@ -742,7 +742,7 @@ var ConfigEditor = {
                     }
                     self.updateSaveButtonState();
                 }
-                if (!quiet && statusText) statusText.textContent = '<%:Load failed%>';
+                if (!quiet && statusText) statusText.textContent = ApiCredentialManager.isValid() ? '<%:Load failed%>' : (ApiCredentialManager.message || '<%:Load failed%>');
             });
     },
 
@@ -791,7 +791,7 @@ var ConfigEditor = {
             if (!quiet && statusText) statusText.textContent = '<%:Compare mode: left(Original Config), right(Runtime Config)%>';
         }).catch(function() {
             if (loadId !== self.loadId) return;
-            if (!quiet && statusText) statusText.textContent = '<%:Load failed%>';
+            if (!quiet && statusText) statusText.textContent = ApiCredentialManager.isValid() ? '<%:Load failed%>' : (ApiCredentialManager.message || '<%:Load failed%>');
         });
     },
 
@@ -900,7 +900,7 @@ var ConfigEditor = {
         }, function() {
             if (loadId !== self.loadId) return;
             self.hideMergeView(true);
-            if (!quiet && statusText) statusText.textContent = '<%:Load failed%>';
+            if (!quiet && statusText) statusText.textContent = ApiCredentialManager.isValid() ? '<%:Load failed%>' : (ApiCredentialManager.message || '<%:Load failed%>');
         });
     },
 
@@ -949,13 +949,6 @@ var ConfigEditor = {
         .then(function(data) {
             if (self.saving !== formData) return;
             self.saving = false;
-            if (ApiCredentialManager.isAuthError(data)) {
-                if (statusText) statusText.textContent = previousStatus;
-                self.updateSaveButtonState();
-                if (onDone) onDone(false);
-                return;
-            }
-
             if (data.status === 'success') {
                 var noNewEdits = self.sourceDraft === content;
                 self.originalContent = content;
@@ -1101,7 +1094,6 @@ var ConfigEditor = {
         return ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_file_list', { ocAllowInvalid: true, ocPriority: 1 })
         .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(function(data) {
-            if (ApiCredentialManager.isAuthError(data)) return self.overwriteFiles;
             var files = [];
             if (data.overwrite_files) {
                 files = data.overwrite_files.filter(function(f) {
@@ -1127,7 +1119,6 @@ var ConfigEditor = {
         return ApiCredentialManager.fetch('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', { ocAllowInvalid: true, ocPriority: 1 })
         .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(function(data) {
-            if (ApiCredentialManager.isAuthError(data)) return;
             if (data.status === 'success') {
                 self.overwriteSubInfo = (data && data.data) ? data.data : {};
                 Object.keys(self.overwriteSubInfo).forEach(function(key) {
@@ -1340,12 +1331,6 @@ var ConfigEditor = {
                     ocAllowInvalid: true,
                     ocPriority: 1
                 }).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(data) {
-                    if (ApiCredentialManager.isAuthError(data)) {
-                        switchInput.dataset.busy = '0';
-                        switchInput.disabled = false;
-                        switchInput.checked = !switchInput.checked;
-                        return;
-                    }
                     if (data.status === 'success') {
                         switchInput.dataset.busy = '0';
                         switchInput.disabled = false;
@@ -1417,10 +1402,6 @@ var ConfigEditor = {
                         return r.json();
                     }).then(function(data){
                         refresh.disabled = false;
-                        if (ApiCredentialManager.isAuthError(data)) {
-                            if (statusText) statusText.textContent = previousStatus;
-                            return;
-                        }
                         if (statusText) {
                             if (data.status === 'success') {
                                 statusText.textContent = '<%:Subscription refreshed successfully%>';
@@ -1488,7 +1469,6 @@ var ConfigEditor = {
                     })
                     .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
                     .then(function(data) {
-                        if (ApiCredentialManager.isAuthError(data)) return;
                         if (data.status === 'success') {
                             var deletedPath = file.path;
                             var wasActive = self.currentConfigFile === deletedPath;
@@ -1646,7 +1626,6 @@ var ConfigEditor = {
             ocPriority: 1
         }).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(data) {
             if (btn) btn.disabled = false;
-            if (ApiCredentialManager.isAuthError(data)) return;
             if (data.status !== 'success') {
                 if (statusText) statusText.textContent = '<%:Copy failed%>: ' + (data.message || '');
                 return;
@@ -1947,8 +1926,7 @@ var ConfigEditor = {
                     ocAllowInvalid: true,
                     ocPriority: 1
                 }).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(data) {
-                    if (ApiCredentialManager.isAuthError(data)) authFailed = true;
-                    else if (!data || data.status !== 'success') failed = true;
+                    if (!data || data.status !== 'success') failed = true;
                 }).catch(function() {
                     if (!ApiCredentialManager.isValid()) authFailed = true;
                     else failed = true;
@@ -2614,7 +2592,7 @@ var ConfigEditor = {
                 <div class="form-group" id="overwrite-subscribe-url-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
                     <textarea class="form-textarea" name="url" id="overwrite-subscribe-url" rows="4"${isDedicated ? ' disabled' : ''} placeholder="${'<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>'}">${urlValue}</textarea>
-                    <div class="form-help">${'<%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%>'}</div>
+                    <div class="form-help">${'<%:Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA.%>'}</div>
                 </div>
                 <div class="form-group" id="overwrite-subscribe-update-group" style="display:${sub.type === 'http' ? 'block' : 'none'};">
                     <label>${'<%:Update Time%>'}:</label>
@@ -2718,7 +2696,7 @@ var ConfigEditor = {
                         <div class="form-group">
                             <label for="overwrite-subscribe-url">${'<%:Subscription URL%>'}:<span class="guide-tag req">${'<%:Required%>'}</span></label>
                             <textarea class="form-textarea" id="overwrite-subscribe-url" rows="4" placeholder="${'<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>'}"></textarea>
-                            <div class="form-help">${'<%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%>'}</div>
+                            <div class="form-help">${'<%:Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA.%>'}</div>
                         </div>
                     </div>
                 </div>
@@ -2888,7 +2866,7 @@ var ConfigEditor = {
                     self.refreshAddWizard();
                     return;
                 }
-                if (ApiCredentialManager.isAuthError(data)) {
+                if (!ApiCredentialManager.isValid()) {
                     bar.hide();
                     self.refreshAddWizard();
                     return;
@@ -3075,7 +3053,7 @@ var ConfigEditor = {
                     ocProgressBarUpdater(bar, '<%:Uploading...%>')
                 ).then(function(res) {
                     var data = res.data;
-                    if (ApiCredentialManager.isAuthError(data)) {
+                    if (res.authBlocked || !ApiCredentialManager.isValid()) {
                         abortAuth();
                         return;
                     }
@@ -3110,7 +3088,7 @@ var ConfigEditor = {
             ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData,
                 ocProgressBarUpdater(bar, '<%:Downloading...%>')
             ).then(function(data) {
-                if (ApiCredentialManager.isAuthError(data)) {
+                if (!ApiCredentialManager.isValid()) {
                     abortAuth();
                     return;
                 }
@@ -3319,7 +3297,7 @@ var ConfigEditor = {
                 progress = ocProgressBarUpdater(editBar, '<%:Downloading...%>');
             }
             ocPostNdjson('/cgi-bin/luci/admin/services/openclash/overwrite_subscribe_info', formData, progress).then(function(data) {
-                if (ApiCredentialManager.isAuthError(data)) {
+                if (!ApiCredentialManager.isValid()) {
                     submitBtn.disabled = false;
                     validateEditOverwriteForm();
                     return;

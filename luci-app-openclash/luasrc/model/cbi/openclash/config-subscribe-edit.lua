@@ -338,7 +338,7 @@ o.wrap = "off"
 o.rmempty = true
 o:depends("ad_option", "1")
 o.placeholder = translate("One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash")
-o.description = font_red..bold_on..translate("OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.")..bold_off..font_off
+o.description = font_red..bold_on..translate("Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA.")..bold_off..font_off
 function o.validate(self, value)
 	if value then
 		value = value:gsub("\r\n?", "\n")

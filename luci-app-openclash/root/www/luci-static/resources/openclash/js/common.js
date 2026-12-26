@@ -205,7 +205,7 @@ function ocI18nReady(cb) {
     if (cb) ocI18nWaiters.push(cb);
     if (ocI18nState === 1) return;
     ocI18nState = 1;
-    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 3, ocInspect: false });
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 3 });
     xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/translate_lmo?l=' +
         encodeURIComponent((window.ocLang || '').toLowerCase()) + '&v=' + encodeURIComponent(window.ocPluginVer || ''), true);
     xhr.responseType = 'arraybuffer';
@@ -563,7 +563,7 @@ function ocApplyCustomAccent() {
 // the router-side copy (uci theme_mode/theme_name/theme_custom) wins on load so every
 // browser follows the theme that was saved once
 function ocSyncThemeFromUci() {
-    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 3, ocInspect: false });
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 3 });
     xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/theme_get', true);
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
     xhr.onreadystatechange = function() {
@@ -584,7 +584,7 @@ function ocSyncThemeFromUci() {
 }
 
 function ocSaveThemeToUci() {
-    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2, ocInspect: false });
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2 });
     xhr.open('POST', '/cgi-bin/luci/admin/services/openclash/theme_save', true);
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
@@ -1667,7 +1667,7 @@ function ocProgressBarUpdater(bar, label) {
 // object resolves the promise (a plain JSON reply resolves the same way).
 function ocPostNdjson(url, formData, onProgress) {
     return new Promise(function(resolve) {
-        var req = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
+        var req = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
         var settled = false;
         var processed = 0;
         var pending = '';
@@ -1677,6 +1677,10 @@ function ocPostNdjson(url, formData, onProgress) {
             resolve(data);
         }
         function consume(flush) {
+            if (ApiCredentialManager.isAuthFailure(req)) {
+                if (flush) finish(null);
+                return;
+            }
             var text = req.responseText || '';
             if (text.length < processed) {
                 processed = 0;
@@ -1695,11 +1699,7 @@ function ocPostNdjson(url, formData, onProgress) {
                 } catch (e) {
                     continue;
                 }
-                if (ApiCredentialManager.isAuthError(data)) {
-                    ApiCredentialManager.handle(data);
-                    finish(data);
-                    return;
-                } else if (data.type === 'progress') {
+                if (data.type === 'progress') {
                     if (onProgress) onProgress(data.received || 0, data.total || 0);
                 } else {
                     finish(data);
@@ -1731,11 +1731,11 @@ function ocPostFormWithProgress(url, formData, onProgress) {
         req.onload = function() {
             var data = null;
             try { data = JSON.parse(req.responseText || 'null'); } catch (e) {}
-            if (ApiCredentialManager.isAuthError(data)) ApiCredentialManager.handle(data);
             resolve({
                 status: req.status,
                 ok: req.status >= 200 && req.status < 300,
-                data: data
+                data: data,
+                authBlocked: !!req.ocAuthBlocked
             });
         };
         req.onerror = function() { reject(new Error('Network error')); };
@@ -2150,25 +2150,31 @@ function ocToast(message, kind) {
     return toast;
 }
 
-// Shared validity of the oixCloud sign-in token for panels that poll oix_info, oix_checkin
-// or subscription info. Those replies use code "auth" once the token is rejected; latch that
-// state so other pollers stop before their next request instead of saving empty results, and
-// fail() keeps a single toast for the whole page until reset() follows a fresh sign-in.
-// The manager is also the single LuCI request entry: XHR.get/post/poll, native XHR created by
-// ApiCredentialManager.xhr() and fetch() share one auth gate, stream-aware scheduler and
+// ApiCredentialManager guards the LuCI login session only; the oixCloud token is checked
+// separately by OixAuth below. LuCI marks an expired session with HTTP 403 and
+// X-LuCI-Login-Required: yes (the header its own request interceptor consumes); older
+// LuCI returns the login page without that header, so its HTML markers stay as fallback.
+// A LuCI session failure latches fail() once (single toast, polling pause, invalid
+// listeners) until reset() follows a fresh login.
+// The manager is the single LuCI request entry: XHR.get/post/poll, native XHR created by
+// ApiCredentialManager.xhr() and fetch() share the gate, stream-aware scheduler and
 // visibility-aware poll control. When invalid, managed LuCI calls are skipped with a
-// synthetic code "auth" reply unless the call opts out with allowInvalid/ocAllowInvalid;
-// external requests never wait on the credential state. Shared options for xhr()/fetch():
-// ocAllowInvalid bypasses the gate for recovery/public calls, ocPriority orders queued normal
-// requests (0 urgent login, 1 UI action, 2 default, 3 background), ocLane "stream" bypasses
-// the normal concurrency cap for long-lived NDJSON/log/backup streams, and ocInspect false
-// skips JSON auth parsing for binary or non-JSON replies. common.js is included by several
-// templates on one page, so the instance lives on window to keep the latch, toast dedupe,
-// scheduler and single XHR wrapper across those re-executions.
+// synthetic 403 response (ocAuthBlocked + generic error body) unless allowInvalid/
+// ocAllowInvalid opts out; external requests never wait on the credential state. Shared
+// options for xhr()/fetch(): ocAllowInvalid bypasses the gate for recovery/public calls,
+// ocPriority orders queued normal requests (0 urgent login, 1 UI action, 2 default,
+// 3 background), and ocLane "stream" bypasses the normal concurrency cap for long-lived
+// NDJSON/log/backup streams. common.js is included by several templates on one page, so the
+// instance lives on window to keep the latch, toast dedupe, scheduler and single XHR wrapper
+// across those re-executions.
 
 var OC_XHR_EVENT_TYPES = ['readystatechange', 'loadstart', 'progress', 'load', 'loadend', 'error', 'timeout', 'abort'];
-var OC_JSON_INSPECT_LIMIT = 65536; // auth replies above this size are not parsed for code "auth"
+var OC_AUTH_BODY_LIMIT = 65536; // caps 403 bodies read to detect the legacy login page
 var OC_XHR_SLOT_TIMEOUT_MS = 120000; // frees a normal slot when LuCI never reports completion
+var OC_LOCATION_ORIGIN = (function() {
+    var loc = window.location;
+    return (loc && loc.origin) || (loc ? loc.protocol + '//' + loc.host : '');
+})();
 
 function ocAbortError() {
     try {
@@ -2182,8 +2188,7 @@ function ocAbortError() {
 var OC_DEFAULT_REQUEST_OPTIONS = {
     ocAllowInvalid: undefined,
     ocPriority: undefined,
-    ocLane: undefined,
-    ocInspect: undefined
+    ocLane: undefined
 };
 
 function ocNormalizeRequestOptions(options) {
@@ -2191,13 +2196,50 @@ function ocNormalizeRequestOptions(options) {
     var allowInvalid = options.ocAllowInvalid !== undefined ? options.ocAllowInvalid : options.allowInvalid;
     var priority = options.ocPriority !== undefined ? options.ocPriority : options.priority;
     var lane = options.ocLane !== undefined ? options.ocLane : options.lane;
-    var inspect = options.ocInspect !== undefined ? options.ocInspect : options.inspect;
     return {
         ocAllowInvalid: allowInvalid === undefined ? undefined : !!allowInvalid,
         ocPriority: typeof priority === 'number' ? priority : undefined,
-        ocLane: lane ? String(lane) : undefined,
-        ocInspect: inspect === undefined ? undefined : inspect !== false
+        ocLane: lane ? String(lane) : undefined
     };
+}
+
+function ocXhrQuery(data) {
+    if (data == null) return '';
+    if (typeof data === 'string') return data;
+    if (typeof URLSearchParams !== 'undefined' && data instanceof URLSearchParams) return data.toString();
+    if (typeof data !== 'object') return '';
+    return Object.keys(data).map(function(key) {
+        var value = data[key];
+        if (value == null) return '';
+        if (typeof value === 'object' && !(typeof Blob !== 'undefined' && value instanceof Blob)) value = JSON.stringify(value);
+        return encodeURIComponent(key) + '=' + encodeURIComponent(value);
+    }).filter(function(part) { return part !== ''; }).join('&');
+}
+
+function ocXhrBaseUrl(url) {
+    var text = String(url || '');
+    var first = text.charAt(0);
+    if (first === '/') return text.indexOf('//') === 0 ? text : OC_LOCATION_ORIGIN + text;
+    var colon = text.indexOf(':');
+    if (colon > 0) {
+        var slash = text.indexOf('/');
+        if (/[a-z]/i.test(first) && (slash < 0 || slash > colon)) return text;
+    }
+    return OC_LOCATION_ORIGIN + '/cgi-bin/luci/' + text.replace(/^\/+/, '');
+}
+
+function ocXhrUrl(url, data) {
+    var target = ocXhrBaseUrl(url);
+    var query = ocXhrQuery(data);
+    query += (query ? '&' : '') + '_=' + Date.now();
+    return target + (target.indexOf('?') >= 0 ? '&' : '?') + query;
+}
+
+function ocParseXhrJson(xhr) {
+    var contentType = '';
+    try { contentType = xhr.getResponseHeader('Content-Type') || ''; } catch (e) {}
+    if (!/^application\/json\b/i.test(contentType)) return null;
+    try { return JSON.parse(xhr.responseText); } catch (e) { return null; }
 }
 
 // Native XHR facade for uploads, downloads and NDJSON streams: the native request is only
@@ -2230,6 +2272,7 @@ function OcManagedXhr(manager, options) {
     this.ocBlockedDone = false;
     this.ocAborted = false;
     this.ocRelease = null;
+    this.ocSlotTimer = null;
     this.ocTask = null;
     this.ocAuthPayload = null;
     this.ocAuthText = '';
@@ -2250,6 +2293,10 @@ OcManagedXhr.prototype = {
     },
 
     ocReleaseSlot: function() {
+        if (this.ocSlotTimer) {
+            clearTimeout(this.ocSlotTimer);
+            this.ocSlotTimer = null;
+        }
         if (!this.ocRelease) return;
         var release = this.ocRelease;
         this.ocRelease = null;
@@ -2289,27 +2336,33 @@ OcManagedXhr.prototype = {
     },
 
     ocInspectNative: function() {
-        if (this.ocInspected || this.ocOptions.ocInspect === false || !this.ocManager.isLuciUrl(this.ocUrl)) return;
+        // Login page markers sit near the end of the document, so only small bodies are decoded.
+        if (this.ocInspected || !this.ocManager.isLuciUrl(this.ocUrl)) return;
         this.ocInspected = true;
         try {
-            if (this.ocResponseTypeValue === 'json') {
-                var data = this.ocNative.response;
-                if (this.ocManager.isAuthError(data)) {
-                    this.ocAuthPayload = data;
-                    this.ocAuthText = JSON.stringify(data);
-                    this.ocManager.handle(data);
+            var native = this.ocNative;
+            if (native.status !== 403) return;
+            var contentType = '';
+            var loginRequired = '';
+            try { contentType = native.getResponseHeader('Content-Type') || ''; } catch (e) {}
+            try { loginRequired = native.getResponseHeader('X-LuCI-Login-Required') || ''; } catch (e) {}
+            if (this.ocManager.isLoginRequiredHeader(loginRequired)) {
+                this.ocAuthPayload = this.ocManager.inspectAuthResponse(403, null, contentType, loginRequired);
+            } else if (this.ocResponseTypeValue === 'json' || this.ocResponseTypeValue === 'blob') {
+                this.ocAuthPayload = this.ocManager.inspectAuthResponse(403, null, contentType);
+            } else if (this.ocResponseTypeValue === 'arraybuffer') {
+                if (native.response && typeof Uint8Array !== 'undefined') {
+                    var bytes = new Uint8Array(native.response);
+                    if (bytes.length <= OC_AUTH_BODY_LIMIT) {
+                        var binaryText = '';
+                        for (var i = 0; i < bytes.length; i++) binaryText += String.fromCharCode(bytes[i]);
+                        this.ocAuthPayload = this.ocManager.inspectAuthResponse(403, binaryText, contentType);
+                    }
                 }
-                return;
+            } else if (!this.ocResponseTypeValue || this.ocResponseTypeValue === 'text') {
+                this.ocAuthPayload = this.ocManager.inspectAuthResponse(403, native.responseText, contentType);
             }
-            if (this.ocResponseTypeValue && this.ocResponseTypeValue !== 'text') return;
-            var text = this.ocNative.responseText;
-            if (text && text.length <= OC_JSON_INSPECT_LIMIT) {
-                var parsed = this.ocManager.inspectText(text);
-                if (this.ocManager.isAuthError(parsed)) {
-                    this.ocAuthPayload = parsed;
-                    this.ocAuthText = JSON.stringify(parsed);
-                }
-            }
+            if (this.ocAuthPayload) this.ocAuthText = JSON.stringify(this.ocAuthPayload);
         } catch (e) {}
     },
 
@@ -2320,8 +2373,8 @@ OcManagedXhr.prototype = {
         this.ocBlocked = true;
         this.ocBlockedState = {
             readyState: 1,
-            status: 401,
-            statusText: 'Unauthorized',
+            status: 403,
+            statusText: 'Forbidden',
             responseText: text,
             response: null,
             responseURL: this.ocUrl
@@ -2385,12 +2438,14 @@ OcManagedXhr.prototype = {
         }, function(done) {
             self.ocRelease = done;
             self.ocStarted = true;
+            if (self.ocOptions.ocLane !== 'stream') {
+                self.ocSlotTimer = setTimeout(function() { self.ocReleaseSlot(); }, OC_XHR_SLOT_TIMEOUT_MS);
+            }
             try {
                 self.ocApplyOpen();
                 self.ocNative.send(self.ocBody);
             } catch (e) {
-                done();
-                self.ocRelease = null;
+                self.ocReleaseSlot();
                 throw e;
             }
         });
@@ -2431,14 +2486,17 @@ OcManagedXhr.prototype = {
 
     getResponseHeader: function(name) {
         if (this.ocBlocked || this.ocAuthPayload) {
-            return String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null;
+            name = String(name || '').toLowerCase();
+            if (name === 'content-type') return 'application/json';
+            if (name === 'x-luci-login-required') return 'yes';
+            return null;
         }
         if (!this.ocNative) return null;
         return this.ocNative.getResponseHeader(name);
     },
 
     getAllResponseHeaders: function() {
-        if (this.ocBlocked || this.ocAuthPayload) return 'content-type: application/json\r\n';
+        if (this.ocBlocked || this.ocAuthPayload) return 'content-type: application/json\r\nx-luci-login-required: yes\r\n';
         if (!this.ocNative) return '';
         return this.ocNative.getAllResponseHeaders();
     },
@@ -2479,14 +2537,14 @@ Object.defineProperties(OcManagedXhr.prototype, {
     status: {
         get: function() {
             if (this.ocBlocked) return this.ocBlockedState.status;
-            if (this.ocAuthPayload) return 401;
+            if (this.ocAuthPayload) return 403;
             return this.ocNative ? this.ocNative.status : 0;
         }
     },
     statusText: {
         get: function() {
             if (this.ocBlocked) return this.ocBlockedState.statusText;
-            if (this.ocAuthPayload) return 'Unauthorized';
+            if (this.ocAuthPayload) return 'Forbidden';
             return this.ocNative ? this.ocNative.statusText : '';
         }
     },
@@ -2551,9 +2609,6 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
     pollSeen: false,
     pollHalted: false,
     invalidListeners: [],
-    origGet: null,
-    origPost: null,
-    origPoll: null,
     maxConcurrentRequests: 4,
     activeRequests: 0,
     requestQueue: [],
@@ -2564,35 +2619,62 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         return this.valid;
     },
 
-    isAuthError: function(status) {
-        return !!(status && status.code === 'auth');
+    isLoginRequiredHeader: function(value) {
+        return String(value || '').trim().toLowerCase() === 'yes';
+    },
+
+    isLuciLoginPage: function(text) {
+        if (typeof text !== 'string' || !text) return false;
+        return text.indexOf('luci_username') >= 0 && text.indexOf('luci_password') >= 0;
+    },
+
+    inspectAuthResponse: function(status, text, contentType, loginRequired) {
+        if (status !== 403) return null;
+        if (!this.isLoginRequiredHeader(loginRequired)) {
+            if (text !== undefined && text !== null) {
+                if (!this.isLuciLoginPage(text)) return null;
+            } else if (!contentType || !/text\/html/i.test(contentType)) {
+                return null;
+            }
+        }
+        this.fail();
+        return this.authPayload();
     },
 
     isAuthFailure: function(xhr, data) {
-        if (xhr && xhr.ocAuthBlocked) return true;
-        if (this.isAuthError(data)) return true;
-        return !!(xhr && this.isAuthError(xhr.response));
+        if (!xhr) return false;
+        if (xhr.ocAuthBlocked) return true;
+        if (xhr.status !== 403) return false;
+        var loginRequired = '';
+        try {
+            if (typeof xhr.getResponseHeader === 'function') loginRequired = xhr.getResponseHeader('X-LuCI-Login-Required') || '';
+        } catch (e) {}
+        if (this.isLoginRequiredHeader(loginRequired)) return true;
+        try {
+            return typeof xhr.responseText === 'string' && this.isLuciLoginPage(xhr.responseText);
+        } catch (e) {
+            return false;
+        }
     },
 
     isLuciUrl: function(url) {
         var text = String(url || '');
         if (text.indexOf('/cgi-bin/luci/') === 0 || text.indexOf('cgi-bin/luci/') === 0) return true;
-        if (/^https?:\/\//i.test(text)) {
+        if (!/^https?:\/\//i.test(text)) return false;
+        var origin = OC_LOCATION_ORIGIN;
+        if (!origin) {
             try {
-                var parsed = new URL(text);
-                var origin = window.location && window.location.origin;
-                return (!origin || parsed.origin === origin) && parsed.pathname.indexOf('/cgi-bin/luci/') === 0;
+                return new URL(text).pathname.indexOf('/cgi-bin/luci/') === 0;
             } catch (e) {
                 return false;
             }
         }
+        if (text.indexOf(origin) === 0) {
+            var next = text.charAt(origin.length);
+            if (next !== '/' && next !== '?') return false;
+            return text.indexOf('/cgi-bin/luci/', origin.length) === origin.length;
+        }
         return false;
-    },
-
-    handle: function(status) {
-        if (!this.isAuthError(status)) return false;
-        this.fail(status.error || (status.result && typeof status.result === 'object' && status.result.msg) || '');
-        return true;
     },
 
     onInvalid: function(listener) {
@@ -2613,7 +2695,7 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
 
     fail: function(message) {
         if (message) this.message = String(message);
-        if (!this.message) this.message = '<%:Sign-in token is invalid or expired, please sign in again%>';
+        if (!this.message) this.message = '<%:Login session expired, please log in again%>';
         var wasValid = this.valid;
         this.valid = false;
         this.pausePolling();
@@ -2699,27 +2781,30 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
 
     authPayload: function() {
         return {
-            code: 'auth',
-            error: this.message || '<%:Sign-in token is invalid or expired, please sign in again%>'
+            status: 'error',
+            message: this.message || '<%:Login session expired, please log in again%>'
         };
     },
 
     createAuthXhr: function(payload) {
-        payload = this.isAuthError(payload) ? payload : this.authPayload();
+        payload = payload && typeof payload === 'object' ? payload : this.authPayload();
         var text = JSON.stringify(payload);
         return {
-            status: 401,
-            statusText: 'Unauthorized',
+            status: 403,
+            statusText: 'Forbidden',
             readyState: 4,
             responseText: text,
             response: payload,
             responseURL: '',
             ocAuthBlocked: true,
             getResponseHeader: function(name) {
-                return String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null;
+                name = String(name || '').toLowerCase();
+                if (name === 'content-type') return 'application/json';
+                if (name === 'x-luci-login-required') return 'yes';
+                return null;
             },
             getAllResponseHeaders: function() {
-                return 'content-type: application/json\r\n';
+                return 'content-type: application/json\r\nx-luci-login-required: yes\r\n';
             }
         };
     },
@@ -2729,31 +2814,6 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         var payload = this.authPayload();
         var xhr = this.createAuthXhr(payload);
         setTimeout(function() { callback(xhr, payload); }, 0);
-    },
-
-    inspectText: function(text) {
-        if (!text || text.length > OC_JSON_INSPECT_LIMIT) return null;
-        var trimmed = String(text).replace(/^\s+/, '');
-        if (!trimmed || trimmed.charAt(0) !== '{') return null;
-        // skip the JSON.parse on ordinary LuCI replies: auth payloads carry code "auth"
-        if (trimmed.indexOf('"code"') < 0 || trimmed.indexOf('auth') < 0) return null;
-        var payload;
-        try { payload = JSON.parse(trimmed); } catch (e) { return null; }
-        if (!this.isAuthError(payload)) return payload;
-        this.handle(payload);
-        return payload;
-    },
-
-    inspectResponse: function(xhr, data) {
-        if (this.isAuthError(data)) {
-            this.handle(data);
-            return data;
-        }
-        if (!data && xhr && typeof xhr.responseText === 'string' && xhr.responseText.length) {
-            var parsed = this.inspectText(xhr.responseText);
-            if (this.isAuthError(parsed)) return parsed;
-        }
-        return data;
     },
 
     scheduleRequest: function(options, start) {
@@ -2816,86 +2876,81 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         }
     },
 
+    // LuCI's modern XHR.get runs through Request.request; its 403 login interceptor throws
+    // outside the promise chain in the readyState handler, so the callback never runs and the
+    // ingest state is lost. Driving a native XHR through OcManagedXhr keeps the response
+    // available and lets ApiCredentialManager inspect the header before any callback sees it.
     sendXhr: function(method, args, options) {
         var opts = ocNormalizeRequestOptions(options);
+        var url = args[0];
+        var data = args[1];
         var callback = typeof args[2] === 'function' ? args[2] : null;
-        var allowInvalid = opts.ocAllowInvalid;
-        var priority = opts.ocPriority;
-        var lane = opts.ocLane;
-        if (!this.isValid() && !allowInvalid) {
+        if (typeof data === 'function') {
+            callback = data;
+            data = null;
+        }
+        if (!this.isValid() && !opts.ocAllowInvalid) {
             this.deliverBlocked(callback);
             return undefined;
         }
-        if (!this.origGet && !this.installXhrGuard()) {
-            this.deliverBlocked(callback);
-            return undefined;
-        }
-        var orig = method === 'POST' ? this.origPost : this.origGet;
-        if (typeof orig !== 'function') {
+        if (!window.ocXhrGuardInstalled && !this.installXhrGuard()) {
             this.deliverBlocked(callback);
             return undefined;
         }
         var self = this;
-        var result;
-        var task = this.scheduleRequest({ priority: priority, lane: lane }, function(done) {
-            var settled = false;
-            var networkErrorDelivered = false;
-            var timer = null;
-            var finish = function() {
-                if (settled) return;
-                settled = true;
-                if (timer) { clearTimeout(timer); timer = null; }
-                done();
-            };
-            var callArgs = Array.prototype.slice.call(args);
-            callArgs[2] = function(xhr, data) {
-                if (networkErrorDelivered) return undefined;
-                finish();
-                var payload = self.inspectResponse(xhr, data);
-                if (!callback) return undefined;
-                var cbArgs = Array.prototype.slice.call(arguments);
-                var authPayload = self.isAuthError(payload) ? payload : null;
-                if (authPayload) cbArgs[0] = self.createAuthXhr(authPayload);
-                cbArgs[1] = payload === undefined ? data : payload;
-                return callback.apply(this, cbArgs);
-            };
-            timer = setTimeout(finish, OC_XHR_SLOT_TIMEOUT_MS);
-            try {
-                result = orig.apply(window.XHR, callArgs);
-            } catch (error) {
-                finish();
-                throw error;
-            }
-            if (result && typeof result.then === 'function') {
-                result.then(finish, function() {
-                    if (settled) return;
-                    finish();
-                    if (!callback) return;
-                    networkErrorDelivered = true;
-                    callback.call(window.XHR, {
-                        status: 0,
-                        statusText: '',
-                        readyState: 4,
-                        responseText: '',
-                        response: null,
-                        ocNetworkError: true
-                    }, undefined);
-                });
-            }
-            return result;
+        var request = this.xhr({
+            ocAllowInvalid: opts.ocAllowInvalid,
+            ocPriority: opts.ocPriority,
+            ocLane: opts.ocLane
         });
-        return task.started ? result : undefined;
+        var body = null;
+        var target;
+        if (method === 'POST') {
+            target = ocXhrBaseUrl(url);
+            if (typeof FormData !== 'undefined' && data instanceof FormData) {
+                body = data;
+            } else {
+                body = ocXhrQuery(data);
+            }
+        } else {
+            target = ocXhrUrl(url, data);
+        }
+        request.open(method, target, true);
+        if (method === 'POST' && !(typeof FormData !== 'undefined' && body instanceof FormData)) {
+            request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+        }
+        var started = Date.now();
+        var delivered = false;
+        function deliver() {
+            if (delivered) return;
+            delivered = true;
+            var payload = ocParseXhrJson(request);
+            var authFailed = self.isAuthFailure(request, payload);
+            if (!authFailed && !self.isValid()) {
+                var authXhr = self.createAuthXhr(self.authPayload());
+                if (typeof callback === 'function') callback.call(window.XHR, authXhr, self.authPayload(), Date.now() - started);
+                return;
+            }
+            if (authFailed && !payload) payload = self.authPayload();
+            if (typeof callback === 'function') callback.call(window.XHR, request, payload, Date.now() - started);
+        }
+        request.onload = deliver;
+        request.onerror = deliver;
+        request.ontimeout = deliver;
+        request.onabort = deliver;
+        request.send(body);
+        return request;
     },
 
     blockedFetchResponse: function(payload) {
-        payload = this.isAuthError(payload) ? payload : this.authPayload();
+        payload = payload && typeof payload === 'object' ? payload : this.authPayload();
         var body = JSON.stringify(payload);
         if (typeof Response === 'function') {
             try {
                 var response = new Response(body, {
-                    status: 401,
-                    statusText: 'Unauthorized',
-                    headers: { 'Content-Type': 'application/json' }
+                    status: 403,
+                    statusText: 'Forbidden',
+                    headers: { 'Content-Type': 'application/json', 'X-LuCI-Login-Required': 'yes' }
                 });
                 try { Object.defineProperty(response, 'ocAuthBlocked', { value: true }); } catch (e) {}
                 return response;
@@ -2903,12 +2958,15 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         }
         return {
             ok: false,
-            status: 401,
-            statusText: 'Unauthorized',
+            status: 403,
+            statusText: 'Forbidden',
             ocAuthBlocked: true,
             headers: {
                 get: function(name) {
-                    return String(name || '').toLowerCase() === 'content-type' ? 'application/json' : null;
+                    name = String(name || '').toLowerCase();
+                    if (name === 'content-type') return 'application/json';
+                    if (name === 'x-luci-login-required') return 'yes';
+                    return null;
                 }
             },
             text: function() { return Promise.resolve(body); },
@@ -2925,12 +2983,11 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
             for (var i = 0; i < keys.length; i++) {
                 var key = keys[i];
                 if (key.indexOf('oc') === 0) continue;
-                if (key === 'allowInvalid' || key === 'priority' || key === 'lane' || key === 'inspect') continue;
+                if (key === 'allowInvalid' || key === 'priority' || key === 'lane') continue;
                 nativeOptions[key] = options[key];
             }
         }
         var allowInvalid = opts.ocAllowInvalid !== undefined ? opts.ocAllowInvalid : !this.isLuciUrl(url);
-        var inspect = opts.ocInspect !== false;
         var priority = opts.ocPriority !== undefined ? opts.ocPriority : 2;
         var lane = opts.ocLane || 'normal';
         var signal = nativeOptions.signal;
@@ -2971,38 +3028,31 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
                     request.then(function(response) {
                         done();
                         var status = response ? response.status : 0;
-                        var canInspect = inspect && self.isLuciUrl(url) && response &&
-                            (response.ok || status === 401 || status === 403);
-                        if (canInspect && response.ok &&
-                            !/application\/json/i.test(response.headers.get('Content-Type') || '')) {
-                            canInspect = false;
-                        }
-                        if (!canInspect) {
+                        if (!response || !self.isLuciUrl(url) || status !== 403) {
                             finish(resolve, response);
                             return null;
                         }
+                        if (self.isLoginRequiredHeader(response.headers.get('X-LuCI-Login-Required'))) {
+                            self.fail();
+                            finish(resolve, self.blockedFetchResponse());
+                            return null;
+                        }
                         var length = parseInt(response.headers.get('Content-Length') || '', 10);
-                        if (!isNaN(length) && length > OC_JSON_INSPECT_LIMIT) {
+                        if (!isNaN(length) && length > OC_AUTH_BODY_LIMIT) {
                             finish(resolve, response);
                             return null;
                         }
                         var clone;
-                        try {
-                            clone = response.clone();
-                        } catch (e) {
+                        try { clone = response.clone(); } catch (e) {
                             finish(resolve, response);
                             return null;
                         }
-                        try {
-                            clone.text().then(function(text) {
-                                var parsed = self.inspectText(text);
-                                finish(resolve, self.isAuthError(parsed) ? self.blockedFetchResponse(parsed) : response);
-                            }, function() {
-                                finish(resolve, response);
-                            });
-                        } catch (e) {
+                        clone.text().then(function(text) {
+                            var auth = self.inspectAuthResponse(403, text);
+                            finish(resolve, auth ? self.blockedFetchResponse(auth) : response);
+                        }, function() {
                             finish(resolve, response);
-                        }
+                        });
                         return null;
                     }, function(error) {
                         done();
@@ -3036,40 +3086,111 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         if (window.ocXhrGuardInstalled) return true;
         if (typeof window.XHR === 'undefined' || typeof window.XHR.get !== 'function') return false;
         var self = this;
-        this.origGet = window.XHR.get;
-        this.origPost = typeof window.XHR.post === 'function' ? window.XHR.post : null;
-        this.origPoll = typeof window.XHR.poll === 'function' ? window.XHR.poll : null;
+        var pollEntries = [];
+        var pollTimer = null;
+        var pollTick = function() {
+            if (!self.isValid() || self.pollHalted || document.visibilityState === 'hidden') return;
+            var now = Date.now();
+            for (var i = 0; i < pollEntries.length; i++) {
+                var entry = pollEntries[i];
+                if (entry.busy || now < entry.next) continue;
+                entry.next = now + entry.interval;
+                entry.busy = true;
+                (function(current) {
+                    self.get(current.url, current.data, function(xhr, data) {
+                        current.busy = false;
+                        if (!self.isValid() || self.isAuthFailure(xhr, data)) return;
+                        if (typeof current.callback === 'function') current.callback(xhr, data);
+                    }, { ocPriority: 1 });
+                })(entry);
+            }
+        };
         window.XHR.get = function(url, data, callback) {
             return self.sendXhr('GET', arguments);
         };
-        if (this.origPost) {
-            window.XHR.post = function(url, data, callback) {
-                return self.sendXhr('POST', arguments);
+        window.XHR.post = function(url, data, callback) {
+            return self.sendXhr('POST', arguments);
+        };
+        window.XHR.poll = function(interval, url, data, callback) {
+            // First poll runs immediately like LuCI's Poll.start; the interval counts from that request.
+            if (isNaN(interval) || Number(interval) < 1) interval = 5;
+            self.pollSeen = true;
+            var entry = {
+                interval: Number(interval) * 1000,
+                next: 0,
+                busy: false,
+                url: url,
+                data: data,
+                callback: callback
             };
-        }
-        if (this.origPoll) {
-            window.XHR.poll = function(interval, url, data, callback) {
-                if (!self.isValid()) return undefined;
-                self.pollSeen = true;
-                var args = Array.prototype.slice.call(arguments);
-                args[3] = function(xhr, response) {
-                    var payload = self.inspectResponse(xhr, response);
-                    if (self.isAuthFailure(xhr, payload)) return undefined;
-                    if (typeof callback !== 'function') return undefined;
-                    var cbArgs = Array.prototype.slice.call(arguments);
-                    cbArgs[1] = payload === undefined ? response : payload;
-                    return callback.apply(this, cbArgs);
-                };
-                var result = self.origPoll.apply(window.XHR, args);
-                if (!self.isValid() || document.visibilityState === 'hidden') self.pausePolling();
-                return result;
-            };
-        }
+            pollEntries.push(entry);
+            if (!pollTimer) pollTimer = setInterval(pollTick, 1000);
+            pollTick();
+            return entry;
+        };
         window.ocXhrGuardInstalled = true;
         return true;
     }
 };
 window.ocApiCredentialManager = ApiCredentialManager;
+
+// The oixCloud account token is not a LuCI login. The backend clears a rejected token
+// and answers HTTP 401 with the standard JSON error, so HTTP 401 on an oixCloud endpoint
+// is the token failure signal. This latch notifies oixCloud views to stop polling and
+// hide account data, leaving the LuCI session state and other page requests untouched.
+var OixAuth = window.ocOixAuth || {
+    valid: true,
+    notified: false,
+    message: '',
+    listeners: [],
+
+    isValid: function() {
+        return this.valid;
+    },
+
+    // HTTP 401 is emitted only by the oixCloud endpoints when the account token is rejected.
+    isAuthFailure: function(xhr) {
+        return !!(xhr && xhr.status === 401);
+    },
+
+    messageFrom: function(xhr, data) {
+        if (data && typeof data.message === 'string' && data.message) return data.message;
+        try {
+            var parsed = JSON.parse((xhr && xhr.responseText) || 'null');
+            if (parsed && typeof parsed.message === 'string' && parsed.message) return parsed.message;
+        } catch (e) {}
+        return '';
+    },
+
+    fail: function(message, quiet) {
+        this.message = typeof message === 'string' && message ? message : '<%:Sign-in token is invalid or expired, please sign in again%>';
+        var wasValid = this.valid;
+        this.valid = false;
+        if (wasValid) {
+            var list = this.listeners.slice();
+            for (var i = 0; i < list.length; i++) {
+                try { list[i](this.message); } catch (e) {}
+            }
+        }
+        if (!quiet && !this.notified) {
+            this.notified = true;
+            if (typeof ocToast === 'function') ocToast(this.message, 'error');
+        }
+    },
+
+    reset: function() {
+        this.valid = true;
+        this.notified = false;
+        this.message = '';
+    },
+
+    onInvalid: function(listener) {
+        if (typeof listener !== 'function') return null;
+        if (this.listeners.indexOf(listener) < 0) this.listeners.push(listener);
+        return listener;
+    }
+};
+window.ocOixAuth = OixAuth;
 
 (function() {
     if (ApiCredentialManager.installXhrGuard()) return;

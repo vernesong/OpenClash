@@ -1066,26 +1066,18 @@ function sub_info_get()
 
 	local token = fs.uci_get_config("config", "oix_token")
 	if managed and (not token or token == "") then
+		HTTP.status(401, "Unauthorized")
 		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			providers = {},
-			get_time = os.time(),
-			code = "auth",
-			error = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")
-		})
+		HTTP.write_json({status = "error", message = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")})
 		return
 	end
 
 	if managed and token and not is_start() then
 		local reply = fs.oix_current_config({token = token})
 		if reply and reply.code == "auth" then
+			HTTP.status(401, "Unauthorized")
 			HTTP.prepare_content("application/json")
-			HTTP.write_json({
-				providers = {},
-				get_time = os.time(),
-				code = "auth",
-				error = luci.i18n.translate(reply.error or "Sign-in token is invalid or expired, please sign in again")
-			})
+			HTTP.write_json({status = "error", message = luci.i18n.translate(reply.error or "Sign-in token is invalid or expired, please sign in again")})
 			return
 		end
 		url_result = {type = "single"}
@@ -7583,9 +7575,8 @@ local function fetch_oix_sub(token, select_profile, requested)
 end
 
 function oix_login()
-	HTTP.prepare_content("text/plain; charset=utf-8")
 	HTTP.header("Cache-Control", "no-store")
-	local token, err
+	local token, err, auth_failed
 	local suggest_node_filter = false
 	local google_code = HTTP.formvalue("google_code")
 	local input_token = HTTP.formvalue("token")
@@ -7596,51 +7587,59 @@ function oix_login()
 	if not refresh then
 		if (not google_code or google_code == "") and (not input_token or input_token == "")
 			and (not email or email == "" or not passwd or passwd == "") then
+			HTTP.prepare_content("text/plain; charset=utf-8")
 			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate("email or passwd is wrong")) .. '}')
 			return
 		end
 		attempt = oix_begin_login(google_code, HTTP.formvalue("google_state"))
 		if not attempt or attempt.error then
 			local message = attempt and attempt.error or "Unable to save sign-in; check router storage and try again"
+			HTTP.prepare_content("text/plain; charset=utf-8")
 			stream_line(json.stringify({stage = "error", result = luci.i18n.translate(message)}))
 			return
 		end
 	end
+	if refresh then
+		token = fs.uci_get_config("config", "oix_token")
+		if not oix_valid_token(token) then
+			HTTP.status(401, "Unauthorized")
+			HTTP.prepare_content("application/json")
+			HTTP.write_json({status = "error", message = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")})
+			return
+		end
+	end
+	HTTP.prepare_content("text/plain; charset=utf-8")
 	local ready, core_err = oix_ensure_core(true)
 	if not ready then
 		stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(core_err)) .. '}')
 		return
 	end
-	if refresh then
-		token = fs.uci_get_config("config", "oix_token")
-		if not oix_valid_token(token) then
-			stream_line(json.stringify({stage = "error", code = "auth", result = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")}))
-			return
+	if not refresh then
+		if google_code and google_code ~= "" then
+			stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+			token, err, suggest_node_filter = oix_google_token(google_code, attempt.verifier)
+			if not token then
+				stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
+				return
+			end
+		elseif input_token and input_token ~= "" then
+			stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+			token, err = oix_account_token(input_token)
+			if not token then
+				stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
+				return
+			end
+		else
+			stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+			local reply = fs.oix_cli("login", {email = email, password = passwd})
+			if not reply or reply.error or not oix_valid_token(reply.token) then
+				local message = oix_cli_error(reply, "login failed")
+				stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(message)) .. '}')
+				return
+			end
+			token = reply.token
+			suggest_node_filter = type(reply.account) == "table" and reply.account.suggest_node_filter == true
 		end
-	elseif google_code and google_code ~= "" then
-		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
-		token, err, suggest_node_filter = oix_google_token(google_code, attempt.verifier)
-		if not token then
-			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
-			return
-		end
-	elseif input_token and input_token ~= "" then
-		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
-		token, err = oix_account_token(input_token)
-		if not token then
-			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
-			return
-		end
-	else
-		stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
-		local reply = fs.oix_cli("login", {email = email, password = passwd})
-		if not reply or reply.error or not oix_valid_token(reply.token) then
-			local message = oix_cli_error(reply, "login failed")
-			stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(message)) .. '}')
-			return
-		end
-		token = reply.token
-		suggest_node_filter = type(reply.account) == "table" and reply.account.suggest_node_filter == true
 	end
 	-- Authentication succeeds independently of downloading or activating a profile.
 	if not refresh then
@@ -7686,11 +7685,16 @@ function oix_login()
 	end
 	if code == "auth" then
 		local cleared, why = oix_clear_account(token)
-		if not cleared then code = why end
+		if cleared then auth_failed = true else code = why end
+	end
+	if auth_failed then
+		warning = warning or "Sign-in token is invalid or expired, please sign in again"
+		stream_line(json.stringify({stage = "error", result = luci.i18n.translate(warning)}))
+		return
 	end
 	if code == "session_changed" then warning = "Sign-in changed; please retry the subscription update" end
 	if code == "storage" then warning = "Save failed" end
-	if code == "auth" or code == "session_changed" or code == "storage" then
+	if code == "session_changed" or code == "storage" then
 		stream_line(json.stringify({stage = "error", code = code, result = luci.i18n.translate(warning)}))
 		return
 	end
@@ -7822,7 +7826,7 @@ local function oix_usage_day(seconds)
 end
 
 function oix_info()
-	local result, code, message = "error", nil, nil
+	local result, code, message, auth = "error", nil, nil, false
 	local path = "/tmp/oix_info"
 	local token, seat, info, cached_at
 	local fresh = false
@@ -7845,7 +7849,9 @@ function oix_info()
 		if not info or info.usage_day ~= day or requested < cached_at or cached_at <= 0 or requested - cached_at >= 900 then
 			local reply = oix_ensure_core(false, true) and fs.oix_cli("info", {token = token})
 			if reply and reply.code == "auth" then
-				if oix_clear_account(token) then code, message = "auth", reply.error end
+				if oix_clear_account(token) then
+					auth, message = true, reply.error or "Sign-in token is invalid or expired, please sign in again"
+				end
 				info = nil
 			elseif not oix_with_google_flow(function()
 				if not oix_same_plan(token, seat) then return false end
@@ -7900,8 +7906,15 @@ function oix_info()
 			end
 		end
 	else
-		code = "auth"
+		auth = true
 		message = "Sign-in token is invalid or expired, please sign in again"
+	end
+	if auth then
+		HTTP.status(401, "Unauthorized")
+		HTTP.prepare_content("application/json")
+		HTTP.header("Cache-Control", "no-store")
+		HTTP.write_json({status = "error", message = luci.i18n.translate(message)})
+		return
 	end
 	HTTP.prepare_content("application/json")
 	HTTP.header("Cache-Control", "no-store")
@@ -7909,7 +7922,7 @@ function oix_info()
 end
 
 function oix_checkin()
-	local info, result, code
+	local info, result, auth_message
 	local path = "/tmp/oix_checkin"
 	local token = fs.uci_get_config("config", "oix_token")
 	local multiple = fs.uci_get_config("config", "oix_checkin_multiple") or 1
@@ -7920,7 +7933,9 @@ function oix_checkin()
 		if uci:get("openclash", "config", "oix_token") ~= token then
 			info = "error"
 		elseif reply and reply.code == "auth" then
-			if oix_clear_account(token) then code = "auth" end
+			if oix_clear_account(token) then
+				auth_message = reply.error or "Sign-in token is invalid or expired, please sign in again"
+			end
 			info = {msg = reply.error}
 		elseif not ready then
 			info = {msg = luci.i18n.translate(core_err)}
@@ -7938,10 +7953,16 @@ function oix_checkin()
 		end
 		result = info
 	else
-		result = "error"
+		auth_message = "Sign-in token is invalid or expired, please sign in again"
+	end
+	if auth_message then
+		HTTP.status(401, "Unauthorized")
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({status = "error", message = luci.i18n.translate(auth_message)})
+		return
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json({result = result, code = code})
+	HTTP.write_json({result = result})
 end
 
 -- client access control: device list, per-client stats, access list hot updates, DNS hijack switch

@@ -25,27 +25,30 @@ function ocStreamTest(btn, kind, type, idName) {
             legend.parentNode.classList.remove('oc-hidden');
             legend.style.display = 'none';
         }
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
+        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
         xhr.timeout = 0;
         var url = btn.getAttribute('data-url') + '?type=' + encodeURIComponent(type);
         xhr.open('GET', url, true);
         xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
         var editorName = kind === 'manual' ? 'manual_stream_unlock_test' : 'all_proxies_stream_test';
         var editor = null, editorReady = false, authAborted = false;
+        function stopForAuth() {
+            if (authAborted) return;
+            authAborted = true;
+            ApiCredentialManager.fail();
+            var message = ApiCredentialManager.message || '<%:Something Wrong While Testing...%>';
+            if (legend) {
+                legend.style.display = '';
+                legend.textContent = message;
+            }
+            if (output) {
+                output.innerHTML = '<span class="error"></span>';
+                output.querySelector('.error').textContent = message;
+            }
+        }
         function updateStreamOutput() {
             if (authAborted) return;
             var raw = xhr.responseText || '';
-            var trimmed = raw.replace(/^\s+/, '');
-            if (trimmed.charAt(0) === '{') {
-                try {
-                    var parsed = JSON.parse(trimmed);
-                    if (parsed && ApiCredentialManager.isAuthError(parsed)) {
-                        authAborted = true;
-                        ApiCredentialManager.handle(parsed);
-                        return;
-                    }
-                } catch (e) {}
-            }
             if (!editor || !editor.setValue) return;
             editor.setValue(raw.split('\n').map(function(l) { return ocTranslateLogLine(l.trim()); }).filter(function(l) { return l !== ''; }).join('\n'));
             editor.dispatch({ selection: { anchor: editor.state.doc.length } });
@@ -53,6 +56,10 @@ function ocStreamTest(btn, kind, type, idName) {
         }
         xhr.onprogress = function() {
             if (authAborted) return;
+            if (ApiCredentialManager.isAuthFailure(xhr)) {
+                stopForAuth();
+                return;
+            }
             if (!editorReady) {
                 output.innerHTML = '<div class="oc-oplog"><div class="oc-oplog-h"><b>' + title + '</b><span class="oc-oplog-live"><i></i>LIVE</span></div><div class="oc-editor-host"></div></div>';
                 var ta = document.createElement('textarea');
@@ -66,8 +73,9 @@ function ocStreamTest(btn, kind, type, idName) {
             updateStreamOutput();
         };
         xhr.onload = function() {
-            if (authAborted || xhr.ocAuthBlocked || xhr.status === 401) {
-                if (!authAborted) ApiCredentialManager.fail();
+            if (authAborted) return;
+            if (ApiCredentialManager.isAuthFailure(xhr)) {
+                stopForAuth();
                 return;
             }
             updateStreamOutput();

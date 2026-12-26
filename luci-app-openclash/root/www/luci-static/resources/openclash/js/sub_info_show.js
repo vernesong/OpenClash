@@ -284,8 +284,13 @@
         showLoadingState(inst);
 
         ApiCredentialManager.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
-            if (!ApiCredentialManager.isValid() ||
-                ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+            if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, status)) {
+                inst.retry = 0;
+                restoreLoadingState(inst);
+                return;
+            }
+            if (OixAuth.isAuthFailure(x, status)) {
+                OixAuth.fail(OixAuth.messageFrom(x, status));
                 inst.retry = 0;
                 restoreLoadingState(inst);
                 return;

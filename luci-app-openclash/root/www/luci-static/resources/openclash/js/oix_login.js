@@ -36,6 +36,11 @@ var OixCloud = {
         });
     },
 
+    showLuciExpired: function(message) {
+        ApiCredentialManager.fail(message);
+        OixMsg.show(ApiCredentialManager.message || '<%:Login session expired, please log in again%>', 'error');
+    },
+
     switchTab: function(tab) {
         this.activeTab = tab;
         document.getElementById('oix-tab-account').classList.toggle('active', tab === 'account');
@@ -71,6 +76,10 @@ var OixCloud = {
 
     googleLogin: function() {
         OixMsg.clearAll();
+        if (!ApiCredentialManager.isValid()) {
+            this.showLuciExpired();
+            return;
+        }
         if (!window.BroadcastChannel) { OixMsg.show('<%:This browser does not support Google sign-in%>', 'error'); return; }
         this.stopGoogleWait();
         // Open the window inside the click so pop-up blockers allow it, then point it at the sign-in page
@@ -95,6 +104,11 @@ var OixCloud = {
         ApiCredentialManager.get(OIX_URLS.googleBegin, {origin: window.location.origin}, function(x, flow) {
             if (popup !== self.googlePopup) return;
             if (session !== self.accountSession) { self.stopGoogleWait(); return; }
+            if (ApiCredentialManager.isAuthFailure(x, flow)) {
+                self.stopGoogleWait();
+                self.showLuciExpired();
+                return;
+            }
             if (!x || x.status != 200 || !flow || !flow.url || !flow.state) {
                 self.stopGoogleWait();
                 OixMsg.show('<%:oixCloud Login Failed:%> ' + ((flow && flow.error) || '<%:Unable to start Google sign-in%>'), 'error');
@@ -139,8 +153,12 @@ var OixCloud = {
     },
 
     streamLogin: function(data, btns) {
-        if (data.refresh && !ApiCredentialManager.isValid()) {
-            ApiCredentialManager.fail();
+        if (!ApiCredentialManager.isValid()) {
+            this.showLuciExpired();
+            return;
+        }
+        if (data.refresh && !OixAuth.isValid()) {
+            OixMsg.show(OixAuth.message || '<%:Sign-in token is invalid or expired, please sign in again%>', 'error');
             return;
         }
         var self = this;
@@ -159,7 +177,7 @@ var OixCloud = {
         var onLoginSuccess = function(suggestNodeFilter, warning) {
             btns.forEach(function(b){ ocSetBtnBusy(b, false); });
             if (session !== self.accountSession) return;
-            ApiCredentialManager.reset();
+            OixAuth.reset();
             if (!data.refresh || data.connection_plan) {
                 session = ++self.accountSession;
                 self.clearAccountInfo();
@@ -182,19 +200,31 @@ var OixCloud = {
         };
 
         var onLoginError = function(msg, code) {
+            // The backend clears a rejected token before reporting the stream error; ask the
+            // account endpoint so the OIX state and visible account data follow that result.
             btns.forEach(function(b){ ocSetBtnBusy(b, false); });
             if (session !== self.accountSession) return;
             if (code === 'session_changed') { window.location.reload(); return; }
-            if (code === 'auth') {
-                self.stopPolling();
-                ApiCredentialManager.fail(msg);
+            OixMsg.show((data.refresh ? '<%:Subscription update failed:%>' : '<%:oixCloud Login Failed:%>') + ' ' + msg, 'error');
+            if (data.refresh && self.loggedIn) setTimeout(function() { self.loadAccountInfo(); }, 0);
+        };
+
+        var onAuthError = function(msg, luci) {
+            btns.forEach(function(b){ ocSetBtnBusy(b, false); });
+            if (session !== self.accountSession) return;
+            self.stopPolling();
+            if (luci) {
+                self.showLuciExpired(msg);
                 return;
             }
-            OixMsg.show((data.refresh ? '<%:Subscription update failed:%>' : '<%:oixCloud Login Failed:%>') + ' ' + msg, 'error');
+            OixAuth.fail(msg, true);
+            self.loggedIn = false;
+            self.showLoggedOut();
+            OixMsg.show(OixAuth.message || '<%:oixCloud Login Failed%>', 'error');
         };
 
         var doStreamLogin = function(loginData) {
-            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 0, ocLane: 'stream', ocInspect: false });
+            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 0, ocLane: 'stream' });
             var body = Object.keys(loginData).map(function(k){ return encodeURIComponent(k)+'='+encodeURIComponent(loginData[k]); }).join('&');
             xhr.open('POST', OIX_URLS.login, true);
             xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
@@ -248,6 +278,16 @@ var OixCloud = {
             var poll = function() {
                 ApiCredentialManager.get(OIX_URLS.info, null, function(x, status) {
                     if (finished || session !== self.accountSession) return;
+                    if (ApiCredentialManager.isAuthFailure(x, status)) {
+                        finish();
+                        onAuthError(ApiCredentialManager.message || '<%:Server response error, please try again later%>', true);
+                        return;
+                    }
+                    if (OixAuth.isAuthFailure(x, status)) {
+                        finish();
+                        onAuthError(OixAuth.messageFrom(x, status));
+                        return;
+                    }
                     if (status && (status.code || (x && x.status == 200 && status.result && typeof status.result === 'object'))) {
                         accountStatus = status;
                         if (streamEnded) useAccount();
@@ -327,6 +367,16 @@ var OixCloud = {
             };
             xhr.onload = function() {
                 if (finished) return;
+                if (ApiCredentialManager.isAuthFailure(xhr)) {
+                    finish();
+                    onAuthError(ApiCredentialManager.message || '<%:Login session expired, please log in again%>', true);
+                    return;
+                }
+                if (OixAuth.isAuthFailure(xhr)) {
+                    finish();
+                    onAuthError(OixAuth.messageFrom(xhr));
+                    return;
+                }
                 if (xhr.status !== 200) { xhr.onerror(); return; }
                 parseLines(xhr.responseText.substring(lastIndex), true);
                 recover('<%:Server response error, please try again later%>');
@@ -349,12 +399,15 @@ var OixCloud = {
         ApiCredentialManager.get(OIX_URLS.logout, null, function(x, status) {
             if (btn) { btn.disabled = false; btn.innerHTML = btn.origHTML; }
             if (session !== self.accountSession) return;
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                self.showLuciExpired();
+                return;
+            }
             if (status && status.code === 'session_changed') { window.location.reload(); return; }
             if (x && x.status == 200 && status && status.result == 200) {
+                self.loggedIn = false; self.stopPolling(); self.showLoggedOut(); OixAuth.reset();
                 if (status.warning) { OixMsg.show(status.warning, 'error'); }
                 else { OixMsg.show('<%:oixCloud Logout Successful%>', 'success', 2000); }
-                self.loggedIn = false; self.stopPolling(); self.showLoggedOut();
-                ApiCredentialManager.reset();
             } else {
                 var msg = (status && status.result) ? status.result : '<%:oixCloud Logout Failed%>';
                 OixMsg.show('<%:oixCloud Logout Failed:%> ' + msg, 'error');
@@ -421,15 +474,28 @@ var OixCloud = {
         if (!this.showUpgrade) document.getElementById('oix-member-usage').textContent = '';
     },
 
+    handleOixAuthFailure: function(x, status) {
+        this.stopPolling();
+        OixAuth.fail(OixAuth.messageFrom(x, status), true);
+        this.loggedIn = false;
+        this.showLoggedOut();
+        OixMsg.show(OixAuth.message || '<%:oixCloud Login Failed%>', 'error');
+    },
+
     loadAccountInfo: function() {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
         var self = this;
         this.expireUsage();
         var request = ++this.infoRequest;
         XHR.get(OIX_URLS.info, null, function(x, status) {
             if (!self.loggedIn || request !== self.infoRequest) return;
-            if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
                 self.stopPolling();
+                self.showLuciExpired();
+                return;
+            }
+            if (OixAuth.isAuthFailure(x, status)) {
+                self.handleOixAuthFailure(x, status);
                 return;
             }
             if (x && x.status == 200 && status && status.result && typeof status.result === 'object') {
@@ -524,7 +590,8 @@ var OixCloud = {
     },
 
     switchPlan: function(button) {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.isValid()) { this.showLuciExpired(); return; }
+        if (!OixAuth.isValid()) return;
         var self = this, session = self.accountSession;
         var select = document.getElementById('oix-connection-plan');
         var plan = select.value;
@@ -617,10 +684,20 @@ var OixCloud = {
     },
 
     openNodeFilter: function() {
+        if (!ApiCredentialManager.isValid()) {
+            this.showLuciExpired();
+            return;
+        }
         // Open the window inside the click so pop-up blockers allow it; the core gives the address
         var popup = window.open('', '_blank');
         if (!popup) { OixMsg.show('<%:Allow pop-up windows for this page%>', 'error'); return; }
+        var self = this;
         ApiCredentialManager.get(OIX_URLS.webLink, {page: 'node-filter'}, function(x, reply) {
+            if (ApiCredentialManager.isAuthFailure(x, reply)) {
+                popup.close();
+                self.showLuciExpired();
+                return;
+            }
             var address = x && x.status == 200 && reply && reply.url;
             if (!address || String(address).indexOf('https://oixcloud.com/') !== 0) {
                 popup.close();
@@ -645,6 +722,12 @@ var OixCloud = {
             if (session !== self.accountSession) return;
             if (ApiCredentialManager.isAuthFailure(x, status)) {
                 document.getElementById('oix-show-info-page').checked = !on;
+                self.showLuciExpired();
+                return;
+            }
+            if (OixAuth.isAuthFailure(x, status)) {
+                document.getElementById('oix-show-info-page').checked = !on;
+                self.handleOixAuthFailure(x, status);
                 return;
             }
             if (x && x.status == 200 && status && status.status === 'success') { OixMsg.show('<%:Setting saved%>', 'success', 2000); }
@@ -657,7 +740,7 @@ var OixCloud = {
 
     startPolling: function() {
         clearTimeout(this.pollTimer);
-        if (!this.loggedIn || !ApiCredentialManager.isValid()) return;
+        if (!this.loggedIn || !ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
         var self = this;
         var remaining = 86400000 - (this.usageNow() + 28800000) % 86400000;
         var untilExpiry = (Number(this.usageUpdated) + 900) * 1000 - this.usageNow();
@@ -675,7 +758,7 @@ var OixCloud = {
     // The account is already signed in while the core keeps loading: refresh the page the
     // moment the core answers, so a slow start needs no manual reload.
     pollAccountUntilReady: function() {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
         var self = this, session = this.accountSession, deadline = Date.now() + 600000;
         if (this.readyTimer) { clearInterval(this.readyTimer); this.readyTimer = null; }
         this.readyTimer = setInterval(function() {
@@ -686,10 +769,17 @@ var OixCloud = {
             }
             XHR.get(OIX_URLS.info, null, function(x, status) {
                 if (!self.loggedIn || session !== self.accountSession) return;
-                if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+                if (ApiCredentialManager.isAuthFailure(x, status)) {
                     clearInterval(self.readyTimer);
                     self.readyTimer = null;
                     self.stopPolling();
+                    self.showLuciExpired();
+                    return;
+                }
+                if (OixAuth.isAuthFailure(x, status)) {
+                    clearInterval(self.readyTimer);
+                    self.readyTimer = null;
+                    self.handleOixAuthFailure(x, status);
                     return;
                 }
                 if (x && x.status == 200 && status && status.result && typeof status.result === 'object') {
@@ -702,15 +792,21 @@ var OixCloud = {
     },
 
     doCheckin: function(btn) {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.isValid()) { this.showLuciExpired(); return; }
+        if (!OixAuth.isValid()) return;
         var self = this;
         var session = this.accountSession;
         if (btn) { btn.origHTML = btn.innerHTML; btn.disabled = true; var svg = btn.querySelector('svg'); btn.innerHTML = (svg ? svg.outerHTML : '') + ' <span><%:Check-in...%></span>'; }
         XHR.get(OIX_URLS.checkin, null, function(x, status) {
             if (btn) { btn.disabled = false; btn.innerHTML = btn.origHTML; }
             if (!self.loggedIn || session !== self.accountSession) return;
-            if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
                 self.stopPolling();
+                self.showLuciExpired();
+                return;
+            }
+            if (OixAuth.isAuthFailure(x, status)) {
+                self.handleOixAuthFailure(x, status);
                 return;
             }
             if (x && x.status == 200 && status && status.result && status.result.ret == 200) {
@@ -730,6 +826,12 @@ var OixCloud = {
             if (session !== self.accountSession) return;
             if (ApiCredentialManager.isAuthFailure(x, status)) {
                 document.getElementById('oix-checkin-enable').checked = !on;
+                self.showLuciExpired();
+                return;
+            }
+            if (OixAuth.isAuthFailure(x, status)) {
+                document.getElementById('oix-checkin-enable').checked = !on;
+                self.handleOixAuthFailure(x, status);
                 return;
             }
             if (x && x.status == 200 && status && status.status === 'success') { OixMsg.show('<%:Setting saved%>', 'success', 2000); }
@@ -755,7 +857,8 @@ var OixCloud = {
         var self = this, session = this.accountSession;
         ApiCredentialManager.get(OIX_URLS.save, {checkin: on?'1':'0', interval: newInterval, multiple: newMultiple}, function(x, status) {
             if (session !== self.accountSession) return;
-            if (ApiCredentialManager.isAuthFailure(x, status)) return;
+            if (ApiCredentialManager.isAuthFailure(x, status)) { self.showLuciExpired(); return; }
+            if (OixAuth.isAuthFailure(x, status)) { self.handleOixAuthFailure(x, status); return; }
             if (x && x.status == 200 && status && status.status === 'success') {
                 self.origCheckinInterval = newInterval;
                 self.origCheckinMultiple = newMultiple;

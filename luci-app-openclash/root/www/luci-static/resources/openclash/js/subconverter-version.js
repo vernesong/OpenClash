@@ -165,8 +165,7 @@ ocGuard: { if (window.ocSubconverterLoaded) break ocGuard; window.ocSubconverter
 			},
 			signal: controller ? controller.signal : undefined,
 			ocAllowInvalid: true,
-			ocPriority: 3,
-			ocInspect: false
+			ocPriority: 3
 		}).then(function(response) {
 			if (!response.ok) {
 				throw new Error('HTTP ' + response.status);
@@ -213,8 +212,7 @@ ocGuard: { if (window.ocSubconverterLoaded) break ocGuard; window.ocSubconverter
 			},
 			signal: controller ? controller.signal : undefined,
 			ocAllowInvalid: true,
-			ocPriority: 3,
-			ocInspect: false
+			ocPriority: 3
 		}).then(function(response) {
 			if (!response.ok) throw new Error('HTTP ' + response.status);
 			return response.json();

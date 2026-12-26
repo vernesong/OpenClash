@@ -5468,8 +5468,8 @@ msgstr "内核文件解压到 /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "备份文件用于恢复此前的设置"
 
-msgid "OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected."
-msgstr "OpenClash 模块原样保存。Clash 链接提取 dns/hosts 并生成带 #!NAME 的 YAML 模块；Surge、Stash、Shadowrocket、Loon 模块转换为 [YAML]。可用 #name、#ua 指定名称与下载 UA；无效内容会被拒绝。"
+msgid "Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA."
+msgstr "支持填入 Clash 配置文件链接（自动提取 dns/hosts 配置）、 Surge、Stash、Shadowrocket、Loon 模块链接（自动兼容转换），可用 #name、#ua 指定名称与下载 UA。"
 
 msgid "Switch and enable"
 msgstr "切换并启用"
@@ -5887,6 +5887,9 @@ msgstr "oixCloud 内核未安装或版本过旧，请在内核设置中安装"
 
 msgid "Sign-in token is invalid or expired, please sign in again"
 msgstr "登录令牌无效或已过期，请重新登录"
+
+msgid "Login session expired, please log in again"
+msgstr "登录会话已过期，请重新登录"
 
 msgid "Needs The oixCloud Core, Please Install It First"
 msgstr "需要 oixCloud 内核，请先安装"

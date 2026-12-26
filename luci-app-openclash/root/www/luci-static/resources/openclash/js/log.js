@@ -415,7 +415,7 @@ function gen_debug_logs()
 
     ensureDebugEditor();
 
-    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', ocInspect: false });
+    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
     xhr.timeout = 0;
     xhr.open('GET', '<%=url("admin", "services", "openclash", "gen_debug_logs")%>', true);
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');

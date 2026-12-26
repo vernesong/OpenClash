@@ -216,7 +216,7 @@ var ocLang = window.ocLang || '';
                     return;
                 }
 
-                if (x && x.status == 200 && data && !ApiCredentialManager.isAuthError(data)) {
+                if (x && x.status == 200 && data) {
                     self.request_cache[cacheKey] = data;
                     self.last_request_time[cacheKey] = Date.now();
                 }
@@ -237,12 +237,12 @@ var ocLang = window.ocLang || '';
             if (!callbacks || !callbacks.length) return;
             var payload = typeof ApiCredentialManager.authPayload === 'function'
                 ? ApiCredentialManager.authPayload()
-                : { code: 'auth' };
+                : { status: 'error', message: '' };
             var xhr = typeof ApiCredentialManager.createAuthXhr === 'function'
                 ? ApiCredentialManager.createAuthXhr(payload)
                 : {
-                    status: 401,
-                    statusText: 'Unauthorized',
+                    status: 403,
+                    statusText: 'Forbidden',
                     readyState: 4,
                     responseText: JSON.stringify(payload),
                     response: payload,
@@ -285,7 +285,7 @@ var ocLang = window.ocLang || '';
         refreshCacheSilent: function(url, params, cacheKey) {
             var self = this;
             XHR.get(url, params, function(x, data) {
-                if (x && x.status == 200 && data && !ApiCredentialManager.isAuthError(data)) {
+                if (x && x.status == 200 && data) {
                     self.request_cache[cacheKey] = data;
                     self.last_request_time[cacheKey] = Date.now();
                 }
@@ -1382,7 +1382,13 @@ var ocLang = window.ocLang || '';
                     if (SubscriptionManager.currentConfigFile !== requestConfigFile) {
                         return;
                     }
-                    if (ApiCredentialManager.handle(status) || ApiCredentialManager.isAuthFailure(x, status)) {
+                    if (ApiCredentialManager.isAuthFailure(x, status)) {
+                        SubscriptionManager.retryCount = 0;
+                        SubscriptionManager.restoreLoadingSnapshot();
+                        return;
+                    }
+                    if (OixAuth.isAuthFailure(x, status)) {
+                        OixAuth.fail(OixAuth.messageFrom(x, status));
                         SubscriptionManager.retryCount = 0;
                         SubscriptionManager.restoreLoadingSnapshot();
                         return;
@@ -4006,8 +4012,7 @@ var ocLang = window.ocLang || '';
                     cache: 'no-store',
                     signal: ctl.signal,
                     ocPriority: 1,
-                    ocLane: 'stream',
-                    ocInspect: false
+                    ocLane: 'stream'
                 }).then(function(res) {
                     if (!ApiCredentialManager.isValid()) {
                         if (self.statsAbort === ctl) self.statsAbort = null;
@@ -4019,7 +4024,6 @@ var ocLang = window.ocLang || '';
                     var dec = new TextDecoder('utf-8');
                     var pend = '';
                     var started = false;
-                    var authAborted = false;
                     var abortStream = function() {
                         if (self.statsAbort === ctl) self.statsAbort = null;
                         try { ctl.abort(); } catch (e) {}
@@ -4030,17 +4034,6 @@ var ocLang = window.ocLang || '';
                     };
                     var onLine = function(line) {
                         if (!started) {
-                            var trimmed = String(line || '').replace(/^\s+/, '');
-                            if (trimmed.charAt(0) === '{') {
-                                var parsed = null;
-                                try { parsed = JSON.parse(trimmed); } catch (e) {}
-                                if (parsed && ApiCredentialManager.isAuthError(parsed)) {
-                                    authAborted = true;
-                                    ApiCredentialManager.handle(parsed);
-                                    abortStream();
-                                    return;
-                                }
-                            }
                             started = true;
                             self.statsBegin(line === '#acct=1');
                         } else if (line) {
@@ -4054,19 +4047,9 @@ var ocLang = window.ocLang || '';
                                 abortStream();
                                 return;
                             }
-                            if (authAborted) {
-                                abortStream();
-                                finish();
-                                return;
-                            }
                             if (step.done) {
                                 pend += dec.decode();
                                 if (pend) onLine(pend);
-                                if (authAborted) {
-                                    abortStream();
-                                    finish();
-                                    return;
-                                }
                                 self.statsEnd();
                                 self.statsAbort = null;
                                 finish();
@@ -4075,15 +4058,7 @@ var ocLang = window.ocLang || '';
                             pend += dec.decode(step.value, { stream: true });
                             var lines = pend.split('\n');
                             pend = lines.pop();
-                            for (var i = 0; i < lines.length; i++) {
-                                onLine(lines[i]);
-                                if (authAborted) break;
-                            }
-                            if (authAborted) {
-                                abortStream();
-                                finish();
-                                return;
-                            }
+                            for (var i = 0; i < lines.length; i++) onLine(lines[i]);
                             return pump();
                         });
                     };
@@ -4093,15 +4068,10 @@ var ocLang = window.ocLang || '';
                 });
                 return;
             }
-            var req = ApiCredentialManager.xhr({ ocPriority: 1, ocLane: 'stream', ocInspect: false });
+            var req = ApiCredentialManager.xhr({ ocPriority: 1, ocLane: 'stream' });
             req.open('GET', this.endpoints.stats, true);
             req.onload = function() {
-                if (!ApiCredentialManager.isValid() || req.status != 200 || req.ocAuthBlocked) {
-                    self.scheduleStats(self.statsDelay());
-                    return;
-                }
-                var authPayload = ApiCredentialManager.inspectText(req.responseText || '');
-                if (ApiCredentialManager.isAuthError(authPayload)) {
+                if (req.ocAuthBlocked || !ApiCredentialManager.isValid() || req.status != 200) {
                     self.scheduleStats(self.statsDelay());
                     return;
                 }
@@ -5521,8 +5491,7 @@ var ocLang = window.ocLang || '';
             credentials: 'omit',
             headers: headers,
             ocAllowInvalid: true,
-            ocPriority: 3,
-            ocInspect: false
+            ocPriority: 3
         }).then(function(res) {
             clearTimeout(timer);
             // only a 404 proves the proxy is missing; 502/503 and other codes stay unknown
@@ -5530,7 +5499,7 @@ var ocLang = window.ocLang || '';
                 finish(false);
                 return;
             }
-            if (res.status === 200 || res.status === 401) {
+            if (res.status === 200 || res.status === 401 || res.ocAuthBlocked) {
                 finish(true);
                 return;
             }

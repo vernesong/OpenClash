@@ -3135,6 +3135,26 @@ html[data-darkmode="true"] .oc .oix-announcement {
     color: var(--text-title) !important;
 }
 
+/* the invalid oixCloud card replaces the data grid with the token error */
+.oc .card.oix-invalid .general h1 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    height: 100%;
+    padding: 0 var(--oc-px-16);
+    white-space: normal;
+    font-size: var(--oc-px-16);
+    line-height: 1.5;
+    border-bottom: none;
+    overflow-y: auto;
+    text-overflow: clip;
+}
+
+.oc .card.oix-invalid .general .oix-info {
+    display: none;
+}
+
 .oc .card .general .oix-info {
     top: 8%;
     width: 90%;

@@ -703,17 +703,22 @@ migrate_resource()
       source="$1"
       target="$2"
    fi
-   [ -f "$source" ] && [ ! -L "$source" ] || return 0
-   # A forced overwrite download can replace the flash symlink with a newer file.
-   if [ ! -s "$source" ]; then
-      [ -f "$target" ] && [ -s "$target" ] && [ ! -L "$target" ] || return 1
-   elif [ ! -f "$target" ] || [ ! -s "$target" ] || [ -L "$target" ] || [ "$source" -nt "$target" ]; then
-      replace_openclash_file cp "$source" "$target" || return 1
-   fi
-   if [ "$small_flash_memory" = "1" ]; then
-      ln -sf "$target" "$source"
-   else
-      rm -f "$source"
+   if [ -f "$source" ] && [ ! -L "$source" ]; then
+      # A forced overwrite download can replace the flash symlink with a newer file.
+      if [ ! -s "$source" ]; then
+         [ -f "$target" ] && [ -s "$target" ] && [ ! -L "$target" ] || return 1
+      elif [ ! -f "$target" ] || [ ! -s "$target" ] || [ -L "$target" ] || [ "$source" -nt "$target" ]; then
+         replace_openclash_file cp "$source" "$target" || return 1
+      fi
+      if [ "$small_flash_memory" = "1" ]; then
+         ln -sf "$target" "$source"
+      else
+         rm -f "$source"
+      fi
+   elif [ "$small_flash_memory" != "1" ] && [ -L "$target" ]; then
+      case "$(readlink "$target")" in
+         /tmp/etc/openclash/*) rm -f "$target" ;;
+      esac
    fi
 }
 
@@ -820,33 +825,16 @@ do_run_file()
 
    [ ! -x "$meta_core_path" ] && chmod 4755 "$meta_core_path"
 
-   [ -f "$ipdb_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$ipdb_path" /etc/openclash/Country.mmdb
-   }
-
-   [ -f "$geosite_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$geosite_path" /etc/openclash/GeoSite.dat
-   }
-
-   [ -f "$geoip_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$geoip_path" /etc/openclash/GeoIP.dat
-   }
-
-   [ -f "$lgbm_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$lgbm_path" /etc/openclash/Model.bin
-   }
-
-   [ -f "$chnr_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$chnr_path" "$CHNROUTE_IPSET"
-   }
-
-   [ -f "$chnr6_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$chnr6_path" "$CHNROUTE_IPSET6"
-   }
-
-   [ -f "$asn_path" ] && [ "$small_flash_memory" = "1" ] && {
-      ln -s "$asn_path" /etc/openclash/ASN.mmdb
-   }
+   if [ "$small_flash_memory" = "1" ]; then
+      # A failed /tmp migration leaves the real flash file in place.
+      [ -f /etc/openclash/Country.mmdb ] && [ ! -L /etc/openclash/Country.mmdb ] || ln -sf "$ipdb_path" /etc/openclash/Country.mmdb
+      [ -f /etc/openclash/GeoSite.dat ] && [ ! -L /etc/openclash/GeoSite.dat ] || ln -sf "$geosite_path" /etc/openclash/GeoSite.dat
+      [ -f /etc/openclash/GeoIP.dat ] && [ ! -L /etc/openclash/GeoIP.dat ] || ln -sf "$geoip_path" /etc/openclash/GeoIP.dat
+      [ -f /etc/openclash/Model.bin ] && [ ! -L /etc/openclash/Model.bin ] || ln -sf "$lgbm_path" /etc/openclash/Model.bin
+      [ -f /etc/openclash/ASN.mmdb ] && [ ! -L /etc/openclash/ASN.mmdb ] || ln -sf "$asn_path" /etc/openclash/ASN.mmdb
+      [ -f "$chnr_path" ] && ln -sf "$chnr_path" "$CHNROUTE_IPSET"
+      [ -f "$chnr6_path" ] && ln -sf "$chnr6_path" "$CHNROUTE_IPSET6"
+   fi
 
    #Restore history cache
    if [ -f "$HISTORY_PATH" ]; then

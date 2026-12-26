@@ -5469,8 +5469,8 @@ msgstr "Los archivos del núcleo se extraen en /etc/openclash/core"
 msgid "Backup files restore settings from a previous backup"
 msgstr "Los archivos de copia de seguridad restauran la configuración anterior"
 
-msgid "OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected."
-msgstr "Los módulos de OpenClash se guardan tal cual. Los enlaces de Clash extraen dns/hosts a un módulo YAML con #!NAME; los módulos de Surge, Stash, Shadowrocket y Loon se convierten a [YAML]. #name y #ua permiten sobrescribir nombre y UA de descarga; el contenido no válido se rechaza."
+msgid "Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA."
+msgstr "Admite enlaces a archivos de configuración de Clash (extrae automáticamente la configuración de dns/hosts) y enlaces a módulos de Surge, Stash, Shadowrocket y Loon (conversión automática compatible). Opcionalmente, #name y #ua permiten especificar el nombre y el UA de descarga."
 
 msgid "Switch and enable"
 msgstr "Cambiar y activar"
@@ -5879,6 +5879,9 @@ msgstr "El núcleo de oixCloud no está instalado o es demasiado antiguo; instá
 
 msgid "Sign-in token is invalid or expired, please sign in again"
 msgstr "El token de inicio de sesión no es válido o ha caducado, vuelve a iniciar sesión"
+
+msgid "Login session expired, please log in again"
+msgstr "La sesión de inicio de sesión ha caducado, inicia sesión de nuevo"
 
 msgid "Needs The oixCloud Core, Please Install It First"
 msgstr "Se necesita el núcleo de oixCloud, instálalo primero"

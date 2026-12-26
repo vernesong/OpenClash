@@ -58,7 +58,7 @@ local sub_ua_list = fs.sub_ua_presets()
                                 <label for="sub-overwrite-url-input-file"><%:Dedicated Module%></label>
                                 <textarea id="sub-overwrite-url-input-file" placeholder="<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>" class="form-textarea" rows="4"></textarea>
                                 <div class="form-error oc-hidden" id="sub-overwrite-url-error-file"></div>
-                                <div class="form-help"><%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%></div>
+                                <div class="form-help"><%:Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA.%></div>
                             </div>
                         </div>
                     </div>
@@ -409,7 +409,7 @@ local sub_ua_list = fs.sub_ua_presets()
                                     <label for="sub-overwrite-url-input"><%:Dedicated Module%></label>
                                     <textarea id="sub-overwrite-url-input" placeholder="<%:One HTTP(S) link per line, e.g. https://example.com/mod#name=Name&ua=Clash%>" class="form-textarea" rows="4"></textarea>
                                     <div class="form-error oc-hidden" id="sub-overwrite-url-error"></div>
-                                    <div class="form-help"><%:OpenClash modules are saved as-is. Clash links extract dns/hosts into a #!NAME YAML module; Surge, Stash, Shadowrocket, and Loon modules convert to [YAML]. Optional #name and #ua overrides; invalid content is rejected.%></div>
+                                    <div class="form-help"><%:Supports Clash configuration file links (automatically extracts dns/hosts settings) and Surge, Stash, Shadowrocket, and Loon module links (automatically converted for compatibility). Optional #name and #ua overrides for the name and download UA.%></div>
                                 </div>
                             </div>
                         </div>
