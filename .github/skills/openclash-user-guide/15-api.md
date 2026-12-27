@@ -30,7 +30,7 @@
 | `/clients_set?action=proxy\|direct&scope=item\|all[&ip=..][&mac=..]` | 设置设备分流（`scope=item` 时 ip/mac 至少给一个） |
 | `/clients_meta?mac=..&name=..&icon=..` | 保存设备名称与图标（留空恢复自动识别） |
 | `/clients_dns_switch` | Fake-IP 下把 DNS 劫持切成防火墙转发（同步重建规则） |
-| `/website_check?domain=..` | 网站可达性检测（返回延迟 ms） |
+| `/website_check?domain=..` / `?domains=a,b,c` | 网站可达性检测（返回延迟 ms；`domains=` 按域名逐行流式返回） |
 
 ```bash
 curl -s http://127.0.0.1/cgi-bin/luci/admin/services/openclash/status
@@ -60,7 +60,7 @@ curl -s 'http://127.0.0.1/cgi-bin/luci/admin/services/openclash/clients_set?acti
 **`/last_version`**: `corelv` / `oplv`（`"loading..."` = 尚未获取）。
 **`/check_core`**: `{"core_status":"1"}` 存在 / `"0"` 不存在。
 **`/sub_info_get`**: `http_code`（非 `"200"` = 源不可达）、`surplus`（`"null"` = 不支持查询）、`day_left`（`0` = 过期、`"∞"` = 长期）、`percent`（<10% 即将用尽）。
-**`/website_check`**: `{"success":true|false,"response_time":<ms>,"error":"..."}`；`error="No response"` = 完全不通。
+**`/website_check`**: 每个域名返回一行 `{"domain":"...","success":true|false,"response_time":<ms>,"error":"..."}`；`domains=a,b,c` 按完成顺序逐行流式输出（最多 2 个域名并发探测，每域名同一时刻 1 个 curl，`/favicon.ico` 仅 HTTP 状态失败时回退根路径）；`error="timeout"` = 轮询超时，`error="No response"` = 完全不通。
 
 #### 15.1.2 操作
 
