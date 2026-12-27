@@ -53,7 +53,7 @@ unify_ps_cfgname() {
 # /proc/<pid>/stat field 22 is the process start time; kill -0 is the fallback for
 # environments without procfs.
 job_registry_prune() {
-   local entry file_pid entry_pid start current
+   local entry file_pid entry_pid start current rest
    [ -d "$JOB_REGISTRY_DIR" ] || return 0
    for entry in "$JOB_REGISTRY_DIR"/*; do
       [ -f "$entry" ] || { rm -rf "$entry"; continue; }
@@ -65,7 +65,7 @@ job_registry_prune() {
          rm -f "$entry"
          continue
       fi
-      read -r entry_pid start < "$entry" 2>/dev/null
+      read -r entry_pid start rest < "$entry" 2>/dev/null
       [ -z "$entry_pid" ] || [ "$entry_pid" = "$file_pid" ] || { rm -f "$entry"; continue; }
       [ -n "$start" ] && [ "$start" != "0" ] || continue
       current=$(awk '{print $22}' "/proc/$file_pid/stat" 2>/dev/null)
