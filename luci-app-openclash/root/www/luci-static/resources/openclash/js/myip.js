@@ -1965,6 +1965,7 @@
     }
 
     function refresh_myip(svgElement) {
+        if (!ApiCredentialManager.isValid()) return false;
         clearAllIntervals();
         if (!myipDisplaySnapshot) myipDisplaySnapshot = captureMyipDisplay();
         reset_display();

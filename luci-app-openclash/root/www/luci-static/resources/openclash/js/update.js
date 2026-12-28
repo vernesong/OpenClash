@@ -370,6 +370,19 @@
         });
     }
 
+    function applyInstalledVersions(st) {
+        document.getElementById('installed-plugin').textContent = (st.opcv && st.opcv != '0') ? st.opcv : '--';
+        document.getElementById('installed-core').textContent = (st.coremetacv && st.coremetacv != '0') ? st.coremetacv : '--';
+    }
+
+    function refreshInstalledVersions() {
+        if (!ApiCredentialManager.isValid()) return;
+        XHR.get('<%=url("admin", "services", "openclash", "update")%>', null, function(x, st) {
+            if (ApiCredentialManager.isAuthFailure(x, st)) return;
+            if (x && x.status == 200 && st) applyInstalledVersions(st);
+        });
+    }
+
     function fetchUpdateInfo(opts) {
         if (!ApiCredentialManager.isValid()) return;
         var silent = !!(opts && opts.silent);
@@ -401,8 +414,7 @@
                 if (st.smart_enable) smart_enable.value = st.smart_enable; else smart_enable.value = '0';
                 isOix = !!(st.oix_core);
                 pkgType = st.pkg_type || 'opkg';
-                document.getElementById('installed-plugin').textContent = (st.opcv && st.opcv != '0') ? st.opcv : '--';
-                document.getElementById('installed-core').textContent = (st.coremetacv && st.coremetacv != '0') ? st.coremetacv : '--';
+                applyInstalledVersions(st);
                 var cpuArchEl = document.getElementById('CPU_ARCH_VALUE');
                 if (cpuArchEl) {
                     cpuArchEl.textContent = (st.coremodel && st.coremodel != '') ? st.coremodel : '--';
@@ -1357,6 +1369,7 @@
             XHR.get('<%=url("admin", "services", "openclash", "remove_all_core")%>', null, function(x, data) {
                 ocSetBtnBusy(btn, false);
                 if (ApiCredentialManager.isAuthFailure(x, data)) return;
+                if (x && x.status == 200) refreshInstalledVersions();
                 showHint((x && x.status == 200) ? '<%:Remove succeeded!%>' : '<%:Remove failed!%>');
             });
         });
@@ -1474,6 +1487,7 @@
             // log itself, and the default note would replace it five seconds later
             onFinish: function() {
                 logStream = null;
+                refreshInstalledVersions();
                 if (lastIssue) return;
                 resetHint();
             },

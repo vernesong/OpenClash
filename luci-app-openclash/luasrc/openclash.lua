@@ -663,7 +663,7 @@ end
 
 --- A curl command for the core's controller.
 function core_api_command(timing, method, secret, host, port, path, body)
-	return string.format("curl -sL %s -H 'Content-Type: application/json' -H %s -X%s %s -d %s", timing,
+	return string.format("curl -fsL %s -H 'Content-Type: application/json' -H %s -X%s %s -d %s", timing,
 		UTIL.shellquote("Authorization: Bearer " .. tostring(secret or "")), method,
 		UTIL.shellquote("http://" .. tostring(host) .. ":" .. tostring(port) .. path), UTIL.shellquote(body))
 end

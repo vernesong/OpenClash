@@ -1340,18 +1340,6 @@ var ocLang = window.ocLang || '';
                 try {
                     parsedData = JSON.parse(cachedData);
 
-                    if (parsedData && parsedData.providers) {
-                        if (parsedData.providers.length > 0) {
-                            if (this.currentConfigFile === requestConfigFile) {
-                                this.displaySubscriptionInfo(parsedData);
-                            }
-                        } else {
-                            if (this.currentConfigFile === requestConfigFile) {
-                                this.showNoInfo();
-                            }
-                        }
-                    }
-
                     if (parsedData && parsedData.get_time && !force) {
                         var currentTime = Math.floor(Date.now() / 1000);
                         var cacheTime = parseInt(parsedData.get_time);
@@ -1368,9 +1356,22 @@ var ocLang = window.ocLang || '';
                 }
             }
 
+            var cachedHasData = !!(parsedData && parsedData.providers && parsedData.providers.length > 0);
             if (!ApiCredentialManager.isValid()) {
-                this.restoreLoadingSnapshot();
+                if (this.loadingSnapshot) {
+                    this.restoreLoadingSnapshot();
+                    return;
+                }
+                if (this.lastRenderedData && this.renderedConfigFile === requestConfigFile) return;
+                if (this.currentConfigFile === requestConfigFile) {
+                    if (cachedHasData) this.displaySubscriptionInfo(parsedData);
+                    else if (parsedData && parsedData.providers) this.showNoInfo();
+                }
                 return;
+            }
+            if (this.currentConfigFile === requestConfigFile) {
+                if (cachedHasData) this.displaySubscriptionInfo(parsedData);
+                else if (parsedData && parsedData.providers) this.showNoInfo();
             }
 
             if (shouldFetchNew) {
@@ -1742,8 +1743,17 @@ var ocLang = window.ocLang || '';
         },
 
         handleError: function(status, skipRetry) {
+            if (!ApiCredentialManager.isValid()) {
+                this.retryCount = 0;
+                this.restoreLoadingSnapshot();
+                return;
+            }
             if (skipRetry || this.retryCount >= this.maxRetries) {
                 this.retryCount = 0;
+                if (!skipRetry && this.lastRenderedData && this.renderedConfigFile === this.currentConfigFile) {
+                    this.displaySubscriptionInfo(this.lastRenderedData);
+                    return;
+                }
                 var fail_info = (status && status.providers) ? status : {providers: [], get_time: Math.floor(Date.now() / 1000)};
                 if (this.currentConfigFile) {
                     var errFilename = (this.currentConfigFile || '').split('/').pop();

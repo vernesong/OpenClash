@@ -256,20 +256,21 @@
         }
 
         if (!ApiCredentialManager.isValid()) {
-            if (saveInfo) {
-                displayProgressbar(inst, saveInfo);
-            } else if (inst.lastRenderedData) {
-                storeSubInfo(inst, inst.lastRenderedData);
+            if (inst.lastRenderedData) {
                 displayProgressbar(inst, inst.lastRenderedData);
+            } else if (saveInfo) {
+                displayProgressbar(inst, saveInfo);
             } else {
                 restoreLoadingState(inst);
             }
             return;
         }
 
+        var cachedHasProviders = !!(saveInfo && saveInfo.providers && saveInfo.providers.length > 0);
+        var renderedHasProviders = !!(inst.lastRenderedData && inst.lastRenderedData.providers && inst.lastRenderedData.providers.length > 0);
         var shouldFetchNew = true;
         if (!force && inst.retry <= 0) {
-            if (saveInfo) displayProgressbar(inst, saveInfo);
+            if (saveInfo && (cachedHasProviders || !renderedHasProviders)) displayProgressbar(inst, saveInfo);
             if (saveInfo && saveInfo.get_time) {
                 var timeDiff = Math.floor(Date.now() / 1000) - parseInt(saveInfo.get_time);
                 if (timeDiff <= 30 * 60) shouldFetchNew = false;
@@ -316,6 +317,10 @@
             if (hasData) {
                 storeSubInfo(inst, status);
                 displayProgressbar(inst, status);
+            } else if (!noSubUrl && renderedHasProviders) {
+                displayProgressbar(inst, inst.lastRenderedData);
+            } else if (!noSubUrl && cachedHasProviders) {
+                displayProgressbar(inst, saveInfo);
             } else {
                 var failInfo = (x && x.status == 200 && providers) ? status : { providers: [], get_time: Math.floor(Date.now() / 1000) };
                 storeSubInfo(inst, failInfo);

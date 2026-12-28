@@ -34,7 +34,6 @@ function index()
 	entry({"admin", "services", "openclash", "flush_dns_cache"}, call("action_flush_dns_cache"))
 	entry({"admin", "services", "openclash", "flush_smart_cache"}, call("action_flush_smart_cache"))
 	entry({"admin", "services", "openclash", "update_config"}, call("action_update_config"))
-	entry({"admin", "services", "openclash", "download_rule"}, call("action_download_rule"))
 	entry({"admin", "services", "openclash", "restore"}, call("action_restore_config"))
 	entry({"admin", "services", "openclash", "backup"}, call("action_backup"))
 	entry({"admin", "services", "openclash", "backup_ex_core"}, call("action_backup_ex_core"))
@@ -145,7 +144,21 @@ local uci = require("luci.model.uci").cursor()
 local datatype = require "luci.cbi.datatypes"
 local opkg
 local device_name = uci:get("system", "@system[0]", "hostname")
-local device_arh = SYS.exec("uname -m |tr -d '\n'")
+local device_arch_cache
+
+-- Backup filenames are the only consumer; resolve the architecture on demand instead of
+-- spawning uname on every controller load.
+local function device_arch()
+	if not device_arch_cache then
+		local uname = nixio and nixio.uname and nixio.uname()
+		local machine = uname and uname.machine
+		if not machine or machine == "" then
+			machine = SYS.exec("uname -m 2>/dev/null | tr -d '\\n'") or ""
+		end
+		device_arch_cache = machine
+	end
+	return device_arch_cache
+end
 
 if pcall(require, "luci.model.ipkg") then
 	opkg = require "luci.model.ipkg"
@@ -183,14 +196,17 @@ local function service_running()
 end
 
 local CONFIG_PATH_PREFIX = "/etc/openclash/config/"
-local CONFIG_PATH_PREFIX_LEN = #CONFIG_PATH_PREFIX + 1
 
 local function is_start()
 	return process_status("/etc/init.d/openclash")
 end
 
 local function cn_port()
-	return fs.uci_get_config("config", "cn_port") or "9090"
+	local port = fs.uci_get_config("config", "cn_port")
+	if not port or port == "" then
+		return "9090"
+	end
+	return port
 end
 
 local function mode()
@@ -198,7 +214,11 @@ local function mode()
 end
 
 local function daip()
-	return fs.lanip()
+	local ip = fs.lanip()
+	if not ip or ip == "" then
+		return nil
+	end
+	return ip
 end
 
 local function dase()
@@ -217,9 +237,9 @@ local function core_http_client()
 end
 
 -- the core answers in a millisecond, curl startup on weak routers costs far more
-local function core_api_get(path)
-	local ip = daip()
-	local port = cn_port()
+local function core_api_get(path, ip, port)
+	ip = ip or daip()
+	port = port or cn_port()
 	if not ip or not port then
 		return nil
 	end
@@ -237,22 +257,25 @@ local function core_api_get(path)
 	return out
 end
 
--- the core API write path
+-- the core API write path; returns "" on success and a non-empty error marker on failure
 local function core_api_post(path)
 	local ip = daip()
 	local port = cn_port()
 	if not ip or not port then
-		return ""
+		return "failed"
 	end
 	local url = string.format("http://%s:%s%s", ip, port, path)
 	local auth = UTIL.shellquote("Authorization: Bearer " .. (dase() or ""))
-	local out
+	local rc
 	if core_http_client() == "wget" then
-		out = SYS.exec("wget -q -T 3 -t 2 -O - --header=" .. auth .. " --header='Content-Type: application/json' --post-data='' " .. UTIL.shellquote(url) .. " 2>/dev/null")
+		rc = SYS.call("wget -q -T 3 -t 2 -O /dev/null --header=" .. auth .. " --header='Content-Type: application/json' --post-data='' " .. UTIL.shellquote(url) .. " >/dev/null 2>&1")
 	else
-		out = SYS.exec("curl -sL -m 3 --retry 2 -H 'Content-Type: application/json' -H " .. auth .. " -XPOST " .. UTIL.shellquote(url) .. " 2>/dev/null")
+		rc = SYS.call("curl -fsSL -m 3 --retry 2 -H 'Content-Type: application/json' -H " .. auth .. " -XPOST " .. UTIL.shellquote(url) .. " >/dev/null 2>&1")
 	end
-	return out or ""
+	if rc == 0 then
+		return ""
+	end
+	return "failed"
 end
 
 local function dashboard_forward_domain()
@@ -434,8 +457,6 @@ local function opcv()
 end
 
 local function oplv()
-	local oplv = ""
-
 	local cache = ov.fetch_version_history(release_branch(), false)
 	if cache and cache.plugin and cache.plugin[1] and cache.plugin[1].version then
 		return cache.plugin[1].version
@@ -566,19 +587,19 @@ end
 function action_restore_config()
 	uci:set("openclash", "config", "enable", "0")
 	uci:commit("openclash")
-	SYS.call("mkdir -p /etc/openclash/custom >/dev/null 2>&1")
-	SYS.call("mkdir -p /etc/openclash/overwrite >/dev/null 2>&1")
-	SYS.call("mkdir -p /etc/openclash/rule_provider >/dev/null 2>&1")
-	SYS.call("/etc/init.d/openclash stop >/dev/null 2>&1")
-	SYS.call("cp -f /usr/share/openclash/backup/openclash /etc/config/openclash >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/openclash_custom* /etc/openclash/custom/ >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/openclash_force_sniffing* /etc/openclash/custom/ >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/openclash_sniffing* /etc/openclash/custom/ >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/china_ip_route.ipset /etc/openclash/china_ip_route.ipset >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/china_ip6_route.ipset /etc/openclash/china_ip6_route.ipset >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/overwrite/default /etc/openclash/overwrite/default >/dev/null 2>&1 &")
-	SYS.call("cp -f /usr/share/openclash/backup/oc-cn-domain.mrs /etc/openclash/rule_provider/oc-cn-domain.mrs >/dev/null 2>&1 &")
-	SYS.call("rm -rf /etc/openclash/history/* >/dev/null 2>&1 &")
+	SYS.call([[
+mkdir -p /etc/openclash/custom /etc/openclash/overwrite /etc/openclash/rule_provider >/dev/null 2>&1
+/etc/init.d/openclash stop >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/openclash /etc/config/openclash >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/openclash_custom* /etc/openclash/custom/ >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/openclash_force_sniffing* /etc/openclash/custom/ >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/openclash_sniffing* /etc/openclash/custom/ >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/china_ip_route.ipset /etc/openclash/china_ip_route.ipset >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/china_ip6_route.ipset /etc/openclash/china_ip6_route.ipset >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/overwrite/default /etc/openclash/overwrite/default >/dev/null 2>&1
+cp -f /usr/share/openclash/backup/oc-cn-domain.mrs /etc/openclash/rule_provider/oc-cn-domain.mrs >/dev/null 2>&1
+rm -rf /etc/openclash/history/* >/dev/null 2>&1
+]])
 end
 
 function action_remove_all_core()
@@ -616,7 +637,7 @@ end
 
 local function config_name()
 	local e = {}
-	for _, name in ipairs(fs.listdir("/etc/openclash/config/")) do
+	for _, name in ipairs(fs.listdir("/etc/openclash/config/") or {}) do
 		if fs.stat("/etc/openclash/config/" .. name) then
 			e[#e + 1] = { name = name }
 		end
@@ -626,7 +647,7 @@ end
 
 local function config_path()
 	local p = fs.uci_get_config("config", "config_path")
-	return p and string.sub(p, CONFIG_PATH_PREFIX_LEN) or ""
+	return p and p:match("^" .. CONFIG_PATH_PREFIX .. "([^/]+)$") or ""
 end
 
 function action_switch_config()
@@ -663,54 +684,60 @@ function action_switch_config()
 	})
 end
 
-function set_subinfo_url()
-	local filename, url, info
-	filename = HTTP.formvalue("filename")
-	url = HTTP.formvalue("url")
-	if not filename then
-		info = "Oops: The config file name seems to be incorrect"
-	end
-	if url and url ~= "" and not string.find(url, "http") then
-		info = "Oops: The url link format seems to be incorrect"
-	end
-	if not info then
-		uci:foreach("openclash", "subscribe_info",
-			function(s)
-				if s.name == filename then
-					if not url or url == "" then
-						uci:delete("openclash", s[".name"])
-						uci:commit("openclash")
-						info = "Delete success"
-						return false
-					else
-						local url_list = {}
-						for line in string.gmatch(url, "[^\n]+") do
-							if line ~= "" then
-								table.insert(url_list, line)
-							end
-						end
-						uci:delete("openclash", s[".name"], "url")
-						uci:set_list("openclash", s[".name"], "url", url_list)
-						uci:commit("openclash")
-						info = "Success"
-						return false
-					end
-				end
+local function parse_subscription_url_lines(raw)
+	local lines = {}
+	for line in raw:gmatch("[^\n]+") do
+		line = line:match("^%s*(.-)%s*$")
+		if line ~= "" then
+			local scheme, rest = line:match("^(%a[%w+.-]*)://(%S+)$")
+			scheme = scheme and scheme:lower()
+			if not scheme or (scheme ~= "http" and scheme ~= "https") or not rest:match("^[^/?#]+") then
+				return nil
 			end
-		)
+			lines[#lines + 1] = line
+		end
+	end
+	return lines
+end
+
+function set_subinfo_url()
+	local filename = HTTP.formvalue("filename")
+	local raw_url = HTTP.formvalue("url")
+	local info
+	if not filename or filename == "" then
+		info = "Oops: The config file name seems to be incorrect"
+	else
+		local url = raw_url and raw_url:match("^%s*(.-)%s*$") or ""
+		local url_list
+		if url ~= "" then
+			url_list = parse_subscription_url_lines(url)
+			if not url_list then
+				info = "Oops: The url link format seems to be incorrect"
+			end
+		end
 		if not info then
-			if not url or url == "" then
-				info = "Delete success"
-			else
-				local url_list = {}
-				for line in string.gmatch(url, "[^\n]+") do
-					if line ~= "" then
-						url_list[#url_list + 1] = line
-					end
+			local section
+			uci:foreach("openclash", "subscribe_info", function(s)
+				if s.name == filename then
+					section = s[".name"]
+					return false
 				end
-				uci:section("openclash", "subscribe_info", nil, {name = filename, url = url_list})
-				uci:commit("openclash")
-				info = "Success"
+			end)
+			if url == "" then
+				if section then
+					uci:delete("openclash", section)
+					info = uci:commit("openclash") and "Delete success" or "Failed to save"
+				else
+					info = "Delete success"
+				end
+			else
+				if section then
+					uci:delete("openclash", section, "url")
+					uci:set_list("openclash", section, "url", url_list)
+				else
+					uci:section("openclash", "subscribe_info", nil, { name = filename, url = url_list })
+				end
+				info = uci:commit("openclash") and "Success" or "Failed to save"
 			end
 		end
 	end
@@ -720,6 +747,19 @@ function set_subinfo_url()
 	})
 end
 
+local function build_sub_header_args(sub_headers)
+	local header_args = ""
+	if sub_headers and sub_headers ~= "" then
+		for hdr in sub_headers:gmatch("[^\n]+") do
+			hdr = hdr:match("^%s*(.-)%s*$")
+			if hdr and hdr ~= "" then
+				header_args = header_args .. string.format(" -H '%s'", hdr:gsub("'", "'\\''"))
+			end
+		end
+	end
+	return header_args
+end
+
 function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 	local info, upload, download, total, day_expire, http_code
 	local used, expire, day_left, percent, surplus
@@ -727,15 +767,7 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 	if raw_info then
 		info = raw_info
 	else
-		local header_args = ""
-		if sub_headers and sub_headers ~= "" then
-			for hdr in sub_headers:gmatch("[^\n]+") do
-				hdr = hdr:match("^%s*(.-)%s*$")
-				if hdr and hdr ~= "" then
-					header_args = header_args .. string.format(" -H '%s'", hdr:gsub("'", "'\\''"))
-				end
-			end
-		end
+		local header_args = build_sub_header_args(sub_headers)
 
 		local candidates = { sub_ua }
 		if sub_ua == nil or sub_ua == "" or sub_ua == "auto" then
@@ -800,27 +832,30 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 					day_left = 0
 				end
 
-				if used and total and used <= total and total > 0 then
-					percent = string.format("%.1f",((total-used)/total)*100) or "100"
-					surplus = fs.filesize(total - used)
-				elseif used and total and used > total and total > 0 then
-					percent = "0"
-					surplus = "-"..fs.filesize(total - used)
-				elseif used and total and used < total and total == 0.0 then
-					percent = "0"
-					surplus = fs.filesize(total - used)
-				elseif used and total and used == total and total == 0.0 then
-					percent = "0"
-					surplus = "0.0 KB"
-				elseif used and total and used > total and total == 0.0 then
-					percent = "100"
-					surplus = fs.filesize(total - used)
-				elseif used == nil and total and total > 0.0 then
-					percent = 100
-					surplus = fs.filesize(total)
-				elseif used == nil and total and total == 0.0 then
-					percent = 100
-					surplus = "∞"
+				if used and total then
+					if total > 0 then
+						if used <= total then
+							percent = string.format("%.1f", ((total - used) / total) * 100) or "100"
+							surplus = fs.filesize(total - used)
+						else
+							percent = "0"
+							surplus = "-" .. fs.filesize(total - used)
+						end
+					elseif used > 0 then
+						percent = "100"
+						surplus = fs.filesize(total - used)
+					else
+						percent = "0"
+						surplus = "0.0 KB"
+					end
+				elseif used == nil and total then
+					if total > 0 then
+						percent = 100
+						surplus = fs.filesize(total)
+					else
+						percent = 100
+						surplus = "∞"
+					end
 				else
 					percent = 0
 					surplus = "null"
@@ -834,7 +869,7 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 				else
 					total_formatted = "null"
 				end
-				used_formatted = fs.filesize(used)
+				used_formatted = used and fs.filesize(used) or "null"
 
 				return {
 					http_code = http_code,
@@ -1001,8 +1036,8 @@ function get_sub_url(filename, config_file)
 				return json.parse(ruby_result)
 			end)
 
-			if success and parsed_providers and #parsed_providers > 0 then
-				return {type = "multiple", providers = parsed_providers}
+			if success and parsed_providers and type(parsed_providers) == "table" and #parsed_providers > 0 then
+				return with_config_ua({type = "multiple", providers = parsed_providers}, filename)
 			end
 		end
 	end
@@ -1012,6 +1047,7 @@ function get_sub_url(filename, config_file)
 	uci:foreach("openclash", "config_subscribe",
 		function(s)
 			if s.name == filename and s.address and string.find(s.address, "http") then
+				info_tb = {}
 				string.gsub(s.address, '[^\n]+', function(w) info_tb[#info_tb + 1] = w end)
 				if #info_tb == 1 then
 					local url, _, ua = parse_sub_url(info_tb[1])
@@ -1023,6 +1059,7 @@ function get_sub_url(filename, config_file)
 						providers[#providers + 1] = {name = name or filename, url = url, ua = ua}
 					end
 				end
+				return false
 			end
 		end
 	)
@@ -1038,6 +1075,8 @@ function get_sub_url(filename, config_file)
 	return nil
 end
 
+-- multiple providers are fetched by one forked curl each; when every fork or pipe creation
+-- fails the serial loop still fills providers_data
 function sub_info_get()
 	local sub_ua, sub_headers, filename, sub_info, url_result
 	local managed = false
@@ -1104,19 +1143,15 @@ function sub_info_get()
 					end
 				end
 			else
-				local header_args = ""
-				if sub_headers and sub_headers ~= "" then
-					for hdr in sub_headers:gmatch("[^\n]+") do
-						hdr = hdr:match("^%s*(.-)%s*$")
-						if hdr and hdr ~= "" then
-							header_args = header_args .. string.format(" -H '%s'", hdr:gsub("'", "'\\''"))
-						end
-					end
-				end
+				local header_args = build_sub_header_args(sub_headers)
 
 				local function fork_provider_curl(url, ua)
 					local fdi, fdo = nixio.pipe()
-					if not fdi or not fdo then return nil end
+					if not fdi or not fdo then
+						if fdi then pcall(fdi.close, fdi) end
+						if fdo then pcall(fdo.close, fdo) end
+						return nil
+					end
 					local quoted_url = UTIL.shellquote(url)
 					local candidates = { ua }
 					if ua == nil or ua == "" or ua == "auto" then
@@ -1144,6 +1179,7 @@ echo "$OUT"
 						fdi:close()
 						fdo:close()
 						nixio.exec("/bin/sh", "-c", cmd)
+						os.exit(127)
 					else
 						if fdi then fdi:close() end
 						if fdo then fdo:close() end
@@ -1191,7 +1227,8 @@ echo "$OUT"
 					for _, job in ipairs(jobs) do
 						if not job.done then
 							pcall(job.fdi.close, job.fdi)
-							nixio.kill(job.pid, 9)
+							pcall(nixio.kill, job.pid, 9)
+							pcall(nixio.waitpid, job.pid)
 						end
 					end
 					for _, job in ipairs(jobs) do
@@ -1205,8 +1242,7 @@ echo "$OUT"
 						end
 					end
 				end
-				-- Fallback: if all forks failed, try serial
-				if #providers_data == 0 then
+				if #jobs == 0 then
 					for i, provider in ipairs(providers) do
 						local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers)
 						if info then
@@ -1234,18 +1270,43 @@ echo "$OUT"
 	})
 end
 
-function action_rule_mode(internal)
+local RULE_MODES = { rule = true, global = true, direct = true }
+local LOG_LEVELS = { info = true, warning = true, error = true, debug = true, silent = true }
+local RUN_MODE_SUFFIXES = { [""] = true, ["-tun"] = true, ["-mix"] = true }
+
+local function core_configs(running, ip, port)
+	if running == nil then
+		running = is_running()
+	end
+	if not running then
+		return nil
+	end
+	ip = ip or daip()
+	port = port or cn_port()
+	if not ip or not port then
+		return nil
+	end
+	local raw = core_api_get("/configs", ip, port)
+	if not raw then
+		return nil
+	end
+	local ok, info = pcall(json.parse, raw)
+	if ok and type(info) == "table" then
+		return info
+	end
+	return nil
+end
+
+function action_rule_mode(internal, status_data, running)
 	local mode
-	if is_running() then
-		local daip_val = daip()
-		local cn_port_val = cn_port()
-		if daip_val and cn_port_val then
-			local configs_raw = core_api_get("/configs")
-			local info = configs_raw and json.parse(configs_raw) or nil
-			if info and info["mode"] then
-				mode = info["mode"]
-			end
-		end
+	local info
+	if status_data then
+		info = core_configs(running, status_data.daip, status_data.cn_port)
+	else
+		info = core_configs()
+	end
+	if info and info["mode"] then
+		mode = info["mode"]
 	end
 	mode = mode or fs.uci_get_config("config", "proxy_mode") or "rule"
 	if internal then return { mode = mode } end
@@ -1254,38 +1315,41 @@ function action_rule_mode(internal)
 end
 
 function action_switch_rule_mode()
-	local mode, info
-	local daip = daip()
-	local dase = dase() or ""
-	local cn_port = cn_port()
-	mode = HTTP.formvalue("rule_mode")
-
-	if not mode then
-		HTTP.status(500, "Missing parameters")
+	local mode = HTTP.formvalue("rule_mode")
+	if not mode or not RULE_MODES[mode] then
+		HTTP.status(400, "Invalid rule mode")
 		return
 	end
 
 	if is_running() then
-		if not daip or not cn_port then HTTP.status(500, "Switch Failed") return end
-		info = SYS.exec(fs.core_api_command("-m 3 --retry 2", "PATCH", dase, daip, cn_port, "/configs", string.format('{"mode": "%s"}', mode)))
-		if info ~= "" then
+		local ip, port = daip(), cn_port()
+		if not ip or not port then
 			HTTP.status(500, "Switch Failed")
+			return
 		end
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			info = info;
-		})
+		local rc = SYS.call(fs.core_api_command("-m 3 --retry 2", "PATCH", dase() or "", ip, port, "/configs", json.stringify({ mode = mode })) .. " >/dev/null 2>&1")
+		if rc ~= 0 then
+			HTTP.status(500, "Switch Failed")
+			return
+		end
 	end
+
 	uci:set("openclash", "config", "proxy_mode", mode)
 	uci:set("openclash", "@overwrite[0]", "proxy_mode", mode)
-	uci:commit("openclash")
+	if not uci:commit("openclash") then
+		HTTP.status(500, "Switch Failed")
+		return
+	end
+	HTTP.prepare_content("application/json")
+	HTTP.write_json({ info = "" })
 end
 
 function action_get_run_mode()
-	if mode() then
+	local current = mode()
+	if current then
 		HTTP.prepare_content("application/json")
 		HTTP.write_json({
-			mode = mode();
+			mode = current;
 		})
 	else
 		HTTP.status(500, "Get Failed")
@@ -1294,37 +1358,38 @@ function action_get_run_mode()
 end
 
 function action_switch_run_mode()
-	local mode, operation_mode
-	mode = HTTP.formvalue("run_mode")
-	operation_mode = fs.uci_get_config("config", "operation_mode")
-	if operation_mode == "redir-host" then
-		uci:set("openclash", "config", "en_mode", "redir-host"..mode)
-		uci:set("openclash", "@overwrite[0]", "en_mode", "redir-host"..mode)
-	elseif operation_mode == "fake-ip" then
-		uci:set("openclash", "config", "en_mode", "fake-ip"..mode)
-		uci:set("openclash", "@overwrite[0]", "en_mode", "fake-ip"..mode)
+	local mode = HTTP.formvalue("run_mode")
+	if mode == nil or not RUN_MODE_SUFFIXES[mode] then
+		HTTP.status(400, "Invalid run mode")
+		return
 	end
-	uci:commit("openclash")
+	local operation_mode = fs.uci_get_config("config", "operation_mode")
+	if operation_mode ~= "redir-host" and operation_mode ~= "fake-ip" then
+		HTTP.status(500, "Switch Failed")
+		return
+	end
+	local en_mode = operation_mode .. mode
+	uci:set("openclash", "config", "en_mode", en_mode)
+	uci:set("openclash", "@overwrite[0]", "en_mode", en_mode)
+	if not uci:commit("openclash") then
+		HTTP.status(500, "Switch Failed")
+		return
+	end
 	if is_running() then
 		SYS.exec("/etc/init.d/openclash restart >/dev/null 2>&1")
 	end
 end
 
 function action_log_level()
-	local level, info
-	if is_running() then
-		local daip = daip()
-		local cn_port = cn_port()
-		if not daip or not cn_port then return end
-		local configs_raw = core_api_get("/configs")
-		info = configs_raw and json.parse(configs_raw) or nil
-		if info then
-			level = info["log-level"]
-		else
-			level = fs.uci_get_config("config", "log_level") or "info"
-		end
+	local level
+	local info = core_configs()
+	if info and info["log-level"] and info["log-level"] ~= "" then
+		level = info["log-level"]
 	else
-		level = fs.uci_get_config("config", "log_level") or "info"
+		level = fs.uci_get_config("config", "log_level")
+	end
+	if not level or level == "" then
+		level = "info"
 	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
@@ -1333,24 +1398,27 @@ function action_log_level()
 end
 
 function action_switch_log()
-	local level, info
-	if is_running() then
-		local daip = daip()
-		local dase = dase() or ""
-		local cn_port = cn_port()
-		level = HTTP.formvalue("log_level")
-		if not daip or not cn_port or not level then HTTP.status(500, "Switch Failed") return end
-		info = SYS.exec(fs.core_api_command("-m 3 --retry 2", "PATCH", dase, daip, cn_port, "/configs", string.format('{"log-level": "%s"}', level)))
-		if info ~= "" then
-			HTTP.status(500, "Switch Failed")
-		end
-	else
+	local level = HTTP.formvalue("log_level")
+	if not level or not LOG_LEVELS[level] then
+		HTTP.status(400, "Invalid log level")
+		return
+	end
+	if not is_running() then
 		HTTP.status(500, "Switch Failed")
+		return
+	end
+	local ip, port = daip(), cn_port()
+	if not ip or not port then
+		HTTP.status(500, "Switch Failed")
+		return
+	end
+	local rc = SYS.call(fs.core_api_command("-m 3 --retry 2", "PATCH", dase() or "", ip, port, "/configs", json.stringify({ ["log-level"] = level })) .. " >/dev/null 2>&1")
+	if rc ~= 0 then
+		HTTP.status(500, "Switch Failed")
+		return
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json({
-		info = info;
-	})
+	HTTP.write_json({ info = "" })
 end
 
 local function proc_cpu_count()
@@ -1437,6 +1505,7 @@ function action_toolbar_show_sys()
 	})
 end
 
+-- the connection totals are cumulative, the page turns two samples into the current rate
 function action_toolbar_show()
 	local pid = proc_find_core_pid()
 	local connection, up_total, down_total = "0", "0", "0"
@@ -1445,20 +1514,24 @@ function action_toolbar_show()
 	local load_avg = "0"
 	local cpu_count = proc_cpu_count()
 	if pid and pid ~= "" then
-		local daip = daip()
-		local cn_port = cn_port()
-		if not daip or not cn_port then return end
-
-		-- the totals are cumulative, the page turns two samples into the current rate
-		local connections_raw = core_api_get("/connections")
-		local connections = connections_raw and json.parse(connections_raw) or nil
-		if type(connections) == "table" and type(connections.uploadTotal) == "number"
-			and type(connections.downloadTotal) == "number" and connections.uploadTotal >= 0
-			and connections.downloadTotal >= 0 then
-			connection = type(connections.connections) == "table" and #connections.connections or 0
-			sample_valid = true
-			up_total = connections.uploadTotal
-			down_total = connections.downloadTotal
+		local ip, port = daip(), cn_port()
+		if ip and port then
+			local connections_raw = core_api_get("/connections", ip, port)
+			local connections
+			if connections_raw then
+				local ok, parsed = pcall(json.parse, connections_raw)
+				if ok then
+					connections = parsed
+				end
+			end
+			if type(connections) == "table" and type(connections.uploadTotal) == "number"
+				and type(connections.downloadTotal) == "number" and connections.uploadTotal >= 0
+				and connections.downloadTotal >= 0 then
+				connection = type(connections.connections) == "table" and #connections.connections or 0
+				sample_valid = true
+				up_total = connections.uploadTotal
+				down_total = connections.downloadTotal
+			end
 		end
 
 		mem = tonumber((fs.readfile("/proc/" .. pid .. "/status") or ""):match("VmRSS:%s+(%d+)")) or 0
@@ -1548,7 +1621,10 @@ function action_default_dashboard()
 		return
 	end
 	uci:set("openclash", "config", "default_dashboard", string.lower(default_dashboard))
-	uci:commit("openclash")
+	if not uci:commit("openclash") then
+		HTTP.status(500, "Set Failed")
+		return
+	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
 		default_dashboard = default_dashboard;
@@ -1731,15 +1807,16 @@ function action_translate_lmo()
 end
 
 function action_status()
+	local running = is_running()
 	local status_data = action_conn_status(true)
-	local rule_data = action_rule_mode(true)
+	local rule_data = action_rule_mode(true, status_data, running)
 	local oc_data = action_oc_settings(true)
 	local proxy_data = action_proxy_info(true)
 
 	local result = {
 		-- status fields
 		clash = status_data.clash,
-		running = is_running(),
+		running = running,
 		daip = status_data.daip,
 		dase = status_data.dase,
 		db_foward_port = status_data.db_foward_port,
@@ -1811,12 +1888,20 @@ local function stream_reader_lines(reader, emit)
 	while true do
 		local chunk = reader()
 		if not chunk then break end
-		buf = buf .. chunk
+		if buf == "" then
+			buf = chunk
+		else
+			buf = buf .. chunk
+		end
+		local start = 1
 		while true do
-			local nl = buf:find("\n")
+			local nl = buf:find("\n", start, true)
 			if not nl then break end
-			emit(buf:sub(1, nl - 1))
-			buf = buf:sub(nl + 1)
+			emit(buf:sub(start, nl - 1))
+			start = nl + 1
+		end
+		if start > 1 then
+			buf = buf:sub(start)
 		end
 	end
 	if buf ~= "" then emit(buf) end
@@ -1836,10 +1921,10 @@ function try_read(fd, maxlen)
 	return nil
 end
 
--- process_status answers whether any process command line matches name, which is a
--- grep pattern (service_running passes the init script path).
+-- process_status reports whether any running process command line contains the
+-- literal name; callers pass an executable or script path, not a grep pattern.
 function process_status(name)
-	local cmd = string.format("%s |grep %s |grep -v grep", fs.ps_cmd(), UTIL.shellquote(name))
+	local cmd = string.format("%s |grep -F %s |grep -v grep", fs.ps_cmd(), UTIL.shellquote(name))
 	local result = SYS.exec(cmd)
 	return result ~= nil and result ~= "" and not result:match("^%s*$")
 end
@@ -2203,9 +2288,17 @@ function action_update()
 end
 
 function action_save_github_address_mod()
-	local value = HTTP.formvalue("value") or ""
+	local value = (HTTP.formvalue("value") or ""):match("^%s*(.-)%s*$")
+	if value ~= "0" and not value:match("^https?://%S+$") then
+		HTTP.status(400, "Invalid parameters")
+		return
+	end
 	uci:set("openclash", "config", "github_address_mod", value)
-	uci:commit("openclash")
+	local committed = uci:commit("openclash")
+	if not committed then
+		HTTP.status(500, "Failed to save")
+		return
+	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
 		success = true;
@@ -2238,9 +2331,10 @@ function action_save_custom_addr()
 		if not seen[addr] then
 			list[#list + 1] = addr
 			uci:set_list("openclash", "config", "github_addr_custom", list)
-			uci:commit("openclash")
+			success = uci:commit("openclash") and true or false
+		else
+			success = true
 		end
-		success = true
 	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
@@ -2283,13 +2377,6 @@ end
 
 function action_reload_firewall()
 	return SYS.call("/etc/init.d/openclash reload 'manual' >/dev/null 2>&1 &")
-end
-
-function action_download_rule()
-	HTTP.prepare_content("application/json")
-	HTTP.write_json({
-		rule_download_status = download_rule();
-	})
 end
 
 -- Incremental tail of the runtime log. The page sends the byte offset it already holds
@@ -2484,98 +2571,105 @@ function action_gen_debug_logs()
 	reader.kill()
 end
 
+-- luci.http.write yields the dispatcher coroutine; wrapping the pump in pcall
+-- aborts before the first body chunk with yield-across-C-call-boundary.
 function action_get_debug_logs()
 	local logfile = "/tmp/openclash_debug.log"
 	if not fs.access(logfile) then
 		return
 	end
-	HTTP.prepare_content("text/plain; charset=utf-8")
 	local reader = ltn12_popen("exec cat '" .. logfile .. "'")
+	if not reader then
+		HTTP.status(500, "Command failed")
+		return
+	end
+	HTTP.prepare_content("text/plain; charset=utf-8")
 	luci.ltn12.pump.all(reader, HTTP.write)
 	reader.kill()
+end
+
+local function open_stream(command)
+	local reader = ltn12_popen(command)
+	if not reader then
+		HTTP.status(500, "Command failed")
+	end
+	return reader
+end
+
+-- same yield constraint as action_get_debug_logs: never pcall around HTTP.write
+local function pump_stream(reader, writer)
+	if not reader then return false end
+	luci.ltn12.pump.all(reader, writer or HTTP.write)
+	reader.kill()
+	return true
+end
+
+-- Writes beside the destination and renames, so readers never see a partial file.
+local function write_text_atomic(path, content, mode)
+	local pid = (nixio.getpid and nixio.getpid()) or 0
+	local tmp = string.format("%s.tmp.%s", path, tostring(pid))
+	local file, err = io.open(tmp, "wb")
+	if not file then
+		return false, err
+	end
+	local ok, werr = file:write(content)
+	file:close()
+	if not ok then
+		os.remove(tmp)
+		return false, werr
+	end
+	if mode then
+		SYS.call("chmod " .. mode .. " " .. UTIL.shellquote(tmp))
+	end
+	if not os.rename(tmp, path) then
+		os.remove(tmp)
+		return false, "rename failed"
+	end
+	return true
+end
+
+local function send_backup_archive(name, command)
+	local reader = open_stream(command)
+	if not reader then return end
+	HTTP.header(
+		'Content-Disposition', 'attachment; filename="%s-%s-%s-%s.tar.gz"' %{
+			name, device_name or "", device_arch(), os.date("%Y-%m-%d-%H-%M-%S")
+		})
+	HTTP.prepare_content("application/x-targz")
+	pump_stream(reader)
 end
 
 function action_backup()
-	local reader = ltn12_popen(fs.backup_command("."))
-
-	HTTP.header(
-		'Content-Disposition', 'attachment; filename="Backup-OpenClash-%s-%s-%s.tar.gz"' %{
-			device_name, device_arh, os.date("%Y-%m-%d-%H-%M-%S")
-		})
-
-	HTTP.prepare_content("application/x-targz")
-	luci.ltn12.pump.all(reader, HTTP.write)
-	reader.kill()
+	send_backup_archive("Backup-OpenClash", fs.backup_command("."))
 end
 
 function action_backup_ex_core()
-	local reader = ltn12_popen(fs.backup_command(".", "core"))
-
-	HTTP.header(
-		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Exclude-Cores-%s-%s-%s.tar.gz"' %{
-			device_name, device_arh, os.date("%Y-%m-%d-%H-%M-%S")
-		})
-
-	HTTP.prepare_content("application/x-targz")
-	luci.ltn12.pump.all(reader, HTTP.write)
-	reader.kill()
+	send_backup_archive("Backup-OpenClash-Exclude-Cores", fs.backup_command(".", "core"))
 end
 
 function action_backup_only_config()
-	local reader = ltn12_popen("exec tar -C '/etc/openclash' -cz './config' 2>/dev/null")
-
-	HTTP.header(
-		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Config-%s-%s-%s.tar.gz"' %{
-			device_name, device_arh, os.date("%Y-%m-%d-%H-%M-%S")
-		})
-
-	HTTP.prepare_content("application/x-targz")
-	luci.ltn12.pump.all(reader, HTTP.write)
-	reader.kill()
+	send_backup_archive("Backup-OpenClash-Config", "exec tar -C '/etc/openclash' -cz './config' 2>/dev/null")
 end
 
 function action_backup_only_core()
-	local reader = ltn12_popen("exec tar -C '/etc/openclash' -cz './core' 2>/dev/null")
-
-	HTTP.header(
-		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Cores-%s-%s-%s.tar.gz"' %{
-			device_name, device_arh, os.date("%Y-%m-%d-%H-%M-%S")
-		})
-
-	HTTP.prepare_content("application/x-targz")
-	luci.ltn12.pump.all(reader, HTTP.write)
-	reader.kill()
+	send_backup_archive("Backup-OpenClash-Cores", "exec tar -C '/etc/openclash' -cz './core' 2>/dev/null")
 end
 
 function action_backup_only_rule()
-	local reader = ltn12_popen("exec tar -C '/etc/openclash' -cz './rule_provider' 2>/dev/null")
-
-	HTTP.header(
-		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Only-Rule-Provider-%s-%s-%s.tar.gz"' %{
-			device_name, device_arh, os.date("%Y-%m-%d-%H-%M-%S")
-		})
-
-	HTTP.prepare_content("application/x-targz")
-	luci.ltn12.pump.all(reader, HTTP.write)
-	reader.kill()
+	send_backup_archive("Backup-OpenClash-Only-Rule-Provider", "exec tar -C '/etc/openclash' -cz './rule_provider' 2>/dev/null")
 end
 
 function action_backup_only_proxy()
-	local reader = ltn12_popen(fs.backup_command("./proxy_provider"))
-
-	HTTP.header(
-		'Content-Disposition', 'attachment; filename="Backup-OpenClash-Proxy-Provider-%s-%s-%s.tar.gz"' %{
-			device_name, device_arh, os.date("%Y-%m-%d-%H-%M-%S")
-		})
-
-	HTTP.prepare_content("application/x-targz")
-	luci.ltn12.pump.all(reader, HTTP.write)
-	reader.kill()
+	send_backup_archive("Backup-OpenClash-Proxy-Provider", fs.backup_command("./proxy_provider"))
 end
 
 function ltn12_popen(command)
 	local fdi, fdo = nixio.pipe()
-	if not fdi or not fdo then return nil end
+	if not fdi or not fdo then
+		if fdi then pcall(fdi.close, fdi) end
+		if fdo then pcall(fdo.close, fdo) end
+		return nil
+	end
 
 	local pid = nixio.fork()
 
@@ -2790,13 +2884,16 @@ function all_proxies_stream_test()
 end
 
 function action_announcement()
-	if not fs.access("/tmp/openclash_announcement") or fs.readfile("/tmp/openclash_announcement") == "" or fs.mtime("/tmp/openclash_announcement") < (os.time() - 86400) then
-		local HTTP_CODE = SYS.exec("curl -SsL -m 5 -w '%{http_code}' -o /tmp/openclash_announcement https://raw.githubusercontent.com/vernesong/OpenClash/dev/announcement 2>/dev/null")
-		if HTTP_CODE ~= "200" then
-			fs.unlink("/tmp/openclash_announcement")
+	local cache_path = "/tmp/openclash_announcement"
+	if not fs.access(cache_path) or fs.readfile(cache_path) == "" or fs.mtime(cache_path) < (os.time() - 86400) then
+		local pid = (nixio.getpid and nixio.getpid()) or 0
+		local tmp = string.format("%s.tmp.%s", cache_path, tostring(pid))
+		local HTTP_CODE = SYS.exec("curl -SsL -m 5 -w '%{http_code}' -o " .. UTIL.shellquote(tmp) .. " https://raw.githubusercontent.com/vernesong/OpenClash/dev/announcement 2>/dev/null")
+		if HTTP_CODE ~= "200" or not os.rename(tmp, cache_path) then
+			os.remove(tmp)
 		end
 	end
-	local info = SYS.exec("cat /tmp/openclash_announcement 2>/dev/null") or ""
+	local info = fs.readfile(cache_path) or ""
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({
 		content = info;
@@ -2816,15 +2913,15 @@ function action_myip_check()
 				if data and data ~= "" then
 					-- json.parse tolerates GBK bytes in string values (JSON structure is ASCII)
 					local ok, parsed = pcall(json.parse, data)
-					if ok and parsed and parsed.ip then
+					if ok and type(parsed) == "table" and type(parsed.ip) == "string" and parsed.ip ~= "" then
 						local geo_parts = {}
-						if parsed.pro and parsed.pro ~= "" then
+						if type(parsed.pro) == "string" and parsed.pro ~= "" then
 							table.insert(geo_parts, parsed.pro)
 						end
-						if parsed.city and parsed.city ~= "" then
+						if type(parsed.city) == "string" and parsed.city ~= "" then
 							table.insert(geo_parts, parsed.city)
 						end
-						if parsed.addr and parsed.addr ~= "" then
+						if type(parsed.addr) == "string" and parsed.addr ~= "" then
 							local isp = string.match(parsed.addr, "%s(%S+)$")
 							if isp then
 								table.insert(geo_parts, isp)
@@ -2868,12 +2965,12 @@ function action_myip_check()
 			parser = function(data)
 				if data and data ~= "" then
 					local ok, ipsb_json = pcall(json.parse, data)
-					if ok and ipsb_json and ipsb_json.ip then
+					if ok and type(ipsb_json) == "table" and type(ipsb_json.ip) == "string" and ipsb_json.ip ~= "" then
 						local geo_parts = {}
-						if ipsb_json.country and ipsb_json.country ~= "" then
+						if type(ipsb_json.country) == "string" and ipsb_json.country ~= "" then
 							table.insert(geo_parts, ipsb_json.country)
 						end
-						if ipsb_json.isp and ipsb_json.isp ~= "" then
+						if type(ipsb_json.isp) == "string" and ipsb_json.isp ~= "" then
 							table.insert(geo_parts, ipsb_json.isp)
 						end
 
@@ -2892,7 +2989,7 @@ function action_myip_check()
 			parser = function(data)
 				if data and data ~= "" then
 					local ok, ipify_json = pcall(json.parse, data)
-					if ok and ipify_json and ipify_json.ip then
+					if ok and type(ipify_json) == "table" and type(ipify_json.ip) == "string" and ipify_json.ip ~= "" then
 						return {
 							ip = ipify_json.ip,
 							geo = ""
@@ -2907,30 +3004,31 @@ function action_myip_check()
 	local function create_concurrent_query(service)
 		local fdi, fdo = nixio.pipe()
 		if not fdi or not fdo then
+			if fdi then pcall(fdi.close, fdi) end
+			if fdo then pcall(fdo.close, fdo) end
 			return nil
 		end
 
 		local cmd = string.format(
-			'curl -SsL -m 10 -A "%s" "%s" 2>/dev/null',
-			fs.user_agent, service.url
+			'curl -SsL -m 10 -A %s %s 2>/dev/null',
+			UTIL.shellquote(fs.user_agent), UTIL.shellquote(service.url)
 		)
 
 		local pid = nixio.fork()
 
 		if pid > 0 then
 			fdo:close()
+			local closed = false
 			return {
 				pid = pid,
-				service_name = service.name,
 				fdi = fdi,
-				closed = false,
 				reader = function()
 					return try_read(fdi, 4096)
 				end,
 				close = function()
-					if fdi and not fdi.closed then
+					if not closed then
+						closed = true
 						pcall(fdi.close, fdi)
-						fdi.closed = true
 					end
 				end
 			}
@@ -2938,33 +3036,83 @@ function action_myip_check()
 			nixio.dup(fdo, nixio.stdout)
 			fdi:close()
 			fdo:close()
-
 			nixio.exec("/bin/sh", "-c", cmd)
+			os.exit(127)
 		else
-			if fdi then fdi:close() end
-			if fdo then fdo:close() end
+			pcall(fdi.close, fdi)
+			pcall(fdo.close, fdo)
 			return nil
 		end
 	end
 
 	local queries = {}
 	local pending_services = {}
+	local pending_errors = {}
+	local completed = {}
 	local MAX_CONCURRENT = 3
+
+	local function report_failed(name)
+		pending_errors[#pending_errors + 1] = name
+	end
+
+	local function flush_failed()
+		for _, name in ipairs(pending_errors) do
+			result[name] = { ip = "", geo = "", error = "timeout" }
+			stream_line(json.stringify({ service = name, error = "timeout" }))
+		end
+		pending_errors = {}
+	end
+
+	local function launch_service(service, target)
+		local query = create_concurrent_query(service)
+		if not query then
+			report_failed(service.name)
+			return false
+		end
+		target[service.name] = {
+			query = query,
+			parser = service.parser,
+			data = ""
+		}
+		return true
+	end
+
+	local function launch_pending(target)
+		while #pending_services > 0 do
+			local next_s = table.remove(pending_services, 1)
+			if launch_service(next_s, target) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function finish_query(name, info)
+		pcall(info.query.close)
+		pcall(nixio.waitpid, info.query.pid, "nohang")
+		completed[name] = true
+		local ok_p, parsed_result = pcall(info.parser, info.data)
+		if ok_p and type(parsed_result) == "table" then
+			result[name] = parsed_result
+			local ok_j, jdata = pcall(json.stringify, {
+				service = name,
+				ip = parsed_result.ip,
+				geo = parsed_result.geo,
+				raw = parsed_result.raw
+			})
+			if ok_j and jdata then stream_line(jdata) end
+		end
+	end
 
 	for _, service in ipairs(services) do
 		table.insert(pending_services, service)
 	end
 
-	for _ = 1, MAX_CONCURRENT do
-		if #pending_services == 0 then break end
+	local launched = 0
+	while launched < MAX_CONCURRENT and #pending_services > 0 do
 		local s = table.remove(pending_services, 1)
-		local query = create_concurrent_query(s)
-		if query then
-			queries[s.name] = {
-				query = query,
-				parser = s.parser,
-				data = ""
-			}
+		if launch_service(s, queries) then
+			launched = launched + 1
 		end
 	end
 
@@ -2975,11 +3123,11 @@ function action_myip_check()
 		})
 		return
 	end
+	flush_failed()
 
 	local max_iterations = 150
 	local iteration = 0
 	local delay = 50000000
-	local completed = {}
 
 	while iteration < max_iterations do
 		iteration = iteration + 1
@@ -2989,70 +3137,24 @@ function action_myip_check()
 			if not completed[name] then
 				local ok_w, wpid = pcall(nixio.waitpid, info.query.pid, "nohang")
 				local ok_r, buffer = pcall(info.query.reader)
-
 				if ok_r and buffer then
 					info.data = info.data .. buffer
 				end
 
-				if ok_w and wpid then
-					pcall(info.query.close)
-					completed[name] = true
-
-					local parsed_result = info.parser(info.data)
-					if parsed_result then
-						result[name] = parsed_result
-						local ok_j, jdata = pcall(json.stringify, {
-							service = name,
-							ip = parsed_result.ip,
-							geo = parsed_result.geo,
-							raw = parsed_result.raw
-						})
-						if ok_j and jdata then stream_line(jdata) end
+				local finished = ok_w and wpid
+				if not finished then
+					local ok_k, alive = pcall(nixio.kill, info.query.pid, 0)
+					finished = not (ok_k and alive)
+				end
+				if finished then
+					while true do
+						local ok_b, b = pcall(info.query.reader)
+						if not ok_b or not b then break end
+						info.data = info.data .. b
 					end
-
-					while #pending_services > 0 do
-						local next_s = table.remove(pending_services, 1)
-						local next_q = create_concurrent_query(next_s)
-						if next_q then
-							new_queries[next_s.name] = {
-								query = next_q,
-								parser = next_s.parser,
-								data = ""
-							}
-							break
-						end
-					end
-				else
-					local ok_k, still_running = pcall(nixio.kill, info.query.pid, 0)
-					if not (ok_k and still_running) then
-						pcall(info.query.close)
-						completed[name] = true
-
-						local parsed_result = info.parser(info.data)
-						if parsed_result then
-							result[name] = parsed_result
-							local ok_j, jdata = pcall(json.stringify, {
-								service = name,
-								ip = parsed_result.ip,
-								geo = parsed_result.geo,
-								raw = parsed_result.raw
-							})
-							if ok_j and jdata then stream_line(jdata) end
-						end
-
-						while #pending_services > 0 do
-							local next_s = table.remove(pending_services, 1)
-							local next_q = create_concurrent_query(next_s)
-							if next_q then
-								new_queries[next_s.name] = {
-									query = next_q,
-									parser = next_s.parser,
-									data = ""
-								}
-								break
-							end
-						end
-					end
+					finish_query(name, info)
+					launch_pending(new_queries)
+					flush_failed()
 				end
 			end
 		end
@@ -3098,6 +3200,12 @@ function action_myip_check()
 			pcall(info.query.close)
 		end
 	end
+	for _, service in ipairs(pending_services) do
+		if not completed[service.name] then
+			result[service.name] = { ip = "", geo = "", error = "timeout" }
+			stream_line(json.stringify({ service = service.name, error = "timeout" }))
+		end
+	end
 
 	if result.ipify and result.ipify.ip and result.ipify.ip ~= "" then
 		local geo_cmd = string.format(
@@ -3108,12 +3216,12 @@ function action_myip_check()
 
 		if geo_data and geo_data ~= "" then
 			local ok_geo, geo_json = pcall(json.parse, geo_data)
-			if ok_geo and geo_json and geo_json.ip then
+			if ok_geo and type(geo_json) == "table" and type(geo_json.ip) == "string" and geo_json.ip ~= "" then
 				local geo_parts = {}
-				if geo_json.country and geo_json.country ~= "" then
+				if type(geo_json.country) == "string" and geo_json.country ~= "" then
 					table.insert(geo_parts, geo_json.country)
 				end
-				if geo_json.isp and geo_json.isp ~= "" then
+				if type(geo_json.isp) == "string" and geo_json.isp ~= "" then
 					table.insert(geo_parts, geo_json.isp)
 				end
 				local geo = table.concat(geo_parts, " ")
@@ -3185,10 +3293,15 @@ function action_unlock_check()
 	end
 
 	local queries = {}
+	local failed_services = {}
 	for _, name in ipairs(services) do
 		local fdi, fdo = nixio.pipe()
-		if fdi and fdo then
-			local cmd = string.format('lua "/usr/share/openclash/openclash_streaming_unlock.lua" "%s" "check"', unlock_service_labels[name] or name)
+		if not fdi or not fdo then
+			if fdi then pcall(fdi.close, fdi) end
+			if fdo then pcall(fdo.close, fdo) end
+			failed_services[#failed_services + 1] = name
+		else
+			local cmd = string.format('lua "/usr/share/openclash/openclash_streaming_unlock.lua" %s "check"', UTIL.shellquote(unlock_service_labels[name] or name))
 			local pid = nixio.fork()
 			if pid > 0 then
 				fdo:close()
@@ -3198,9 +3311,11 @@ function action_unlock_check()
 				fdi:close()
 				fdo:close()
 				nixio.exec("/bin/sh", "-c", cmd)
+				os.exit(127)
 			else
-				if fdi then fdi:close() end
-				if fdo then fdo:close() end
+				pcall(fdi.close, fdi)
+				pcall(fdo.close, fdo)
+				failed_services[#failed_services + 1] = name
 			end
 		end
 	end
@@ -3210,10 +3325,13 @@ function action_unlock_check()
 		HTTP.write_json({ error = "Failed to create any queries" })
 		return
 	end
+	for _, name in ipairs(failed_services) do
+		stream_line(json.stringify({ service = name, st = 0, region = "", node = "" }))
+	end
 
 	local pending = #queries
 	local delay = 50000000
-	local max_iterations = 280
+	local max_iterations = 250
 
 	for _ = 1, max_iterations do
 		for _, q in ipairs(queries) do
@@ -3251,10 +3369,10 @@ function action_unlock_check()
 					local region = ""
 					local node = ""
 					local ok_j, parsed = pcall(json.parse, string.gsub(q.data or "", "%s+$", ""))
-					if ok_j and parsed and type(parsed) == "table" and parsed.st then
+					if ok_j and type(parsed) == "table" and parsed.st ~= nil then
 						st = tonumber(parsed.st) or 0
-						region = parsed.region or ""
-						node = parsed.node or ""
+						region = type(parsed.region) == "string" and parsed.region or ""
+						node = type(parsed.node) == "string" and parsed.node or ""
 					end
 					stream_line(json.stringify({ service = q.name, st = st, region = region, node = node }))
 				end
@@ -3321,7 +3439,10 @@ function action_unlock_services()
 		list = unlock_service_default
 	elseif saved then
 		uci:set("openclash", "config", "unlock_check_services", table.concat(list, ","))
-		uci:commit("openclash")
+		if not uci:commit("openclash") then
+			HTTP.status(500, "Failed to save")
+			return
+		end
 	end
 	local enable = fs.uci_get_config("config", "enable") == "1"
 	local self_proxy = fs.uci_get_config("config", "router_self_proxy")
@@ -3648,16 +3769,21 @@ function action_cdn_info()
 	local cache_key = branch .. "_" .. ver_key
 	local cache_file = "/tmp/openclash_cdn_info.json"
 	local parsed_cache = nil
+	local cache_error = nil
 	if fs.access(cache_file) then
 		local cached = fs.readfile(cache_file)
 		if cached then
 			local ok, parsed = pcall(json.parse, cached)
 			if ok and parsed and type(parsed) == "table" then
 				local entry = parsed[cache_key]
-				if entry and entry.cached_at and entry.oix == cur_oix then
+				if type(entry) == "table" and entry.cached_at and entry.oix == cur_oix then
 					local ttl = entry.cache_ttl or 300
 					if (os.time() - entry.cached_at) < ttl then
 						parsed_cache = entry
+						cache_error = entry.error
+						if not cache_error and type(entry.result) == "table" then
+							cache_error = entry.result.error
+						end
 					end
 				end
 			end
@@ -3665,15 +3791,17 @@ function action_cdn_info()
 	end
 
 	if not force and not merge and parsed_cache then
-		if parsed_cache.result then
+		if type(parsed_cache.result) == "table" then
 			for cdn, info in pairs(parsed_cache.result) do
-				info.addr = cdn
-				stream_line(json.stringify(info))
+				if seen[cdn] and type(info) == "table" then
+					info.addr = cdn
+					stream_line(json.stringify(info))
+				end
 			end
 		end
 		local complete_line = {complete = true}
-		if parsed_cache.result and parsed_cache.result.error then
-			complete_line.error = parsed_cache.result.error
+		if cache_error then
+			complete_line.error = cache_error
 		end
 		stream_line(json.stringify(complete_line))
 		return
@@ -3742,7 +3870,7 @@ function action_cdn_info()
 
 	local oix_mode, oix_core_ver, oix_core_error = ov.prepare_oix_cdn_data(force)
 
-	if merge and parsed_cache and parsed_cache.result then
+	if merge and parsed_cache and type(parsed_cache.result) == "table" then
 		for cdn, info in pairs(parsed_cache.result) do
 			if seen[cdn] and type(info) == "table" and not result[cdn] then
 				result[cdn] = info
@@ -3796,7 +3924,17 @@ fi
 
 CORE_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' %s 2>/dev/null)
 C_EXIT=$?
-if [ $C_EXIT -ne 0 ] && [ -n "$RAW_CORE_URL" ]; then
+CORE_FALLBACK=0
+if [ $C_EXIT -ne 0 ] || [ -z "$CORE_RAW" ]; then
+	CORE_FALLBACK=1
+else
+	C_CODE=$(echo "$CORE_RAW" | tail -1 | awk '{print $1}')
+	case "$C_CODE" in
+		2??|3??) ;;
+		*) CORE_FALLBACK=1 ;;
+	esac
+fi
+if [ "$CORE_FALLBACK" = "1" ] && [ -n "$RAW_CORE_URL" ]; then
 	CORE_RAW=$(curl -sL -m 5 -w '\n%%{http_code} %%{time_starttransfer}' "$RAW_CORE_URL" 2>/dev/null)
 	C_EXIT=$?
 fi
@@ -3808,7 +3946,7 @@ if [ $C_EXIT -eq 0 ] && [ -n "$CORE_RAW" ]; then
 		CORE_META_VER=$(echo "$CORE_RAW" | sed '$d' | sed -n '1p' | tr -d '\n\r')
 		CORE_SMART_VER=$(echo "$CORE_RAW" | sed '$d' | sed -n '2p' | tr -d '\n\r')
 		CORE_ERR=""
-		if [ "$LATENCY" = "null" ] || [ "$C_TIME" -lt "$LATENCY" ] 2>/dev/null; then
+		if [ "$LATENCY" = "null" ] || [ "$LATENCY" -le 0 ] 2>/dev/null || [ "$C_TIME" -lt "$LATENCY" ] 2>/dev/null; then
 			LATENCY=$C_TIME
 		fi
 	elif [ "$LATENCY" != "null" ] && [ "$LATENCY" != "-3" ]; then
@@ -3829,21 +3967,25 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 	"$PLUGIN_VER" "$CORE_META_VER" "$CORE_SMART_VER" "${LATENCY:-null}" "$CORE_ERR"
 ]], UTIL.shellquote(oix_core_ver), UTIL.shellquote(oix_core_error), oix_mode and "1" or "0", UTIL.shellquote(raw_core_url), UTIL.shellquote(plugin_url), UTIL.shellquote(core_url))
 		local fdi, fdo = nixio.pipe()
-		if fdi and fdo then
-			local pid = nixio.fork()
-			if pid > 0 then
-				fdo:close()
-				queries[cdn] = { pid = pid, fdi = fdi, data = "" }
-				active = active + 1
-			elseif pid == 0 then
-				nixio.dup(fdo, nixio.stdout)
-				fdi:close()
-				fdo:close()
-				nixio.exec("/bin/sh", "-c", cmd)
-			else
-				if fdi then fdi:close() end
-				if fdo then fdo:close() end
-			end
+		if not fdi or not fdo then
+			if fdi then pcall(fdi.close, fdi) end
+			if fdo then pcall(fdo.close, fdo) end
+			return
+		end
+		local pid = nixio.fork()
+		if pid > 0 then
+			fdo:close()
+			queries[cdn] = { pid = pid, fdi = fdi, data = "" }
+			active = active + 1
+		elseif pid == 0 then
+			nixio.dup(fdo, nixio.stdout)
+			fdi:close()
+			fdo:close()
+			nixio.exec("/bin/sh", "-c", cmd)
+			os.exit(127)
+		else
+			fdi:close()
+			fdo:close()
 		end
 	end
 
@@ -4001,11 +4143,12 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 			all_stale = false
 		end
 	end
+	local complete_error
 	if not has_data then
 		cache_ttl = 5
 	end
 	if all_stale and next(result) ~= nil then
-		result.error = "version_stale"
+		complete_error = "version_stale"
 		stream_line('{"complete":true,"error":"version_stale"}')
 	else
 		stream_line('{"complete":true}')
@@ -4032,6 +4175,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 	end
 	cdn_cache[cache_key] = {
 		result = result,
+		error = complete_error,
 		cache_ttl = cache_ttl,
 		cached_at = now,
 		oix = cur_oix
@@ -4115,6 +4259,16 @@ function action_switch_oc_setting()
 		HTTP.status(500, "Missing parameters")
 		return
 	end
+	local allowed_values = {
+		meta_sniffer = { ["0"] = true, ["1"] = true },
+		respect_rules = { ["0"] = true, ["1"] = true },
+		oversea = { ["0"] = true, ["1"] = true, ["2"] = true },
+		stream_unlock = { ["0"] = true, ["1"] = true },
+	}
+	if not allowed_values[setting] or not allowed_values[setting][value] then
+		HTTP.status(400, "Invalid parameters")
+		return
+	end
 
 	local function get_runtime_config_path()
 		local config_path = fs.uci_get_config("config", "config_path")
@@ -4125,8 +4279,7 @@ function action_switch_oc_setting()
 		return "/etc/openclash/" .. config_filename
 	end
 
-	local function update_runtime_config(ruby_cmd)
-		local runtime_config_path = get_runtime_config_path()
+	local function update_runtime_config(ruby_cmd, runtime_config_path)
 		if not runtime_config_path then
 			HTTP.status(500, "No config path found")
 			return false
@@ -4138,17 +4291,14 @@ function action_switch_oc_setting()
 			return false
 		end
 
-		local daip = daip()
-		local dase = dase() or ""
-		local cn_port = cn_port()
-		if not daip or not cn_port then
+		local ip, port = daip(), cn_port()
+		if not ip or not port then
 			HTTP.status(500, "Switch Failed")
 			return false
 		end
 
-		local reload_result = SYS.exec(fs.core_api_command("-m 5 --connect-timeout 2 --retry 2", "PUT", dase, daip, cn_port, "/configs?force=true", string.format('{"path":"%s"}', runtime_config_path)) .. " 2>&1")
-
-		if reload_result ~= "" then
+		local rc = SYS.call(fs.core_api_command("-m 5 --connect-timeout 2 --retry 2", "PUT", dase() or "", ip, port, "/configs?force=true", json.stringify({ path = runtime_config_path })) .. " >/dev/null 2>&1")
+		if rc ~= 0 then
 			HTTP.status(500, "Switch Failed")
 			return false
 		end
@@ -4159,6 +4309,10 @@ function action_switch_oc_setting()
 	if setting == "meta_sniffer" then
 		if is_running() then
 			local runtime_config_path = get_runtime_config_path()
+			if not runtime_config_path then
+				HTTP.status(500, "No config path found")
+				return
+			end
 			local ruby_cmd
 
 			if value == "1" then
@@ -4240,7 +4394,7 @@ function action_switch_oc_setting()
 				]], UTIL.shellquote(runtime_config_path))
 			end
 
-			if not update_runtime_config(ruby_cmd) then
+			if not update_runtime_config(ruby_cmd, runtime_config_path) then
 				return
 			end
 		end
@@ -4248,10 +4402,17 @@ function action_switch_oc_setting()
 		uci:set("openclash", "config", "enable_meta_sniffer_pure_ip", tonumber(value))
 		uci:set("openclash", "@overwrite[0]", "enable_meta_sniffer", tonumber(value))
 		uci:set("openclash", "@overwrite[0]", "enable_meta_sniffer_pure_ip", tonumber(value))
-		uci:commit("openclash")
+		if not uci:commit("openclash") then
+			HTTP.status(500, "Switch Failed")
+			return
+		end
 	elseif setting == "respect_rules" then
 		if is_running() then
 			local runtime_config_path = get_runtime_config_path()
+			if not runtime_config_path then
+				HTTP.status(500, "No config path found")
+				return
+			end
 			local target_value = (value == "1") and "true" or "false"
 
 			local ruby_cmd = string.format([[
@@ -4288,26 +4449,29 @@ function action_switch_oc_setting()
 				" 2>/dev/null
 			]], UTIL.shellquote(runtime_config_path), target_value)
 
-			if not update_runtime_config(ruby_cmd) then
+			if not update_runtime_config(ruby_cmd, runtime_config_path) then
 				return
 			end
 		end
 		uci:set("openclash", "config", "enable_respect_rules", tonumber(value))
 		uci:set("openclash", "@overwrite[0]", "enable_respect_rules", tonumber(value))
-		uci:commit("openclash")
+		if not uci:commit("openclash") then
+			HTTP.status(500, "Switch Failed")
+			return
+		end
 	elseif setting == "oversea" then
-		oversea_v6_setting = fs.uci_get_config("config", "ipv6_enable") or "0"
+		local oversea_v6_setting = fs.uci_get_config("config", "ipv6_enable") or "0"
+		uci:set("openclash", "config", "china_ip_route", value)
+		uci:set("openclash", "@overwrite[0]", "china_ip_route", value)
 		if oversea_v6_setting ~= "0" then
 			uci:set("openclash", "config", "china_ip6_route", value)
+			uci:set("openclash", "@overwrite[0]", "china_ip6_route", value)
 		end
-		uci:set("openclash", "config", "china_ip_route", value)
-		uci:commit("openclash")
+		if not uci:commit("openclash") then
+			HTTP.status(500, "Switch Failed")
+			return
+		end
 		if is_running() then
-			if oversea_v6_setting ~= "0" then
-				uci:set("openclash", "@overwrite[0]", "china_ip6_route", value)
-			end
-			uci:set("openclash", "@overwrite[0]", "china_ip_route", value)
-			uci:commit("openclash")
 			SYS.exec("/etc/init.d/openclash restart >/dev/null 2>&1")
 		end
 	elseif setting == "stream_unlock" then
@@ -4336,7 +4500,10 @@ function action_switch_oc_setting()
 		if not fs.uci_get_config("config", "stream_auto_select_group_key_hbo_max") then
 			uci:set("openclash", "config", "stream_auto_select_group_key_hbo_max", "HBO|HBO Max")
 		end
-		uci:commit("openclash")
+		if not uci:commit("openclash") then
+			HTTP.status(500, "Switch Failed")
+			return
+		end
 	else
 		HTTP.status(500, "Invalid setting")
 		return
@@ -4356,20 +4523,20 @@ function action_generate_pac()
 		error = ""
 	}
 
-	local auth_user = ""
-	local auth_pass = ""
-
+	local auth_exists = false
 	uci:foreach("openclash", "authentication", function(section)
 		if section.enabled == "1" and section.username and section.username ~= ""
 			and section.password and section.password ~= "" then
-			auth_user = section.username
-			auth_pass = section.password
+			auth_exists = true
 			return false
 		end
 	end)
 
 	local proxy_ip = daip()
-	local mixed_port = fs.uci_get_config("config", "mixed_port") or "7893"
+	local mixed_port = fs.uci_get_config("config", "mixed_port")
+	if not mixed_port or mixed_port == "" then
+		mixed_port = "7893"
+	end
 
 	if not proxy_ip then
 		result.error = luci.i18n.translate("Unable to get proxy IP")
@@ -4384,122 +4551,46 @@ function action_generate_pac()
 		return random_string
 	end
 
-	local function count_pac_lines(content)
-		if not content or content == "" then
-			return 0
-		end
-		local lines = 0
-		for _ in content:gmatch("[^\n]*\n?") do
-			lines = lines + 1
-		end
-		if not content:match("\n$") then
-			lines = lines - 1
-		end
-		return lines
-	end
-
-	local new_proxy_string = string.format("PROXY %s:%s; DIRECT", proxy_ip, mixed_port)
-	local new_pac_content = generate_pac_content(proxy_ip, mixed_port, auth_user, auth_pass)
-	local new_pac_lines = count_pac_lines(new_pac_content)
-
+	local new_pac_content = generate_pac_content(proxy_ip, mixed_port)
 	local pac_dir = "/www/luci-static/resources/openclash/pac/"
-	local pac_filename = nil
-	local pac_file_path = nil
-	local random_suffix = nil
-	local need_update = true
 
 	SYS.call("mkdir -p " .. pac_dir)
 
-	local find_cmd = "find " .. pac_dir .. " -name 'pac_*' -type f 2>/dev/null"
-	local existing_files = SYS.exec(find_cmd)
-	if existing_files and existing_files ~= "" then
-		for file_path in existing_files:gmatch("[^\n]+") do
-			if fs.access(file_path) then
-				local file_content = fs.readfile(file_path)
-				if file_content then
-					local existing_proxy = string.match(file_content, 'return%s+"(PROXY%s+[^"]*)"')
-					if not existing_proxy then
-						existing_proxy = string.match(file_content, 'return%s*"(PROXY%s+[^"]*)"')
-					end
-
-					if existing_proxy and existing_proxy == new_proxy_string then
-						local existing_lines = count_pac_lines(file_content)
-						if existing_lines == new_pac_lines then
-							pac_filename = file_path:match("([^/]+)$")
-							pac_file_path = file_path
-							random_suffix = pac_filename:match("^pac_(.+)$")
-							need_update = false
-							break
-						else
-							local file = io.open(file_path, "w")
-							if file then
-								file:write(new_pac_content)
-								file:close()
-								SYS.call("chmod 644 " .. UTIL.shellquote(file_path))
-
-								pac_filename = file_path:match("([^/]+)$")
-								pac_file_path = file_path
-								random_suffix = pac_filename:match("^pac_(.+)$")
-								need_update = false
-								break
-							end
-						end
-					elseif existing_proxy and string.find(existing_proxy, "^PROXY%s+[%d%.]+:[%d]+") then
-						local updated_content = string.gsub(file_content,
-							'return%s*"PROXY%s+[^"]*"',
-							'return "' .. new_proxy_string .. '"')
-
-						if updated_content ~= file_content then
-							local updated_lines = count_pac_lines(updated_content)
-							local final_content
-
-							if updated_lines == new_pac_lines then
-								final_content = updated_content
-							else
-								final_content = new_pac_content
-							end
-
-							local file = io.open(file_path, "w")
-							if file then
-								file:write(final_content)
-								file:close()
-								SYS.call("chmod 644 " .. UTIL.shellquote(file_path))
-
-								pac_filename = file_path:match("([^/]+)$")
-								pac_file_path = file_path
-								random_suffix = pac_filename:match("^pac_(.+)$")
-								need_update = false
-								break
-							end
-						end
-					end
-				end
+	local existing_files = {}
+	local found = SYS.exec("find " .. pac_dir .. " -name 'pac_*' -type f 2>/dev/null")
+	if found and found ~= "" then
+		for file_path in found:gmatch("[^\n]+") do
+			if fs.access(file_path) and not file_path:find("%.tmp%.") then
+				existing_files[#existing_files + 1] = file_path
 			end
 		end
 	end
 
+	local pac_filename, pac_file_path, random_suffix
+	local need_update = true
+	for _, file_path in ipairs(existing_files) do
+		if fs.readfile(file_path) == new_pac_content then
+			pac_file_path = file_path
+			pac_filename = file_path:match("([^/]+)$")
+			random_suffix = pac_filename:match("^pac_(.+)$")
+			need_update = false
+			break
+		end
+	end
+
 	if need_update then
-		SYS.call("rm -f " .. pac_dir .. "pac_* 2>/dev/null")
-
-		random_suffix = generate_random_string()
-		pac_filename = "pac_" .. random_suffix
-		pac_file_path = pac_dir .. pac_filename
-
-		local file = io.open(pac_file_path, "w")
-		if file then
-			file:write(new_pac_content)
-			file:close()
-
-			SYS.call("chmod 644 " .. UTIL.shellquote(pac_file_path))
-		else
+		pac_file_path = existing_files[1] or (pac_dir .. "pac_" .. generate_random_string())
+		pac_filename = pac_file_path:match("([^/]+)$")
+		random_suffix = pac_filename:match("^pac_(.+)$") or ""
+		if not write_text_atomic(pac_file_path, new_pac_content, "644") then
 			result.error = luci.i18n.translate("Failed to write PAC file")
 			HTTP.prepare_content("application/json")
 			HTTP.write_json(result)
 			return
 		end
-	else
-		SYS.call(string.format("find %s -name 'pac_*' -type f ! -name %s -delete 2>/dev/null", pac_dir, UTIL.shellquote(pac_filename)))
 	end
+
+	SYS.call(string.format("find %s -name 'pac_*' -type f ! -name %s -delete 2>/dev/null", pac_dir, UTIL.shellquote(pac_filename)))
 
 	local pac_url = generate_pac_url_with_client_info(pac_filename, random_suffix)
 	result.pac_url = pac_url
@@ -4584,7 +4675,7 @@ function generate_pac_url_with_client_info(pac_filename, random_suffix)
 	return pac_url
 end
 
-function generate_pac_content(proxy_ip, proxy_port, auth_user, auth_pass)
+function generate_pac_content(proxy_ip, proxy_port)
 	local proxy_string = string.format("PROXY %s:%s; DIRECT", proxy_ip, proxy_port)
 
 	local ipv4_networks = {}
@@ -4635,8 +4726,9 @@ function generate_pac_content(proxy_ip, proxy_port, auth_user, auth_pass)
 				line = line:match("^%s*(.-)%s*$")
 				if line and line ~= "" and not line:match("^//") and not line:match("^#") then
 					local prefix, prefix_len = line:match("([:%da-fA-F]+)/(%d+)")
-					if prefix and prefix_len then
-						table.insert(ipv6_networks, {prefix = prefix, prefix_len = tonumber(prefix_len)})
+					local bits = tonumber(prefix_len)
+					if prefix and bits and bits >= 0 and bits <= 128 then
+						table.insert(ipv6_networks, {prefix = prefix, prefix_len = bits})
 					else
 						local single_ipv6 = line:match("^([:%da-fA-F]+)$")
 						if single_ipv6 and single_ipv6:match("^[:%da-fA-F]+$") then
@@ -4659,19 +4751,59 @@ function generate_pac_content(proxy_ip, proxy_port, auth_user, auth_pass)
 
 	local ipv6_checks = {}
 	for _, net in ipairs(ipv6_networks) do
-		if net.prefix_len == 128 then
-			table.insert(ipv6_checks, string.format('resolved_ipv6 === "%s"', net.prefix))
-		else
-			local prefix_hex = net.prefix:gsub(":+$", "")
-			table.insert(ipv6_checks, string.format('resolved_ipv6.indexOf("%s") === 0', prefix_hex))
-		end
+		table.insert(ipv6_checks, string.format('ocIPv6InCidr(resolved_ipv6, "%s", %d)', net.prefix, net.prefix_len))
 	end
 	local ipv6_check_code = ""
 	if #ipv6_checks > 0 then
 		ipv6_check_code = "if (" .. table.concat(ipv6_checks, " ||\n			") .. ") {\n			return \"DIRECT\";\n		}"
 	end
 
+	local ipv6_helper_code = ""
+	if #ipv6_networks > 0 then
+		ipv6_helper_code = [[
+function ocIPv6ToHex(addr) {
+	var zone = addr.indexOf("%");
+	if (zone >= 0) addr = addr.substring(0, zone);
+	var parts = addr.split("::");
+	if (parts.length > 2) return null;
+	var left = parts[0] === "" ? [] : parts[0].split(":");
+	var right = parts.length === 2 && parts[1] !== "" ? parts[1].split(":") : [];
+	if (parts.length === 1 && left.length !== 8) return null;
+	var missing = 8 - left.length - right.length;
+	if (missing < 0 || (parts.length === 2 && missing < 1)) return null;
+	var groups = [];
+	var i;
+	for (i = 0; i < left.length; i++) groups.push(left[i]);
+	for (i = 0; i < missing; i++) groups.push("0");
+	for (i = 0; i < right.length; i++) groups.push(right[i]);
+	var hex = "";
+	for (i = 0; i < 8; i++) {
+		var g = groups[i];
+		if (!g || g.length > 4) return null;
+		while (g.length < 4) g = "0" + g;
+		hex += g.toLowerCase();
+	}
+	return hex;
+}
+
+function ocIPv6InCidr(addr, network, bits) {
+	var a = ocIPv6ToHex(addr);
+	var n = ocIPv6ToHex(network);
+	if (!a || !n) return false;
+	var whole = Math.floor(bits / 4);
+	if (a.substring(0, whole) !== n.substring(0, whole)) return false;
+	var rem = bits % 4;
+	if (rem === 0) return true;
+	var mask = (15 << (4 - rem)) & 15;
+	var av = parseInt(a.charAt(whole), 16);
+	var nv = parseInt(n.charAt(whole), 16);
+	return (av & mask) === (nv & mask);
+}
+]]
+	end
+
 	local pac_script = string.format([[
+%s
 // OpenClash PAC File
 var failureCount = 0;
 var lastCheckTime = 0;
@@ -4744,7 +4876,7 @@ function FindProxyForURL(url, host) {
 function FindProxyForURLEx(url, host) {
 	return FindProxyForURL(url, host);
 }
-]], ipv4_check_code, ipv6_check_code, proxy_string)
+]], ipv6_helper_code, ipv4_check_code, ipv6_check_code, proxy_string)
 
 	return pac_script
 end
@@ -4763,7 +4895,11 @@ function action_oc_action()
 		enable = "1"
 		local config_file = HTTP.formvalue("config_file")
 		if config_file and config_file ~= "" then
-			config_path = "/etc/openclash/config/" .. config_file
+			if config_file:match("^/etc/openclash/config/[^/]+$") then
+				config_path = config_file
+			else
+				config_path = "/etc/openclash/config/" .. config_file
+			end
 		else
 			local active = uci:get("openclash", "config", "config_path")
 			if active and fs.access(active) then config_path = active end
@@ -4818,7 +4954,7 @@ function action_config_file_list()
 
 	-- every visible entry is listed, a name the shell or an older version produced must
 	-- not hide the other configs; a failing stat only zeroes that entry's metadata
-	local dir_names = fs.listdir(config_dir)
+	local dir_names = fs.listdir(config_dir) or {}
 
 	local fingerprint_files = {}
 	for _, name in ipairs(dir_names) do
@@ -5056,6 +5192,27 @@ function action_restore_backup()
 	end
 end
 
+local function is_editable_config_path(path, allow_yaml)
+	if path == "/etc/openclash/custom/openclash_custom_overwrite.sh" then
+		return true
+	end
+	local name = path:match("^/etc/openclash/config/([^/]+)$")
+	if name then
+		return is_safe_filename(name)
+	end
+	name = path:match("^/etc/openclash/overwrite/([^/]+)$")
+	if name then
+		return is_safe_filename(name)
+	end
+	if allow_yaml then
+		name = path:match("^/etc/openclash/([^/]+)$")
+		if name and fs.IsYamlExt(name) then
+			return is_safe_filename(name)
+		end
+	end
+	return false
+end
+
 function action_config_file_read()
 	local config_file = HTTP.formvalue("config_file")
 
@@ -5063,58 +5220,47 @@ function action_config_file_read()
 		HTTP.status(400, "Missing config_file parameter")
 		return
 	end
-
-	local allow = false
-	if config_file == "/etc/openclash/custom/openclash_custom_overwrite.sh" then
-		allow = true
-	elseif config_file:match("^/etc/openclash/overwrite/[^/]+$") and not string.find(config_file, "%.%.") then
-		allow = true
-	elseif config_file:match("^/etc/openclash/[^/]+$") and fs.IsYamlExt(config_file) then
-		allow = true
-	elseif config_file:match("^/etc/openclash/config/[^/]+$") and not string.find(config_file, "%.%.") then
-		allow = true
-	end
-
-	if not allow then
+	if not is_editable_config_path(config_file, true) then
 		HTTP.status(403, "Invalid config file path")
 		return
 	end
 
 	local stat = fs.stat(config_file)
-	if stat and stat.type ~= "regular" then
+	if not stat then
+		HTTP.status(404, "Not Found")
+		return
+	end
+	if stat.type ~= "regular" then
 		HTTP.status(500, "Config file is not a regular file")
 		return
 	end
 
 	-- Keep plain files streaming. Authenticate encrypted profiles before sending any bytes.
-	local file, chunk
-	if stat then
-		file = io.open(config_file, "rb")
-		if not file then
-			HTTP.status(500, "Failed to read config")
+	local file = io.open(config_file, "rb")
+	if not file then
+		HTTP.status(500, "Failed to read config")
+		return
+	end
+	local chunk = file:read(65536)
+	if chunk and fs.is_age_encrypted(chunk)
+		and (config_file:match("^/etc/openclash/config/") or fs.IsYamlExt(config_file))
+		and not config_file:match("^/etc/openclash/overwrite/") then
+		local rest = file:read("*a")
+		file:close()
+		file = nil
+		chunk = fs.with_config_lock(function()
+			local keys, err = fs.get_age_keys(fs.age_config_name(config_file), nil, config_file)
+			if rest and not err and not keys.hidden and keys.secret then
+				return fs.age_decrypt(keys.secret, chunk .. rest)
+			end
+		end)
+		if not chunk then
+			HTTP.status(500, "Failed to decrypt config")
 			return
 		end
-		chunk = file:read(65536)
-		if chunk and fs.is_age_encrypted(chunk)
-			and (config_file:match("^/etc/openclash/config/") or fs.IsYamlExt(config_file))
-			and not config_file:match("^/etc/openclash/overwrite/") then
-			local rest = file:read("*a")
-			file:close()
-			file = nil
-			chunk = fs.with_config_lock(function()
-				local keys, err = fs.get_age_keys(fs.age_config_name(config_file), nil, config_file)
-				if rest and not err and not keys.hidden and keys.secret then
-					return fs.age_decrypt(keys.secret, chunk .. rest)
-				end
-			end)
-			if not chunk then
-				HTTP.status(500, "Failed to decrypt config")
-				return
-			end
-		end
 	end
-	HTTP.header("X-Oc-Size", stat and tostring(stat.size) or "0")
-	HTTP.header("X-Oc-Mtime", stat and tostring(stat.mtime) or "0")
+	HTTP.header("X-Oc-Size", tostring(stat.size))
+	HTTP.header("X-Oc-Mtime", tostring(stat.mtime))
 	HTTP.header("X-Accel-Buffering", "no")
 	HTTP.prepare_content("text/plain; charset=utf-8")
 	while chunk do
@@ -5129,8 +5275,7 @@ function action_config_file_save()
 	local _, failure = receive_config(function()
 		config_file = HTTP.formvalue("config_file", true)
 		if not config_file then return nil, "Missing config_file parameter" end
-		if config_file ~= "/etc/openclash/custom/openclash_custom_overwrite.sh" and
-			(not (config_file:match("^/etc/openclash/config/[^/]+$") or config_file:match("^/etc/openclash/overwrite/[^/]+$")) or config_file:find("..", 1, true)) then
+		if not is_editable_config_path(config_file, false) then
 			return nil, "Invalid config file path"
 		end
 		return config_file
@@ -5550,7 +5695,10 @@ function action_runtime_stats()
 	local version_data = nil
 	local version_raw = core_api_get("/version")
 	if version_raw and version_raw:find("version") then
-		version_data = json.parse(version_raw)
+		local parsed = json.parse(version_raw)
+		if type(parsed) == "table" then
+			version_data = parsed
+		end
 	end
 	if not version_data then
 		HTTP.write_json(offline)
@@ -5570,7 +5718,7 @@ function action_runtime_stats()
 
 	local proxies_raw = core_api_get("/proxies")
 	local proxies = proxies_raw and json.parse(proxies_raw) or nil
-	if proxies and type(proxies.proxies) == "table" then
+	if type(proxies) == "table" and type(proxies.proxies) == "table" then
 		-- the core reports group types in CamelCase without dashes (Selector, URLTest, ...)
 		local group_types = { select = true, urltest = true, fallback = true, loadbalance = true, smart = true, relay = true, selector = true }
 		local builtin_types = { direct = true, reject = true, rejectdrop = true, pass = true, passrule = true, compatible = true }
@@ -5637,7 +5785,7 @@ function action_runtime_stats()
 
 	local rules_raw = core_api_get("/rules")
 	local rules = rules_raw and json.parse(rules_raw) or nil
-	if rules and type(rules.rules) == "table" then
+	if type(rules) == "table" and type(rules.rules) == "table" then
 		result.rules.total = #rules.rules
 		-- map the core's CamelCase types (DomainSuffix / RuleSet) back to the config
 		-- spelling so both stats sources feed the same charts
@@ -5693,7 +5841,7 @@ function action_runtime_stats()
 
 	local rprov_raw = core_api_get("/providers/rules")
 	local rprov = rprov_raw and json.parse(rprov_raw) or nil
-	if rprov and type(rprov.providers) == "table" then
+	if type(rprov) == "table" and type(rprov.providers) == "table" then
 		local prov_count = 0
 		for _ in pairs(rprov.providers) do
 			prov_count = prov_count + 1
@@ -5703,7 +5851,7 @@ function action_runtime_stats()
 
 	local prov_raw = core_api_get("/providers/proxies")
 	local prov = prov_raw and json.parse(prov_raw) or nil
-	if prov and type(prov.providers) == "table" then
+	if type(prov) == "table" and type(prov.providers) == "table" then
 		for name, info in pairs(prov.providers) do
 			-- the smart core exposes every group as a compatible provider, only real ones count
 			if info.vehicleType ~= "Compatible" then
@@ -5730,8 +5878,8 @@ local TPL_CACHE_TTL = 1800
 
 local function tpl_cache_path(id)
 	local safe = id:gsub("[^%w%.%-]", "_")
-	if #safe > 96 then safe = safe:sub(1, 96) end
-	return TPL_CACHE_DIR .. "/" .. safe
+	if #safe > 80 then safe = safe:sub(1, 80) end
+	return string.format("%s/%s_%08x", TPL_CACHE_DIR, safe, start_log_hash(id))
 end
 
 -- The github address mod is tried before the direct URL (same rewriting as yml_rules_change.sh).
@@ -5760,13 +5908,16 @@ local function tpl_fetch(url, path, force)
 	if st and st.size > 0 and not force and (os.time() - st.mtime) < TPL_CACHE_TTL then
 		return true, false
 	end
+	local pid = (nixio.getpid and nixio.getpid()) or 0
 	for _, source in ipairs(tpl_source_urls(url)) do
-		SYS.call(string.format("wget -q -T 15 -O %s -U %s %s 2>/dev/null",
-			UTIL.shellquote(path), UTIL.shellquote(fs.user_agent), UTIL.shellquote(source)))
-		local st2 = fs.stat(path)
-		if st2 and st2.size > 0 then
+		local tmp = string.format("%s.tmp.%s", path, tostring(pid))
+		local rc = SYS.call(string.format("wget -q -T 15 -O %s -U %s %s 2>/dev/null",
+			UTIL.shellquote(tmp), UTIL.shellquote(fs.user_agent), UTIL.shellquote(source)))
+		local st2 = fs.stat(tmp)
+		if rc == 0 and st2 and st2.size > 0 and os.rename(tmp, path) then
 			return true, true
 		end
+		os.remove(tmp)
 	end
 	return false, false
 end
@@ -5797,7 +5948,7 @@ local function tpl_add_group(acc, line)
 			k, label = "test", arg
 		elseif arg:match("^%d+[%d,]*$") then
 			k, label = "param", arg
-		elseif arg:match("[%%%*%[%]%(%)|%^%$\\]") then
+		elseif arg:match("[%%%*%[%]%(%)|%^%$\\+%?%.{}]") then
 			k, label = "filter", arg
 		else
 			k, label = "node", arg
@@ -6501,27 +6652,35 @@ function delete_overwrite_file()
 	local overwrite_dir = "/etc/openclash/overwrite/"
 	local file_path = overwrite_dir .. filename
 
-	if fs.access(file_path) then
-		fs.unlink(file_path)
+	if fs.access(file_path) and not fs.unlink(file_path) then
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({status="error", message="Failed to delete module file"})
+		return
 	end
 
-	uci:foreach("openclash", "config_overwrite", function(s)
-		if s.name == filename then
-			uci:delete("openclash", s[".name"])
-			return false
-		end
-	end)
-	uci:commit("openclash")
-
+	local sections = {}
 	local order_list = {}
 	uci:foreach("openclash", "config_overwrite", function(s)
-		table.insert(order_list, { section = s[".name"], order = tonumber(s.order) or 0 })
+		if s.name == filename then
+			if s[".name"] then
+				sections[#sections + 1] = s[".name"]
+			end
+		else
+			table.insert(order_list, { section = s[".name"], order = tonumber(s.order) or 0 })
+		end
 	end)
+	for _, sid in ipairs(sections) do
+		uci:delete("openclash", sid)
+	end
 	table.sort(order_list, function(a, b) return a.order < b.order end)
 	for idx, item in ipairs(order_list) do
 		uci:set("openclash", item.section, "order", tostring(idx))
 	end
-	uci:commit("openclash")
+	if not uci:commit("openclash") then
+		HTTP.prepare_content("application/json")
+		HTTP.write_json({status="error", message="Failed to save"})
+		return
+	end
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({status="success"})
@@ -6595,6 +6754,11 @@ function duplicate_overwrite_module()
 	end
 
 	local sid = uci:add("openclash", "config_overwrite")
+	if not sid then
+		fs.unlink(dst_path)
+		fail("Failed to create module entry")
+		return
+	end
 	uci:set("openclash", sid, "name", new_name)
 	uci:set("openclash", sid, "type", "file")
 	uci:set("openclash", sid, "url", "")
@@ -6610,7 +6774,11 @@ function duplicate_overwrite_module()
 			uci:set("openclash", sid, "desc", source_section.desc)
 		end
 	end
-	uci:commit("openclash")
+	if not uci:commit("openclash") then
+		fs.unlink(dst_path)
+		fail("Failed to save module entry")
+		return
+	end
 
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({status="success", filename=new_name, file_path=dst_path})
@@ -6820,36 +6988,43 @@ function action_theme_save()
 	local mode = HTTP.formvalue("mode") or ""
 	local name = HTTP.formvalue("name") or ""
 	local custom = HTTP.formvalue("custom")
-	if mode ~= "" then
-		if mode ~= "light" and mode ~= "dark" and mode ~= "auto" then
-			HTTP.status(400, "Invalid mode")
-			HTTP.write_json({status = "error", msg = "invalid mode"})
-			return
-		end
-		uci:set("openclash", "config", "theme_mode", mode)
+	local valid_names = {classic = true, cyan = true, indigo = true, graphite = true, amber = true, imperial = true, rose = true, smoky = true, custom = true}
+	if mode ~= "" and mode ~= "light" and mode ~= "dark" and mode ~= "auto" then
+		HTTP.status(400, "Invalid mode")
+		HTTP.write_json({status = "error", msg = "invalid mode"})
+		return
 	end
-	if name ~= "" then
-		local valid = {classic = true, cyan = true, indigo = true, graphite = true, amber = true, imperial = true, rose = true, smoky = true, custom = true}
-		if not valid[name] then
-			HTTP.status(400, "Invalid theme")
-			HTTP.write_json({status = "error", msg = "invalid theme"})
-			return
-		end
-		uci:set("openclash", "config", "theme_name", name)
+	if name ~= "" and not valid_names[name] then
+		HTTP.status(400, "Invalid theme")
+		HTTP.write_json({status = "error", msg = "invalid theme"})
+		return
 	end
 	if custom ~= nil then
 		custom = custom:lower()
-		if custom == "" then
-			uci:delete("openclash", "config", "theme_custom")
-		elseif custom:match("^#%x%x%x%x%x%x$") then
-			uci:set("openclash", "config", "theme_custom", custom)
-		else
+		if custom ~= "" and not custom:match("^#%x%x%x%x%x%x$") then
 			HTTP.status(400, "Invalid color")
 			HTTP.write_json({status = "error", msg = "invalid color"})
 			return
 		end
 	end
-	uci:commit("openclash")
+	if mode ~= "" then
+		uci:set("openclash", "config", "theme_mode", mode)
+	end
+	if name ~= "" then
+		uci:set("openclash", "config", "theme_name", name)
+	end
+	if custom ~= nil then
+		if custom == "" then
+			uci:delete("openclash", "config", "theme_custom")
+		else
+			uci:set("openclash", "config", "theme_custom", custom)
+		end
+	end
+	if not uci:commit("openclash") then
+		HTTP.status(500, "Failed to save")
+		HTTP.write_json({status = "error", msg = "failed to save"})
+		return
+	end
 	HTTP.prepare_content("application/json")
 	HTTP.write_json({status = "success"})
 end
@@ -7411,21 +7586,21 @@ function oix_login()
 	end
 	if not refresh then
 		if google_code and google_code ~= "" then
-			stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+			oix_progress("logging_in", "Logging in...")
 			token, err, suggest_node_filter = oix_google_token(google_code, attempt.verifier)
 			if not token then
 				stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
 				return
 			end
 		elseif input_token and input_token ~= "" then
-			stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+			oix_progress("logging_in", "Logging in...")
 			token, err = oix_account_token(input_token)
 			if not token then
 				stream_line('{"stage":"error","result":' .. json.stringify(luci.i18n.translate(err)) .. '}')
 				return
 			end
 		else
-			stream_line('{"stage":"logging_in","text":"' .. luci.i18n.translate("Logging in...") .. '"}')
+			oix_progress("logging_in", "Logging in...")
 			local reply = fs.oix_cli("login", {email = email, password = passwd})
 			if not reply or reply.error or not oix_valid_token(reply.token) then
 				local message = oix_cli_error(reply, "login failed")
@@ -7526,9 +7701,8 @@ end
 function oix_web_link()
 	HTTP.prepare_content("application/json")
 	HTTP.header("Cache-Control", "no-store")
-	local ready, core_err = oix_ensure_core()
-	if not ready then
-		HTTP.write_json({error = luci.i18n.translate(core_err)})
+	if not oix_core_ready() then
+		HTTP.write_json({error = luci.i18n.translate(OIX_CORE_MISSING)})
 		return
 	end
 	local reply = fs.oix_cli("web-link", {page = HTTP.formvalue("page")})
@@ -7543,11 +7717,10 @@ function oix_logout()
 	local warning
 	local token = fs.uci_get_config("config", "oix_token")
 	if oix_valid_token(token) then
-		local ready, core_err = oix_ensure_core()
-		if ready then
+		if oix_core_ready() then
 			fs.oix_cli("logout", {token = token})
 		else
-			warning = luci.i18n.translate(core_err)
+			warning = luci.i18n.translate(OIX_CORE_MISSING)
 		end
 	end
 	local cleared, why = oix_clear_account(token, true)
@@ -7660,6 +7833,7 @@ function oix_info()
 					info = {ret = 200, data = reply.information, usage_day = day, usage_updated = requested}
 				elseif reply and reply.code == "rejected" then
 					info = {msg = reply.error, usage_day = day, usage_updated = requested}
+					code, message = reply.code, reply.error
 				else
 					return true
 				end
@@ -7711,9 +7885,16 @@ function oix_info()
 		HTTP.write_json({status = "error", message = luci.i18n.translate(message)})
 		return
 	end
+	local error_message = message or (type(info) == "table" and type(info.msg) == "string" and info.msg or nil)
+	if error_message then
+		error_message = luci.i18n.translate(error_message)
+	end
+	if not code and type(info) == "table" and type(info.msg) == "string" then
+		code = "rejected"
+	end
 	HTTP.prepare_content("application/json")
 	HTTP.header("Cache-Control", "no-store")
-	HTTP.write_json({result = result, code = code, error = message and luci.i18n.translate(message) or nil})
+	HTTP.write_json({result = result, code = code, error = error_message})
 end
 
 function oix_checkin()
@@ -7807,7 +7988,7 @@ local function clients_cache_read()
 end
 
 local function clients_cache_write(cache)
-	fs.writefile(CLIENTS_CACHE_PATH, json.stringify(cache))
+	write_text_atomic(CLIENTS_CACHE_PATH, json.stringify(cache))
 end
 
 local function ip4_to_int(ip)
@@ -7970,10 +8151,7 @@ end
 
 local function clients_meta_write(meta)
 	SYS.call("mkdir -p /etc/openclash/history")
-	local tmp = CLIENTS_META_PATH .. ".tmp"
-	if fs.writefile(tmp, json.stringify(meta)) then
-		os.rename(tmp, CLIENTS_META_PATH)
-	end
+	return write_text_atomic(CLIENTS_META_PATH, json.stringify(meta))
 end
 
 -- device names and addresses come from the LAN's DHCP server: dnsmasq leases, then
@@ -8007,9 +8185,13 @@ local function clients_device_names()
 		end
 		if name and ip then by_ip[ip] = name end
 	end)
-	local hosts = SYS.exec("cat /tmp/hosts/* 2>/dev/null")
-	for ip, name in (hosts or ""):gmatch("(%d+%.%d+%.%d+%.%d+)%s+([%w%-%._]+)") do
-		if not by_ip[ip] then by_ip[ip] = name end
+	for _, entry in ipairs(fs.listdir("/tmp/hosts") or {}) do
+		local data = fs.readfile("/tmp/hosts/" .. entry)
+		if data then
+			for ip, hostname in data:gmatch("(%d+%.%d+%.%d+%.%d+)%s+([%w%-%._]+)") do
+				if not by_ip[ip] then by_ip[ip] = hostname end
+			end
+		end
 	end
 	return by_mac, by_ip, ip_by_mac
 end
@@ -8212,8 +8394,8 @@ function action_clients_ac()
 
 	-- IPv6-only devices still belong to the list
 	for mac in pairs(ip6_by_mac) do
-		if not by_mac[mac] then
-			local d = ensure(mac, nil)
+		local d = ensure(mac, nil)
+		if d.online == nil then
 			d.online = true
 		end
 	end
@@ -8269,10 +8451,10 @@ function action_clients_stats()
 	HTTP.header("Cache-Control", "no-store")
 	HTTP.header("X-Accel-Buffering", "no")
 	if not acct then
-		HTTP.write("#acct=0\n")
+		stream_chunk("#acct=0\n")
 		return
 	end
-	HTTP.write("#acct=1\n")
+	stream_chunk("#acct=1\n")
 
 	local t0 = os.clock()
 	local file = io.open("/proc/net/nf_conntrack", "r")
@@ -8291,17 +8473,17 @@ function action_clients_stats()
 		if not (src and skip[src]) then
 			chunk[#chunk + 1] = line
 			if #chunk >= 256 then
-				HTTP.write(table.concat(chunk, "\n") .. "\n")
+				stream_chunk(table.concat(chunk, "\n") .. "\n")
 				chunk = {}
 			end
 		end
 	end
 	file:close()
 	if #chunk > 0 then
-		HTTP.write(table.concat(chunk, "\n") .. "\n")
+		stream_chunk(table.concat(chunk, "\n") .. "\n")
 	end
 	-- the dump cost follows the flow count, so the browser tunes its poll interval by it
-	HTTP.write(string.format("#cost=%d\n", math.floor((os.clock() - t0) * 1000)))
+	stream_chunk(string.format("#cost=%d\n", math.floor((os.clock() - t0) * 1000)))
 end
 
 function action_clients_set()
@@ -8409,7 +8591,9 @@ function action_clients_set()
 			script_args = { color, "del", ip, mac }
 		end
 	end
-	uci:commit("openclash")
+	if not uci:commit("openclash") then
+		return clients_json({ ok = false, err = "save_failed" })
+	end
 
 	local applying = false
 	if running then
@@ -8478,7 +8662,9 @@ function action_clients_meta()
 	else
 		meta[mac] = nil
 	end
-	clients_meta_write(meta)
+	if not clients_meta_write(meta) then
+		return clients_json({ ok = false, err = "save_failed" })
+	end
 
 	clients_json({ ok = true })
 end
@@ -8489,7 +8675,9 @@ function action_clients_dns_switch()
 		return clients_json({ ok = true, already = true })
 	end
 	uci:set("openclash", "config", "enable_redirect_dns", "2")
-	uci:commit("openclash")
+	if not uci:commit("openclash") then
+		return clients_json({ ok = false, err = "save_failed" })
+	end
 	-- a stopped core applies the value at its next start
 	if not is_running() then
 		return clients_json({ ok = true, reloaded = false, core_running = false })
