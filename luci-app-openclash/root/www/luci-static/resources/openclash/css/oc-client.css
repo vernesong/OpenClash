@@ -1674,6 +1674,8 @@ html[data-darkmode="true"] .oc .config-select:focus {
     pointer-events: none;
 }
 
+.oc .stats-view-toggle .icon-pill-opt.active::before,
+.oc .myip-toolbar .icon-pill-opt.active::before,
 .oc .stats-view-toggle .icon-pill-opt.active + .icon-pill-opt::before,
 .oc .myip-toolbar .icon-pill-opt.active + .icon-pill-opt::before { display: none; }
 

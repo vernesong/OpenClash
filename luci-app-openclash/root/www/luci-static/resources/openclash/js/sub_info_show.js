@@ -365,12 +365,14 @@
             if (inst) refresh(inst, force);
         },
         refresh: function(btn, force) {
+            if (!ApiCredentialManager.requireValid()) return false;
             var inst = findInstance(btn);
             if (!inst) return false;
             refresh(inst, force);
             return false;
         },
         setUrlConfig: function(btn) {
+            if (!ApiCredentialManager.requireValid()) return false;
             var inst = findInstance(btn);
             if (!inst) return false;
             if (typeof SubscriptionUrlSetter === 'undefined') {
@@ -381,7 +383,7 @@
             return false;
         },
         uploadConfig: function(btn) {
-            if (!ApiCredentialManager.isValid()) return false;
+            if (!ApiCredentialManager.requireValid()) return false;
             var inst = findInstance(btn);
             if (!inst) return false;
             if (typeof ConfigUploader === 'undefined') {

@@ -22,25 +22,25 @@
                                 <div class="myip-ip-list">
                                     <div class="myip-card-item myip-ip-item">
                                         <span class="myip-card-label">PConline</span>
-                                        <span class="myip-ip-addr" id="ip-pcol"></span>
+                                        <span class="myip-ip-addr" id="ip-pcol">--</span>
                                         <span class="myip-ip-geo" id="ip-pcol-geo"></span>
                                     </div>
 
                                     <div class="myip-card-item myip-ip-item">
                                         <span class="myip-card-label">IPIP.NET</span>
-                                        <span class="myip-ip-addr" id="ip-ipip"></span>
+                                        <span class="myip-ip-addr" id="ip-ipip">--</span>
                                         <span class="myip-ip-geo" id="ip-ipip-geo"></span>
                                     </div>
 
                                     <div class="myip-card-item myip-ip-item">
                                         <span class="myip-card-label">IP.SB</span>
-                                        <span class="myip-ip-addr" id="ip-ipsb"></span>
+                                        <span class="myip-ip-addr" id="ip-ipsb">--</span>
                                         <span class="myip-ip-geo" id="ip-ipsb-geo"></span>
                                     </div>
 
                                     <div class="myip-card-item myip-ip-item">
                                         <span class="myip-card-label">IPIFY</span>
-                                        <span class="myip-ip-addr" id="ip-ipify"></span>
+                                        <span class="myip-ip-addr" id="ip-ipify">--</span>
                                         <span class="myip-ip-geo" id="ip-ipify-geo"></span>
                                     </div>
                                 </div>
@@ -152,5 +152,19 @@
 
 <script src="/luci-static/resources/openclash/js/oc-icons.js?v=@OPENCLASH_VERSION@"></script>
 <script>
+(function() {
+    function guardFallback(name) {
+        if (typeof window[name] === 'function') return;
+        window[name] = function() {
+            if (window.ocApiCredentialManager && typeof window.ocApiCredentialManager.requireValid === 'function' && !window.ocApiCredentialManager.isValid()) {
+                window.ocApiCredentialManager.requireValid();
+                return false;
+            }
+            if (typeof ocToast === 'function') ocToast('<%:Failed to load the interface, please refresh the page and try again%>', 'error');
+            return false;
+        };
+    }
+    ['privacy_my_ip', 'toggle_mode_by_icon', 'toggle_unlock_by_icon', 'toggle_unlock_gear_by_icon', 'refresh_myip'].forEach(guardFallback);
+})();
 ocLazyScriptOnView(document.querySelector('.myip-main-card'), '/cgi-bin/luci/admin/services/openclash/translate_js?f=myip&v=@OPENCLASH_VERSION@&l=<%=luci.i18n.context.lang%>');
 </script>

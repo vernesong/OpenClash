@@ -6130,3 +6130,18 @@ msgstr "提取 Clash 的 dns/hosts，或转换 Surge、Stash、Shadowrocket、Lo
 
 msgid "Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules."
 msgstr "支持 OpenClash 模块与 Clash 配置（dns/hosts），并转换 Surge、Stash、Shadowrocket、Loon 模块。"
+
+msgid "No config file specified"
+msgstr "未指定配置文件"
+
+msgid "Config file not found"
+msgstr "未找到配置文件"
+
+msgid "Invalid filename"
+msgstr "文件名无效"
+
+msgid "Invalid config file path"
+msgstr "配置文件路径无效"
+
+msgid "Long-term"
+msgstr "长期"

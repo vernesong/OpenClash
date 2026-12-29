@@ -2619,6 +2619,17 @@ var ApiCredentialManager = window.ocApiCredentialManager || {
         return this.valid;
     },
 
+    // user-triggered actions call this so a click after expiry always gives immediate feedback,
+    // even when the first expiry toast has already been shown
+    requireValid: function(message) {
+        if (this.isValid()) return true;
+        if (message) this.message = String(message);
+        if (!this.message) this.message = '<%:Login session expired, please log in again%>';
+        this.notified = false;
+        this.fail();
+        return false;
+    },
+
     isLoginRequiredHeader: function(value) {
         return String(value || '').trim().toLowerCase() === 'yes';
     },

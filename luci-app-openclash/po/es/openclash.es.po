@@ -6122,3 +6122,18 @@ msgstr "extrae dns/hosts de Clash o convierte módulos de Surge, Stash, Shadowro
 
 msgid "Supports OpenClash modules and Clash configs (dns/hosts); converts Surge, Stash, Shadowrocket, and Loon modules."
 msgstr "Admite módulos de OpenClash y configuraciones de Clash (dns/hosts); convierte módulos de Surge, Stash, Shadowrocket y Loon."
+
+msgid "No config file specified"
+msgstr "No se ha especificado ningún archivo de configuración"
+
+msgid "Config file not found"
+msgstr "No se encontró el archivo de configuración"
+
+msgid "Invalid filename"
+msgstr "Nombre de archivo no válido"
+
+msgid "Invalid config file path"
+msgstr "Ruta del archivo de configuración no válida"
+
+msgid "Long-term"
+msgstr "Largo plazo"

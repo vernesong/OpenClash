@@ -134,7 +134,7 @@
             var el = document.getElementById(id);
             if (!el) return;
             var html = el.innerHTML;
-            if (/loading-spinner/.test(html)) html = id.indexOf('-geo') >= 0 ? '' : '--';
+            if (/loading-spinner/.test(html) || (id.indexOf('-geo') < 0 && html.trim() === '')) html = id.indexOf('-geo') >= 0 ? '' : '--';
             ip[id] = html;
         });
         var access = {};
@@ -160,6 +160,17 @@
         return { ip: ip, access: access };
     }
 
+    function resetMyipIpHtml() {
+        ['ip-ipip', 'ip-ipify', 'ip-pcol', 'ip-ipsb'].forEach(function(id) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            if (el.innerHTML.trim() !== '' && !/loading-spinner/.test(el.innerHTML)) return;
+            el.textContent = '--';
+            var geo = document.getElementById(id + '-geo');
+            if (geo) geo.textContent = '';
+        });
+    }
+
     function restoreMyipDisplay(snapshot) {
         if (snapshot) {
             Object.keys(snapshot.ip).forEach(function(id) {
@@ -175,15 +186,10 @@
                 if (lat) { lat.innerHTML = saved.latHtml; lat.className = saved.latClass; }
                 if (spk) spk.innerHTML = saved.spkHtml;
             });
+            resetMyipIpHtml();
             return;
         }
-        ['ip-ipip', 'ip-ipify', 'ip-pcol', 'ip-ipsb'].forEach(function(id) {
-            var el = document.getElementById(id);
-            if (!el || !/loading-spinner/.test(el.innerHTML)) return;
-            el.textContent = '--';
-            var geo = document.getElementById(id + '-geo');
-            if (geo) geo.textContent = '';
-        });
+        resetMyipIpHtml();
         ACCESS_SLOTS.forEach(function(svc) {
             var dot = document.getElementById('dot-' + svc);
             if (!dot || !dot.classList.contains('testing')) return;
@@ -196,12 +202,30 @@
         });
     }
 
+    function resetMyipLatencyTests() {
+        if (typeof ACCESS_SLOTS === 'undefined' || typeof SpeedHistory === 'undefined') return;
+        ACCESS_SLOTS.forEach(function(svc) {
+            var dot = document.getElementById('dot-' + svc);
+            var lat = document.getElementById('latency-' + svc);
+            var spk = document.getElementById('spark-' + svc);
+            if (dot) { dot.className = 'myip-status-dot'; dot.title = ''; }
+            if (lat) { lat.textContent = '--'; lat.className = 'myip-latency'; }
+            SpeedHistory.reset(svc);
+            if (spk) {
+                spk.innerHTML = '';
+                SpeedHistory.renderSparkline(svc, spk);
+            }
+        });
+        syncCardHeights();
+    }
+
     if (typeof ApiCredentialManager.onInvalid === 'function') {
         ApiCredentialManager.onInvalid(function() {
             clearAllIntervals();
             abortAllRequests();
             restoreMyipDisplay(myipDisplaySnapshot);
             myipDisplaySnapshot = null;
+            resetMyipLatencyTests();
             if (unlock_view) {
                 unlock_render_all();
                 syncCardHeights();
@@ -1042,7 +1066,7 @@
     }
 
     function unlock_gear_confirm(panel) {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.requireValid()) return;
         var selected = unlock_gear_selected();
         if (selected.length !== 4) return;
         var ok = panel.querySelector('.myip-gear-ok');
@@ -1500,7 +1524,7 @@
     }
 
     function unlock_find_node(key) {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.requireValid()) return;
         var i = unlock_service_index(key);
         if (i < 0 || unlock_find_keys[key] || !unlock_auto_allowed) return;
         ocConfirm({
@@ -1604,6 +1628,7 @@
     }
 
     function toggle_unlock_by_icon(svgElement) {
+        if (!ApiCredentialManager.requireValid()) return false;
         if (!unlock_view) {
             unlock_apply_view(true);
             run_unlock_check();
@@ -1614,6 +1639,7 @@
     }
 
     function toggle_unlock_gear_by_icon(svgElement) {
+        if (!ApiCredentialManager.requireValid()) return false;
         if (unlock_gear) {
             unlock_apply_view(true);
         } else {
@@ -1705,6 +1731,7 @@
     };
 
     function privacy_my_ip(svgElement) {
+        if (!ApiCredentialManager.requireValid()) return false;
         var isCurrentlyOpen = !document.getElementById('eye-open').classList.contains('oc-hidden');
 
         if (isCurrentlyOpen) {
@@ -1746,6 +1773,7 @@
     var use_router_mode = true;
 
     function toggle_mode_by_icon(svgElement) {
+        if (!ApiCredentialManager.requireValid()) return false;
         if (use_router_mode) {
             use_router_mode = false;
             localStorage.setItem('myip_check_mode', 'false');
@@ -1965,7 +1993,7 @@
     }
 
     function refresh_myip(svgElement) {
-        if (!ApiCredentialManager.isValid()) return false;
+        if (!ApiCredentialManager.requireValid()) return false;
         clearAllIntervals();
         if (!myipDisplaySnapshot) myipDisplaySnapshot = captureMyipDisplay();
         reset_display();
@@ -1989,6 +2017,18 @@
         return false;
     }
     function init_page() {
+        if (!ApiCredentialManager.isValid()) {
+            resetMyipIpHtml();
+            resetMyipLatencyTests();
+            if (localStorage.getItem('myip_unlock_view') === 'true') {
+                unlock_apply_view(true);
+                unlock_render_all();
+            }
+            if (localStorage.getItem('privacy_my_ip') === 'true') update_eye_icon(false);
+            else update_eye_icon(true);
+            syncCardHeights();
+            return;
+        }
         if (localStorage.getItem('myip_unlock_view') === 'true') {
             unlock_apply_view(true);
             run_unlock_check();

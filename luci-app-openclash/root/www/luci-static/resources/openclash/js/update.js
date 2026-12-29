@@ -355,7 +355,7 @@
     }
 
     function toggleProxy(row) {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.requireValid()) return;
         var val = row.dataset.value;
         if (!val) return;
         var newVal = (val === currentProxyAddr) ? '0' : val;
@@ -1018,7 +1018,7 @@
     }
 
     function update(btn, type) {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.requireValid()) return;
         var selectPopup = document.getElementById('selectPopup');
         var customOptionInput = document.getElementById('customOptionInput');
         var addCustomOption = document.getElementById('addCustomOption');
@@ -1039,6 +1039,7 @@
     }
 
     function handleVersionUpdate(verLink) {
+        if (!ApiCredentialManager.requireValid()) return;
         var row = verLink.closest ? verLink.closest('.addr-row') : null;
         var addrUrl = row ? row.dataset.value : '';
         var type = verLink.getAttribute('data-type');
@@ -1309,7 +1310,7 @@
     }
 
     function refreshAllData() {
-        if (!ApiCredentialManager.isValid()) return;
+        if (!ApiCredentialManager.requireValid()) return;
         var addrSnapshot = captureAddrView();
         showDefaultNote();
         infoCache = {};
@@ -1353,7 +1354,7 @@
     }
 
     function remove_all_core(btn) {
-        if (!ApiCredentialManager.isValid()) return false;
+        if (!ApiCredentialManager.requireValid()) return false;
         ocConfirm({
             title: '<%:Remove all core files%>',
             body: '<%:Are you sure want to remove all core files?%>',
@@ -1377,6 +1378,7 @@
     }
 
     function backup_file(btn) {
+        if (!ApiCredentialManager.requireValid()) return false;
         var endpoint = document.getElementById('BACKUP_SELECT').value;
         var url = '<%=url("admin", "services", "openclash")%>/' + endpoint;
         ocSetBtnBusy(btn, true, '<%:Backing up...%>');
@@ -1405,7 +1407,7 @@
     }
 
     function restore_config(btn) {
-        if (!ApiCredentialManager.isValid()) return false;
+        if (!ApiCredentialManager.requireValid()) return false;
         ocConfirm({
             title: '<%:Restore default configuration%>',
             body: '<%:Are you sure want to restore the default config?%> <%:This cannot be undone%>',

@@ -539,7 +539,7 @@ function action_update_config()
 	if not filename then
 		HTTP.write_json({
 			status = "error",
-			message = "Config file not found"
+			message = luci.i18n.translate("Config file not found")
 		})
 		return
 	end
@@ -547,7 +547,7 @@ function action_update_config()
 	if not is_safe_filename(filename) then
 		HTTP.write_json({
 			status = "error",
-			message = "Invalid filename"
+			message = luci.i18n.translate("Invalid filename")
 		})
 		return
 	end
@@ -561,7 +561,7 @@ function action_update_config()
 		if not base or not is_safe_filename(base) then
 			HTTP.write_json({
 				status = "error",
-				message = "Invalid config file path"
+				message = luci.i18n.translate("Invalid config file path")
 			})
 			return
 		end
@@ -662,7 +662,7 @@ function action_switch_config()
 		HTTP.prepare_content("application/json")
 		HTTP.write_json({
 			status = "error",
-			message = "No config file specified"
+			message = luci.i18n.translate("No config file specified")
 		})
 		return
 	end
@@ -7912,7 +7912,7 @@ function oix_checkin()
 			if oix_clear_account(token) then
 				auth_message = reply.error or "Sign-in token is invalid or expired, please sign in again"
 			end
-			info = {msg = reply.error}
+			info = {msg = luci.i18n.translate(reply.error or "Sign-in token is invalid or expired, please sign in again")}
 		elseif not ready then
 			info = {msg = luci.i18n.translate(core_err)}
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
@@ -7922,7 +7922,7 @@ function oix_checkin()
 			fs.writefile(path, "1")
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Successful")
 		elseif reply then
-			info = {msg = oix_cli_error(reply, "oixCloud check-in failed, please try again later")}
+			info = {msg = luci.i18n.translate(oix_cli_error(reply, "oixCloud check-in failed, please try again later"))}
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed")
 		else
 			fs.append_log(os.date("%Y-%m-%d %H:%M:%S") .. " [Info] oixCloud Checkin Failed! Please Check And Try Again...")
