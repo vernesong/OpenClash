@@ -160,15 +160,17 @@ jobs:
           # margin, which entry.js widens during scroll gestures to stop the one-frame
           # repaint flash on scrollbar drags.
           node build.mjs
-          # Minify page scripts (skip prebuilt *.min.js bundles and third-party files)
-          # --charset=utf8 keeps the sources byte-identical; the server-side template
-          # compile relies on the exact bytes (ascii charset would escape non-ASCII text).
+          # Minify page scripts (skip prebuilt *.min.js bundles and third-party files).
+          # --minify already enables syntax, whitespace and identifier compression; keep
+          # target=es2019 to match the iOS 12 / Safari 12 support floor of the CSS targets.
+          # --charset=utf8 keeps the sources byte-identical for the server-side template compile
+          # (ascii charset would escape non-ASCII text).
           JS_DIR="../../root/www/luci-static/resources/openclash/js"
           for js in "$JS_DIR"/*.js; do
             [ -f "$js" ] || continue
             case "$(basename "$js")" in *.min.js) continue ;; esac
             SIZE_BEFORE_JS=$(wc -c < "$js")
-            npx esbuild "$js" --minify --charset=utf8 --target=es2019 --outfile="$js.tmp"
+            npx esbuild "$js" --minify --legal-comments=none --drop:debugger --charset=utf8 --target=es2019 --outfile="$js.tmp"
             mv "$js.tmp" "$js"
             SIZE_AFTER_JS=$(wc -c < "$js")
             echo "$(basename "$js") minified: ${SIZE_BEFORE_JS} -> ${SIZE_AFTER_JS} bytes ($(( 100 - SIZE_AFTER_JS * 100 / SIZE_BEFORE_JS ))% reduction)"

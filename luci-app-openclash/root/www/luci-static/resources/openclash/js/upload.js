@@ -103,35 +103,18 @@ function uploadShowResult(message, isError)
 function backup_all_file(btn)
 {
 	ocSetBtnLoading(btn, true);
-	var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-	xhr.open('GET', '<%=luci.dispatcher.build_url("admin", "services", "openclash", "backup")%>', true);
-	xhr.responseType = 'blob';
-	xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-	xhr.onload = function() {
+	ApiCredentialManager.download('<%=luci.dispatcher.build_url("admin", "services", "openclash", "backup")%>', {
+		filename: 'Backup-OpenClash.tar.gz'
+	}, function(result) {
 		ocSetBtnLoading(btn, false);
-		if (ApiCredentialManager.isAuthFailure(xhr)) return;
-		if (xhr.status == 200 && xhr.response) {
-			var disposition = xhr.getResponseHeader('Content-Disposition') || '';
-			var match = disposition.match(/filename="?([^";]+)"?/);
-			var filename = match ? match[1] : 'Backup-OpenClash.tar.gz';
-			var blobUrl = URL.createObjectURL(xhr.response);
-			var a = document.createElement('a');
-			a.href = blobUrl;
-			a.download = filename;
-			document.body.appendChild(a);
-			a.click();
-			document.body.removeChild(a);
-			uploadShowResult('<%:Backup downloaded%>: ' + filename, false);
-			setTimeout(function() { URL.revokeObjectURL(blobUrl); }, 1000);
+		if (result && result.authFailed) return;
+		if (result && result.ok) {
+			ocDownloadBlob(result.blob, result.filename, 1000);
+			uploadShowResult('<%:Backup downloaded%>: ' + result.filename, false);
 		} else {
 			uploadShowResult('<%:Backup failed!%>', true);
 		}
-	};
-	xhr.onerror = function() {
-		ocSetBtnLoading(btn, false);
-		uploadShowResult('<%:Backup failed!%>', true);
-	};
-	xhr.send();
+	});
 	return false;
 };
 //]]>

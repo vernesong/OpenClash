@@ -241,8 +241,22 @@
         (window.requestIdleCallback || function(cb) { setTimeout(cb, 1); })(save);
     }
 
-    function refresh(inst, force) {
-        if (inst.timer) clearTimeout(inst.timer);
+    function scheduleRefresh(inst, delay, next) {
+        if (typeof next === 'function') {
+            next(delay);
+            return;
+        }
+        if (!inst.poller) {
+            inst.poller = ApiCredentialManager.createPoller(function(pollNext) {
+                refresh(inst, false, pollNext);
+            }, { interval: delay });
+        }
+        inst.poller.stop();
+        inst.poller.startAfter(delay);
+    }
+
+    function refresh(inst, force, next) {
+        if (typeof next !== 'function' && inst.poller) inst.poller.stop();
         if (force) inst.retry = 0;
 
         var cached = localStorage.getItem('oc_sub_info_by_file_' + inst.file);
@@ -263,6 +277,7 @@
             } else {
                 restoreLoadingState(inst);
             }
+            scheduleRefresh(inst, 30000, next);
             return;
         }
 
@@ -278,22 +293,31 @@
         }
 
         if (!shouldFetchNew) {
-            inst.timer = setTimeout(function() { refresh(inst, false); }, 15 * 60 * 1000);
+            scheduleRefresh(inst, 15 * 60 * 1000, next);
             return;
         }
 
         showLoadingState(inst);
 
-        ApiCredentialManager.get(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
+        ApiCredentialManager.post(SUB_INFO_URL, { filename: inst.filename, config_file: inst.file }, function(x, status) {
             if (!ApiCredentialManager.isValid() || ApiCredentialManager.isAuthFailure(x, status)) {
+                ApiCredentialManager.fail();
                 inst.retry = 0;
                 restoreLoadingState(inst);
+                scheduleRefresh(inst, 30000, next);
                 return;
             }
             if (OixAuth.isAuthFailure(x, status)) {
                 OixAuth.fail(OixAuth.messageFrom(x, status));
                 inst.retry = 0;
                 restoreLoadingState(inst);
+                scheduleRefresh(inst, 30000, next);
+                return;
+            }
+            if (ocSubInfoIsTransient(x, status)) {
+                inst.retry = 0;
+                showLoadingState(inst);
+                scheduleRefresh(inst, 5000, next);
                 return;
             }
             var providers = status && status.providers ? status.providers : null;
@@ -309,7 +333,7 @@
             if (needsErrorHandling && !noSubUrl && inst.retry <= 0) {
                 inst.retry++;
                 showLoadingState(inst);
-                inst.timer = setTimeout(function() { refresh(inst, false); }, 5000);
+                scheduleRefresh(inst, 5000, next);
                 return;
             }
 
@@ -326,7 +350,7 @@
                 storeSubInfo(inst, failInfo);
                 displayProgressbar(inst, failInfo);
             }
-            inst.timer = setTimeout(function() { refresh(inst, false); }, 15 * 60 * 1000);
+            scheduleRefresh(inst, 15 * 60 * 1000, next);
         }, { ocPriority: (force || inst.retry > 0) ? 1 : 3 });
     }
 
@@ -341,7 +365,7 @@
             filename: root.getAttribute('data-sub-name') || file,
             file: file,
             retry: 0,
-            timer: null,
+            poller: null,
             loadingSnapshot: null,
             lastRenderedData: null
         };
@@ -392,7 +416,7 @@
             }
             var filename = inst.filename;
             var callback = "OcSubInfo.refreshById('" + inst.id + "', true)";
-            ApiCredentialManager.get(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
+            ApiCredentialManager.post(SUBSCRIBE_DATA_URL, { filename: filename, config_file: inst.file }, function(x, status) {
                 if (ApiCredentialManager.isAuthFailure(x, status) || !ApiCredentialManager.isValid()) return;
                 if (!x || x.status !== 200 || !status) {
                     ocAlert('<%:Failed to get subscribe data%>');

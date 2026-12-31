@@ -617,7 +617,7 @@ var ConfigEditor = {
             self.currentEditorMode = editorKey;
 
             var exts = [];
-            var isDark = isDarkBackground(document.body);
+            var isDark = ocIsDarkBackground(document.body);
             var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
             exts.push(CM6.themeExtension(isDark));
             if (topSearch) exts.push(topSearch);
@@ -861,7 +861,7 @@ var ConfigEditor = {
             container.innerHTML = '';
             if (self.editorInstance) self.destroyEditor();
 
-            var isDark = isDarkBackground(document.body);
+            var isDark = ocIsDarkBackground(document.body);
             var themeExt = CM6.themeExtension(isDark);
             var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
             var extA = [CM6.baseExtensions([], { holdRows: 150 }), themeExt, CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];

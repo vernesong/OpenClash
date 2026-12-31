@@ -6,7 +6,7 @@ function import_file_name(btn, option, file_path) {
 	if (!ApiCredentialManager.isValid()) return false;
 	ocPrompt('<%:Paste the name of the new file (including the extension) here:%>', '', function(value, setError, close) {
 		if (!value) return;
-		XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "create_file")%>', {filename: value, filepath: file_path}, function(x, status) {
+		ApiCredentialManager.post('<%=luci.dispatcher.build_url("admin", "services", "openclash", "create_file")%>', {filename: value, filepath: file_path}, function(x, status) {
 			if (ApiCredentialManager.isAuthFailure(x, status)) return;
 			if (x && x.status == 200)
 			{

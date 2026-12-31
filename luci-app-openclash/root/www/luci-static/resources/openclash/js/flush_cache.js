@@ -12,7 +12,7 @@ function ocFlushCache(btn, opts) {
     btn.disabled = true;
     btn.value = '<%:Flushing...%> ';
     if (statusEl) { statusEl.textContent = ''; statusEl.className = 'oc-flush-status'; }
-    XHR.get(opts.url, null, function(x, status) {
+    ApiCredentialManager.get(opts.url, null, function(x, status) {
         var msg, ok;
         btn.disabled = false;
         if (ApiCredentialManager.isAuthFailure(x, status)) {

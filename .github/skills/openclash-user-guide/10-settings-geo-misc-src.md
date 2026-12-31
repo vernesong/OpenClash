@@ -152,7 +152,7 @@
 | `src_ip=localnetwork` | `ip saddr @localnetwork` | `-m set --match-set localnetwork src` |
 | 接口 | `iifname "接口名"` | `-i 接口名` |
 | 用户 | `meta skuid UID`（仅 OUTPUT） | `-m owner --uid-owner UID` |
-| DSCP | `ip dscp 值` | `dscp` 模块，不可用时跳过并警告 `iptables DSCP module not available` |
+| DSCP | IPv4 `ip dscp 值`；IPv6 `ip6 dscp 值` | `dscp` 模块，不可用时跳过并警告 `iptables DSCP module not available` |
 
 - **Fake-IP 排除**: 所有规则自动加 `ip daddr != {198.18.0.0/16}`，避免影响 Fake-IP 内部映射
 - **drop→return**: `target=drop` 在 nat 链（`openclash` / `openclash_output` / `openclash_post`）实际为 `return`（跳过代理），mangle 链保持真 `drop`；两种后端一致

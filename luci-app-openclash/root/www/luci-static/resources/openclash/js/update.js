@@ -6,10 +6,7 @@
     var smart_enable = document.getElementById('SMART_ENABLE');
     var versionTabMode = document.getElementById('selectPopup').classList.contains('select-popup-tab');
     var currentDownloadType = 'one_key';
-    var refreshTimer = null;
-    var updateInfoTimer = null;
-    var versionRetryTimer = null;
-    var retryTimer = null;
+    var pollers = {};
     var addrInfoBusy = false;
     var addrInfoXHR = null;
     var addrInfoError = false;
@@ -31,6 +28,22 @@
     var infoCache = {};
     var currentProxyAddr = '';
     var addrSortDirty = true;
+
+    function startUpdatePoller(name, task, interval) {
+        stopUpdatePoller(name);
+        pollers[name] = ApiCredentialManager.createPoller(function(next) {
+            task();
+            next();
+        }, { interval: interval });
+        pollers[name].start(false);
+    }
+
+    function stopUpdatePoller(name) {
+        if (pollers[name]) {
+            pollers[name].stop();
+            delete pollers[name];
+        }
+    }
 
     function isValidURL(str) {
         var pattern = new RegExp('^(https?:\\/\\/)?'+ // protocol
@@ -359,7 +372,7 @@
         var val = row.dataset.value;
         if (!val) return;
         var newVal = (val === currentProxyAddr) ? '0' : val;
-        XHR.get('<%=url("admin", "services", "openclash", "save_github_address_mod")%>', {value: newVal}, function(x, data) {
+        ApiCredentialManager.post('<%=url("admin", "services", "openclash", "save_github_address_mod")%>', {value: newVal}, function(x, data) {
             if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (x && x.status == 200) {
                 currentProxyAddr = newVal;
@@ -377,7 +390,7 @@
 
     function refreshInstalledVersions() {
         if (!ApiCredentialManager.isValid()) return;
-        XHR.get('<%=url("admin", "services", "openclash", "update")%>', null, function(x, st) {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "update")%>', null, function(x, st) {
             if (ApiCredentialManager.isAuthFailure(x, st)) return;
             if (x && x.status == 200 && st) applyInstalledVersions(st);
         });
@@ -393,7 +406,7 @@
             document.getElementById('select-plugin-ver').disabled = true;
             document.getElementById('select-core-ver').disabled = true;
         }
-        XHR.get('<%=url("admin", "services", "openclash", "update")%>', null, function(x, st) {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "update")%>', null, function(x, st) {
             if (ApiCredentialManager.isAuthFailure(x, st)) {
                 if (!silent) {
                     core_version.disabled = false;
@@ -439,10 +452,8 @@
 
     function initAllData() {
         fetchUpdateInfo();
-        if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-        refreshTimer = setInterval(refreshAddrInfo, ocRandomInterval(10000, 20000));
-        if (updateInfoTimer) { clearInterval(updateInfoTimer); updateInfoTimer = null; }
-        updateInfoTimer = setInterval(function() { fetchUpdateInfo({silent: true}); }, ocRandomInterval(15000, 30000));
+        startUpdatePoller('refresh', refreshAddrInfo, ocRandomInterval(10000, 20000));
+        startUpdatePoller('updateInfo', function() { fetchUpdateInfo({silent: true}); }, ocRandomInterval(15000, 30000));
     }
 
     function fetchVersionHistory(force, opts) {
@@ -509,138 +520,67 @@
         pluginSelect.innerHTML = '<option value="__latest__"><%:Latest%></option>';
         coreSelect.innerHTML = '<option value="__latest__"><%:Latest%></option>';
 
-        var url = '<%=url("admin", "services", "openclash", "version_history")%>?' +
-            Object.keys(params).map(function(k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-        xhr.timeout = 0;
-        xhr.open('GET', url, true);
-        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-        var lastLen = 0;
-        var pendingBuf = '';
-        xhr.onprogress = function() {
-            if (xhr.ocAuthBlocked || xhr.status != 200) return;
-            var text = xhr.responseText;
-            if (text.length <= lastLen) return;
-            var newText = text.substring(lastLen);
-            lastLen = text.length;
-            pendingBuf += newText;
-            var lines = pendingBuf.split('\n');
-            pendingBuf = lines.pop();
-            for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].trim();
-                if (!line) continue;
-                try {
-                    var entry = JSON.parse(line);
-                    if (entry.complete) {
-                        if (entry.error) {
-                            showHint('<%:Failed to get version history%>');
-                            pluginSelect.disabled = true;
-                            coreSelect.disabled = true;
-                            if (!versionRetryTimer) {
-                                versionRetryTimer = setInterval(fetchVersionHistory, 10000);
-                            }
-                        } else {
-                            pluginSelect.disabled = false;
-                            coreSelect.disabled = false;
-                            if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
-                        }
-                        continue;
-                    }
-                    appendHistoryEntry(entry);
-                } catch(e) {}
-            }
-        };
-        xhr.onload = function() {
-            if (ApiCredentialManager.isAuthFailure(xhr)) {
-                ApiCredentialManager.fail();
-                if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
-                restoreHistoryView();
-                if (statusBar) statusBar.textContent = ApiCredentialManager.message || '<%:Login session expired, please log in again%>';
-                return;
-            }
-            if (xhr.status != 200 || !xhr.responseText) {
-                showHint('<%:Failed to get version history%>');
-                if (!versionRetryTimer) {
-                    versionRetryTimer = setInterval(fetchVersionHistory, 10000);
-                }
-                return;
-            }
-            var text = xhr.responseText;
-            if (text.length > lastLen) {
-                var newText = text.substring(lastLen);
-                lastLen = text.length;
-                pendingBuf += newText;
-                var lines = pendingBuf.split('\n');
-                pendingBuf = lines.pop();
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i].trim();
-                    if (!line) continue;
-                    try {
-                        var entry = JSON.parse(line);
-                        if (entry.complete) {
-                            if (entry.error) {
-                                showHint('<%:Failed to get version history%>');
-                                pluginSelect.disabled = true;
-                                coreSelect.disabled = true;
-                                if (!versionRetryTimer) {
-                                    versionRetryTimer = setInterval(fetchVersionHistory, 10000);
-                                }
-                            } else {
-                                pluginSelect.disabled = false;
-                                coreSelect.disabled = false;
-                                if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
-                            }
-                            continue;
-                        }
-                        appendHistoryEntry(entry);
-                    } catch(e) {}
-                }
-            }
-            if (pendingBuf && pendingBuf.trim()) {
-                var line = pendingBuf.trim();
-                pendingBuf = '';
-                try {
-                    var entry = JSON.parse(line);
-                    if (entry.complete) {
-                        if (entry.error) {
-                            showHint('<%:Failed to get version history%>');
-                            pluginSelect.disabled = true;
-                            coreSelect.disabled = true;
-                            if (!versionRetryTimer) {
-                                versionRetryTimer = setInterval(fetchVersionHistory, 10000);
-                            }
-                        } else {
-                            pluginSelect.disabled = false;
-                            coreSelect.disabled = false;
-                            if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
+        var url = '<%=url("admin", "services", "openclash", "version_history")%>';
+        var processHistoryEntry = function(line) {
+            var trimmed = String(line || '').trim();
+            if (!trimmed) return;
+            try {
+                var entry = JSON.parse(trimmed);
+                if (entry.complete) {
+                    if (entry.error) {
+                        showHint('<%:Failed to get version history%>');
+                        pluginSelect.disabled = true;
+                        coreSelect.disabled = true;
+                        if (!pollers.versionRetry) {
+                            startUpdatePoller('versionRetry', fetchVersionHistory, 10000);
                         }
                     } else {
-                        appendHistoryEntry(entry);
+                        pluginSelect.disabled = false;
+                        coreSelect.disabled = false;
+                        stopUpdatePoller('versionRetry');
                     }
-                } catch(e) {}
-            }
-
+                    return;
+                }
+                appendHistoryEntry(entry);
+            } catch(e) {}
         };
-        xhr.onerror = function() {
-            if (xhr.ocAuthBlocked || !ApiCredentialManager.isValid()) return;
-            showHint('<%:Failed to get version history%>');
-            if (!versionRetryTimer) {
-                versionRetryTimer = setInterval(fetchVersionHistory, 10000);
+        var xhr = ApiCredentialManager.stream('POST', url, params, {
+            onLine: function(line, xhr) {
+                if (xhr.ocAuthBlocked || xhr.status != 200) return;
+                processHistoryEntry(line);
+            },
+            onLoad: function(xhr) {
+                if (ApiCredentialManager.isAuthFailure(xhr)) {
+                    ApiCredentialManager.fail();
+                    stopUpdatePoller('versionRetry');
+                    restoreHistoryView();
+                    if (statusBar) statusBar.textContent = ApiCredentialManager.message || '<%:Login session expired, please log in again%>';
+                    return;
+                }
+                if (xhr.status != 200 || !xhr.responseText) {
+                    showHint('<%:Failed to get version history%>');
+                    if (!pollers.versionRetry) startUpdatePoller('versionRetry', fetchVersionHistory, 10000);
+                    return;
+                }
+            },
+            onError: function(xhr) {
+                if (xhr.ocAuthBlocked || !ApiCredentialManager.isValid()) return;
+                showHint('<%:Failed to get version history%>');
+                if (!pollers.versionRetry) startUpdatePoller('versionRetry', fetchVersionHistory, 10000);
+            },
+            onLoadEnd: function(xhr) {
+                if (versionHistoryXHR === xhr) {
+                    versionHistoryXHR = null;
+                    versionHistoryBusy = false;
+                }
+                if (ApiCredentialManager.isValid()) updateDataStatus({ version: true });
             }
-        };
-        xhr.onloadend = function() {
-            if (versionHistoryXHR === xhr) {
-                versionHistoryXHR = null;
-                versionHistoryBusy = false;
-            }
-            if (ApiCredentialManager.isValid()) updateDataStatus({ version: true });
-        };
-        xhr.send();
+        }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
         versionHistoryXHR = xhr;
     }
 
     function saveOptions() {
-        XHR.get('<%=url("admin", "services", "openclash", "save_corever_branch")%>', {
+        ApiCredentialManager.post('<%=url("admin", "services", "openclash", "save_corever_branch")%>', {
             core_ver: core_version.value,
             release_branch: release_branch.value,
             smart_enable: smart_enable.value
@@ -659,8 +599,8 @@
 
     function onBranchChange() {
         fetchedBranch = release_branch.value;
-        if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
-        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+        stopUpdatePoller('versionRetry');
+        stopUpdatePoller('retry');
         saveOptions();
         resetDataStatus(true);
         fetchVersionHistory(false, {cancel: true});
@@ -854,14 +794,7 @@
             clearAddrRows();
         }
         if (opts && opts.user && !addrDataReceived) setAddrListLoading(true);
-        var url = '<%=url("admin", "services", "openclash", "addr_info")%>?' +
-            Object.keys(params).map(function(k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-        xhr.timeout = 0;
-        xhr.open('GET', url, true);
-        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-        var lastLen = 0;
-        var pendingBuf = '';
+        var url = '<%=url("admin", "services", "openclash", "addr_info")%>';
         var processAddrInfo = function(info) {
             if (!info) return false;
             if (info.complete) {
@@ -882,91 +815,57 @@
             rows.forEach(function(row) { updateAddrRow(row, addrUrl, info); });
             return false;
         };
-        xhr.onprogress = function() {
-            if (xhr.ocAuthBlocked || xhr.status != 200) return;
-            var text = xhr.responseText;
-            if (text.length <= lastLen) return;
-            var newText = text.substring(lastLen);
-            lastLen = text.length;
-            pendingBuf += newText;
-            var lines = pendingBuf.split('\n');
-            pendingBuf = lines.pop();
-            for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].trim();
-                if (!line) continue;
-                try {
-                    if (processAddrInfo(JSON.parse(line))) return;
-                } catch(e) {}
-            }
-        };
-        xhr.onload = function() {
-            if (ApiCredentialManager.isAuthFailure(xhr)) {
-                ApiCredentialManager.fail();
-                if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
-                if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-                setAddrListLoading(false);
-                restoreAddrView(authSnapshot);
-                var statusBar = document.getElementById('addr-list-status');
-                if (statusBar) statusBar.textContent = ApiCredentialManager.message || '<%:Login session expired, please log in again%>';
-                return;
-            }
-            if (xhr.status != 200 || !xhr.responseText) {
-                if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
-                if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+        var xhr = ApiCredentialManager.stream('POST', url, params, {
+            onLine: function(line, xhr) {
+                if (xhr.ocAuthBlocked || xhr.status != 200) return;
+                var trimmed = String(line || '').trim();
+                if (!trimmed) return;
+                try { processAddrInfo(JSON.parse(trimmed)); } catch(e) {}
+            },
+            onLoad: function(xhr) {
+                if (ApiCredentialManager.isAuthFailure(xhr)) {
+                    ApiCredentialManager.fail();
+                    stopUpdatePoller('retry');
+                    stopUpdatePoller('refresh');
+                    setAddrListLoading(false);
+                    restoreAddrView(authSnapshot);
+                    var statusBar = document.getElementById('addr-list-status');
+                    if (statusBar) statusBar.textContent = ApiCredentialManager.message || '<%:Login session expired, please log in again%>';
+                    return;
+                }
+                if (xhr.status != 200 || !xhr.responseText) {
+                    stopUpdatePoller('retry');
+                    stopUpdatePoller('refresh');
+                    addrInfoError = true;
+                    setAddrListLoading(false);
+                    restoreAddrView(authSnapshot);
+                    startUpdatePoller('retry', refreshAddrInfo, 10000);
+                    return;
+                }
+                addrInfoError = false;
+
+                stopUpdatePoller('retry');
+                if (!pollers.refresh) {
+                    startUpdatePoller('refresh', refreshAddrInfo, ocRandomInterval(10000, 20000));
+                }
+            },
+            onError: function(xhr) {
+                if (xhr.ocAuthBlocked || !ApiCredentialManager.isValid()) return;
+                stopUpdatePoller('refresh');
+                stopUpdatePoller('retry');
                 addrInfoError = true;
                 setAddrListLoading(false);
                 restoreAddrView(authSnapshot);
-                if (!retryTimer) {
-                    retryTimer = setInterval(refreshAddrInfo, 10000);
+                startUpdatePoller('retry', refreshAddrInfo, 10000);
+            },
+            onLoadEnd: function(xhr) {
+                if (addrInfoXHR === xhr) {
+                    addrInfoXHR = null;
+                    addrInfoBusy = false;
                 }
-                return;
+                if (ApiCredentialManager.isValid() && opts && opts.user) updateDataStatus({ addr: true });
             }
-            addrInfoError = false;
-            var text = xhr.responseText;
-            if (text.length > lastLen) {
-                var newText = text.substring(lastLen);
-                lastLen = text.length;
-                pendingBuf += newText;
-                var lines = pendingBuf.split('\n');
-                pendingBuf = lines.pop();
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i].trim();
-                    if (!line) continue;
-                    try {
-                        if (processAddrInfo(JSON.parse(line))) return;
-                    } catch(e) {}
-                }
-            }
-            if (pendingBuf && pendingBuf.trim()) {
-                var tail = pendingBuf.trim();
-                pendingBuf = '';
-                try {
-                    if (processAddrInfo(JSON.parse(tail))) return;
-                } catch(e) {}
-            }
-
-            if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
-            if (!refreshTimer) {
-                refreshTimer = setInterval(refreshAddrInfo, ocRandomInterval(10000, 20000));
-            }
-        };
-        xhr.onerror = function() {
-            if (xhr.ocAuthBlocked || !ApiCredentialManager.isValid()) return;
-            if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-            if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
-            addrInfoError = true;
-            setAddrListLoading(false);
-            restoreAddrView(authSnapshot);
-            retryTimer = setInterval(refreshAddrInfo, 10000);
-        };
-        xhr.onloadend = function() {
-            if (addrInfoXHR === xhr) {
-                addrInfoXHR = null;
-                addrInfoBusy = false;
-            }
-            if (ApiCredentialManager.isValid() && opts && opts.user) updateDataStatus({ addr: true });
-        };
-        xhr.send();
+        }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
         addrInfoXHR = xhr;
     }
 
@@ -1117,10 +1016,10 @@
             var params = {download_url: dlUrl};
             if (targetCoreVer) params.version = targetCoreVer;
             if (addr && addr !== '') params.url = addr;
-            XHR.get('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
+            ApiCredentialManager.post('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
         } else {
             var pParams = {url: addr, download_url: dlUrl, update_type: 'plugin'};
-            XHR.get('<%=url("admin", "services", "openclash", "one_key_update")%>', pParams, function() {});
+            ApiCredentialManager.post('<%=url("admin", "services", "openclash", "one_key_update")%>', pParams, function() {});
         }
     }
 
@@ -1195,7 +1094,7 @@
                 addrSortDirty = true;
                 renderProxyStates();
                 refreshAddrInfo({merge: true, cancel: true, user: true});
-                XHR.get('<%=url("admin", "services", "openclash", "save_custom_addr")%>', {addr: val}, function(x, data) {
+                ApiCredentialManager.post('<%=url("admin", "services", "openclash", "save_custom_addr")%>', {addr: val}, function(x, data) {
                     if (ApiCredentialManager.isAuthFailure(x, data)) return;
                     if (!x || x.status != 200) showHint('<%:Failed to save%>');
                 });
@@ -1297,14 +1196,14 @@
                 var params = {download_url: coreURL};
                 if (coreVer) params.version = coreVer;
                 if (addr && addr !== '') params.url = addr;
-                XHR.get('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
+                ApiCredentialManager.post('<%=url("admin", "services", "openclash", "core_download")%>', params, function() {});
             } else {
                 var pluginURL = buildDownloadURL(addr, 'plugin', r, pluginVer, pluginSHA, arch);
                 var oneKeyParams = {url: addr};
                 if (!pluginSame) {
                     oneKeyParams.download_url = pluginURL;
                 }
-                XHR.get('<%=url("admin", "services", "openclash", "one_key_update")%>', oneKeyParams, function() {});
+                ApiCredentialManager.post('<%=url("admin", "services", "openclash", "one_key_update")%>', oneKeyParams, function() {});
             }
         }
     }
@@ -1319,14 +1218,14 @@
         setAddrListLoading(true);
         forceRefresh = true;
         clearAddrRows();
-        if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
-        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
-        if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-        if (updateInfoTimer) { clearInterval(updateInfoTimer); updateInfoTimer = null; }
+        stopUpdatePoller('versionRetry');
+        stopUpdatePoller('retry');
+        stopUpdatePoller('refresh');
+        stopUpdatePoller('updateInfo');
         fetchedBranch = null;
         fetchUpdateInfo({force: true, addrSnapshot: addrSnapshot});
-        refreshTimer = setInterval(refreshAddrInfo, ocRandomInterval(10000, 20000));
-        updateInfoTimer = setInterval(function() { fetchUpdateInfo({silent: true}); }, ocRandomInterval(30000, 60000));
+        startUpdatePoller('refresh', refreshAddrInfo, ocRandomInterval(10000, 20000));
+        startUpdatePoller('updateInfo', function() { fetchUpdateInfo({silent: true}); }, ocRandomInterval(30000, 60000));
     }
 
     function closeSelectPopup() {
@@ -1345,10 +1244,10 @@
         addrInfoBusy = false;
         versionHistoryBusy = false;
         if (!logStream || !logStream.isRunning()) { showDefaultNote(); }
-        if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-        if (updateInfoTimer) { clearInterval(updateInfoTimer); updateInfoTimer = null; }
-        if (versionRetryTimer) { clearInterval(versionRetryTimer); versionRetryTimer = null; }
-        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+        stopUpdatePoller('refresh');
+        stopUpdatePoller('updateInfo');
+        stopUpdatePoller('versionRetry');
+        stopUpdatePoller('retry');
         customInput.classList.add('oc-hidden');
         addBtn.classList.add('oc-hidden');
     }
@@ -1367,7 +1266,7 @@
                 return;
             }
             ocSetBtnBusy(btn, true, '<%:Removing...%>');
-            XHR.get('<%=url("admin", "services", "openclash", "remove_all_core")%>', null, function(x, data) {
+            ApiCredentialManager.get('<%=url("admin", "services", "openclash", "remove_all_core")%>', null, function(x, data) {
                 ocSetBtnBusy(btn, false);
                 if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 if (x && x.status == 200) refreshInstalledVersions();
@@ -1382,27 +1281,15 @@
         var endpoint = document.getElementById('BACKUP_SELECT').value;
         var url = '<%=url("admin", "services", "openclash")%>/' + endpoint;
         ocSetBtnBusy(btn, true, '<%:Backing up...%>');
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-        xhr.open('GET', url, true);
-        xhr.responseType = 'blob';
-        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-        xhr.onload = function() {
+        ApiCredentialManager.download(url, { filename: endpoint + '.tar.gz' }, function(result) {
             ocSetBtnBusy(btn, false);
-            if (ApiCredentialManager.isAuthFailure(xhr)) return;
-            if (xhr.status == 200 && xhr.response) {
-                var disposition = xhr.getResponseHeader('Content-Disposition') || '';
-                var match = disposition.match(/filename="?([^";]+)"?/);
-                var filename = match ? match[1] : endpoint + '.tar.gz';
-                ocDownloadBlob(xhr.response, filename, 1000);
+            if (result && result.authFailed) return;
+            if (result && result.ok) {
+                ocDownloadBlob(result.blob, result.filename, 1000);
             } else {
                 showHint('<%:Backup failed!%>');
             }
-        };
-        xhr.onerror = function() {
-            ocSetBtnBusy(btn, false);
-            showHint('<%:Backup failed!%>');
-        };
-        xhr.send();
+        });
         return false;
     }
 
@@ -1420,7 +1307,7 @@
                 return;
             }
             ocSetBtnBusy(btn, true, '<%:Restoring...%>');
-            XHR.get('<%=url("admin", "services", "openclash", "restore")%>', null, function(x, data) {
+            ApiCredentialManager.get('<%=url("admin", "services", "openclash", "restore")%>', null, function(x, data) {
                 ocSetBtnBusy(btn, false);
                 if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 if (x && x.status == 200) {

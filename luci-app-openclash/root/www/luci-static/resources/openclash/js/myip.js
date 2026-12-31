@@ -67,52 +67,62 @@
     };
 
     function startHttpInterval() {
+        if (refresh_http) { refresh_http.stop(); refresh_http = null; }
         if (!ApiCredentialManager.isValid() || unlock_view) return;
-        if (refresh_http) clearInterval(refresh_http);
-        refresh_http = setInterval(HTTP.runcheck, ocRandomInterval(INTERVAL.HTTP_CHECK_MIN, INTERVAL.HTTP_CHECK_MAX));
+        refresh_http = ApiCredentialManager.createPoller(function(next) {
+            HTTP.runcheck();
+            next(ocRandomInterval(INTERVAL.HTTP_CHECK_MIN, INTERVAL.HTTP_CHECK_MAX));
+        }, { interval: function() { return ocRandomInterval(INTERVAL.HTTP_CHECK_MIN, INTERVAL.HTTP_CHECK_MAX); } });
+        refresh_http.start(false);
     }
 
-    var unlock_timers = {};
+    var unlock_pollers = {};
 
     function stopUnlockTimers() {
-        Object.keys(unlock_timers).forEach(function(key) {
-            clearTimeout(unlock_timers[key]);
-            delete unlock_timers[key];
+        Object.keys(unlock_pollers).forEach(function(key) {
+            unlock_pollers[key].stop();
+            delete unlock_pollers[key];
         });
     }
 
-    // Periodic checks run on staggered per-service timers so they never fire as one batch.
+    // Periodic checks run on staggered per-service pollers so they never fire as one batch.
     function startUnlockTimers() {
         stopUnlockTimers();
         if (!ApiCredentialManager.isValid() || !unlock_view || unlock_gear) return;
         var keys = UNLOCK_SERVICES.map(function(s) { return s.key; }).filter(unlock_is_selected);
         keys.forEach(function(key, i) {
-            var tick = function() {
-                delete unlock_timers[key];
-                if (!ApiCredentialManager.isValid() || !unlock_view || unlock_gear) return;
+            var poller = ApiCredentialManager.createPoller(function(next) {
+                if (!ApiCredentialManager.isValid() || !unlock_view || unlock_gear) {
+                    if (poller) poller.stop();
+                    delete unlock_pollers[key];
+                    return;
+                }
                 if (!Object.keys(unlock_find_keys).length && !unlock_xhrs[key]) {
                     run_unlock_check([key], false, true);
                 }
-                unlock_timers[key] = setTimeout(tick, ocRandomInterval(INTERVAL.UNLOCK_CHECK_MIN, INTERVAL.UNLOCK_CHECK_MAX));
-            };
+                next(ocRandomInterval(INTERVAL.UNLOCK_CHECK_MIN, INTERVAL.UNLOCK_CHECK_MAX));
+            }, { interval: function() { return ocRandomInterval(INTERVAL.UNLOCK_CHECK_MIN, INTERVAL.UNLOCK_CHECK_MAX); } });
+            unlock_pollers[key] = poller;
             var first = Math.round((i + 1) * ocRandomInterval(INTERVAL.UNLOCK_CHECK_MIN, INTERVAL.UNLOCK_CHECK_MAX) / keys.length);
-            unlock_timers[key] = setTimeout(tick, first);
+            poller.startAfter(first);
         });
     }
 
     function startIpInterval() {
-        if (refresh_ip) clearInterval(refresh_ip);
+        if (refresh_ip) { refresh_ip.stop(); refresh_ip = null; }
         if (!ApiCredentialManager.isValid() || localStorage.getItem('privacy_my_ip') === 'true') return;
-        refresh_ip = setInterval(
-            use_router_mode ? get_router_ip_info : myip_Load,
-            ocRandomInterval(INTERVAL.IP_CHECK_MIN, INTERVAL.IP_CHECK_MAX)
-        );
+        refresh_ip = ApiCredentialManager.createPoller(function(next) {
+            if (use_router_mode) get_router_ip_info();
+            else myip_Load();
+            next(ocRandomInterval(INTERVAL.IP_CHECK_MIN, INTERVAL.IP_CHECK_MAX));
+        }, { interval: function() { return ocRandomInterval(INTERVAL.IP_CHECK_MIN, INTERVAL.IP_CHECK_MAX); } });
+        refresh_ip.start(false);
     }
 
     function clearAllIntervals() {
-        if (refresh_http) { clearInterval(refresh_http); refresh_http = null; }
+        if (refresh_http) { refresh_http.stop(); refresh_http = null; }
         stopUnlockTimers();
-        if (refresh_ip) { clearInterval(refresh_ip); refresh_ip = null; }
+        if (refresh_ip) { refresh_ip.stop(); refresh_ip = null; }
     }
 
     function abortAllRequests() {
@@ -631,26 +641,15 @@
             svcDomains.forEach(function(d) { domainToSvc[d.domain] = d.svc; });
 
             if (httpCheckXHR) { try { httpCheckXHR.abort(); } catch(e) {} httpCheckXHR = null; }
-            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2, ocLane: 'stream' });
-            xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/website_check?domains=' + domainParam, true);
-            xhr.timeout = 0;
-            var lastIndex = 0;
-            var pendingBuf = '';
-
-            xhr.onprogress = function() {
-                if (myipRequestBlocked(xhr)) return;
-                var newText = xhr.responseText.substring(lastIndex);
-                lastIndex = xhr.responseText.length;
-                pendingBuf += newText;
-                var lines = pendingBuf.split('\n');
-                pendingBuf = lines.pop();
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i].trim();
-                    if (!line) continue;
+            httpCheckXHR = ApiCredentialManager.stream('GET', '/cgi-bin/luci/admin/services/openclash/website_check?domains=' + domainParam, null, {
+                onLine: function(line, xhr) {
+                    if (myipRequestBlocked(xhr)) return;
+                    var trimmed = line.trim();
+                    if (!trimmed) return;
                     try {
-                        var response = JSON.parse(line);
+                        var response = JSON.parse(trimmed);
                         var svc = domainToSvc[response.domain];
-                        if (!svc) continue;
+                        if (!svc) return;
                         if (response.success) {
                             updateCheckCard(svc, 'ok', response.response_time);
                         } else if (response.error === 'timeout') {
@@ -659,17 +658,13 @@
                             updateCheckCard(svc, 'denied');
                         }
                     } catch(e) {}
-                }
-            };
-
-            xhr.onerror = function() {
-                if (myipRequestBlocked(xhr)) return;
-                svcDomains.forEach(function(d) { updateCheckCard(d.svc, 'denied'); });
-            };
-
-            xhr.onloadend = function() { if (httpCheckXHR === xhr) httpCheckXHR = null; };
-            xhr.send();
-            httpCheckXHR = xhr;
+                },
+                onError: function(xhr) {
+                    if (myipRequestBlocked(xhr)) return;
+                    svcDomains.forEach(function(d) { updateCheckCard(d.svc, 'denied'); });
+                },
+                onLoadEnd: function(xhr) { if (httpCheckXHR === xhr) httpCheckXHR = null; }
+            }, { ocAllowInvalid: true, ocPriority: 2, ocLane: 'stream' });
         }
     };
 
@@ -726,13 +721,11 @@
 
     function unlock_load_services() {
         if (!ApiCredentialManager.isValid()) return;
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 2 });
-        xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/unlock_services', true);
-        xhr.timeout = 10000;
-        xhr.onloadend = function() {
+        ApiCredentialManager.get('/cgi-bin/luci/admin/services/openclash/unlock_services', null, function(xhr, data) {
             if (myipRequestBlocked(xhr) || xhr.status !== 200) return;
-            var data = null;
-            try { data = JSON.parse(xhr.responseText); } catch (e) { return; }
+            if (!data) {
+                try { data = JSON.parse(xhr.responseText); } catch (e) { return; }
+            }
             if (!data) return;
             if (typeof data.auto_ready !== 'undefined') {
                 unlock_auto_allowed = !!data.auto_ready;
@@ -751,8 +744,7 @@
                 unlock_fill_slots();
                 unlock_render_all();
             }
-        };
-        xhr.send();
+        }, { ocAllowInvalid: true, ocPriority: 2, timeout: 10000 });
     }
     unlock_load_services();
 
@@ -1071,19 +1063,17 @@
         if (selected.length !== 4) return;
         var ok = panel.querySelector('.myip-gear-ok');
         ok.disabled = true;
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1 });
-        xhr.open('POST', '/cgi-bin/luci/admin/services/openclash/unlock_services', true);
-        xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-        xhr.timeout = 15000;
-        xhr.onloadend = function() {
+        ApiCredentialManager.post('/cgi-bin/luci/admin/services/openclash/unlock_services', {
+            services: selected.join(',')
+        }, function(xhr, data) {
             ok.disabled = false;
             if (myipRequestBlocked(xhr)) return;
             var done = false;
             if (xhr.status === 200) {
-                try {
-                    var data = JSON.parse(xhr.responseText);
-                    done = !!(data && data.services && data.services.join(',') === selected.join(','));
-                } catch (e) {}
+                if (!data) {
+                    try { data = JSON.parse(xhr.responseText); } catch (e) {}
+                }
+                done = !!(data && data.services && data.services.join(',') === selected.join(','));
             }
             if (!done) {
                 ocToast('<%:Save failed%>', 'error');
@@ -1094,8 +1084,7 @@
             ocToast('<%:Saved%>', 'success');
             unlock_apply_view(true);
             run_unlock_check(null, true);
-        };
-        xhr.send('services=' + encodeURIComponent(selected.join(',')));
+        }, { ocAllowInvalid: true, ocPriority: 1, timeout: 15000 });
     }
 
     function unlock_gear_dom() {
@@ -1372,10 +1361,7 @@
         keys.forEach(function(key) {
             if (unlock_xhrs[key]) { left--; return; }
             unlock_set_pending(key, manual || !unlock_results[key], quiet);
-            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-            xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/unlock_check?service=' + encodeURIComponent(key), true);
-            xhr.timeout = 90000;
-            xhr.onloadend = function() {
+            var xhr = ApiCredentialManager.get('/cgi-bin/luci/admin/services/openclash/unlock_check?service=' + encodeURIComponent(key), null, function(xhr) {
                 if (myipRequestBlocked(xhr)) {
                     if (unlock_xhrs[key] === xhr) {
                         delete unlock_xhrs[key];
@@ -1414,8 +1400,7 @@
                 if (left || !unlock_view) return;
                 syncCardHeights();
                 unlock_notify_failure(list, manual);
-            };
-            xhr.send();
+            }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', timeout: 90000 });
             unlock_xhrs[key] = xhr;
         });
         unlock_sync_ribbons();
@@ -1436,37 +1421,24 @@
             unlock_set_pending(key, manual || !unlock_results[key], quiet);
         });
 
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
         var url = '/cgi-bin/luci/admin/services/openclash/unlock_check';
         if (list.length === 1) url += '?service=' + encodeURIComponent(list[0]);
-        xhr.open('GET', url, true);
-        xhr.timeout = 90000;
-        var lastIndex = 0;
-        var pendingBuf = '';
         var got = {};
-
-        xhr.onprogress = function() {
-            if (myipRequestBlocked(xhr)) return;
-            var newText = xhr.responseText.substring(lastIndex);
-            lastIndex = xhr.responseText.length;
-            pendingBuf += newText;
-            var lines = pendingBuf.split('\n');
-            pendingBuf = lines.pop();
-            for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].trim();
-                if (!line) continue;
+        var xhr = ApiCredentialManager.stream('GET', url, null, {
+            onLine: function(line, xhr) {
+                if (myipRequestBlocked(xhr)) return;
+                var trimmed = line.trim();
+                if (!trimmed) return;
                 var obj = null;
-                try { obj = JSON.parse(line); } catch (e) { continue; }
-                if (!obj || !obj.service || list.indexOf(obj.service) < 0) continue;
+                try { obj = JSON.parse(trimmed); } catch (e) { return; }
+                if (!obj || !obj.service || list.indexOf(obj.service) < 0) return;
                 got[obj.service] = true;
                 delete unlock_pending[obj.service];
                 unlock_results[obj.service] = { st: obj.st, region: obj.region || '', node: obj.node || '', ts: Date.now() };
                 unlock_save_results();
                 if (unlock_view) unlock_render(obj.service);
-            }
-        };
-
-        xhr.onloadend = function() {
+            },
+            onLoadEnd: function(xhr) {
             if (unlock_xhrs[list[0]] !== xhr) return;
             list.forEach(function(key) {
                 delete unlock_xhrs[key];
@@ -1493,9 +1465,8 @@
                 return;
             }
             unlock_notify_failure(list, manual);
-        };
-
-        xhr.send();
+            }
+        }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', timeout: 90000 });
         list.forEach(function(key) { unlock_xhrs[key] = xhr; });
         unlock_sync_ribbons();
     }
@@ -1539,10 +1510,7 @@
             unlock_find_keys[key] = true;
             unlock_set_find_buttons();
             unlock_set_pending(key, true);
-            var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-            xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/manual_stream_unlock_test?type=' + encodeURIComponent(UNLOCK_SERVICES[i].name) + '&result=1', true);
-            xhr.timeout = 300000;
-            xhr.onloadend = function() {
+            ApiCredentialManager.get('/cgi-bin/luci/admin/services/openclash/manual_stream_unlock_test?type=' + encodeURIComponent(UNLOCK_SERVICES[i].name) + '&result=1', null, function(xhr) {
                 if (myipRequestBlocked(xhr)) {
                     delete unlock_pending[key];
                     delete unlock_find_keys[key];
@@ -1581,8 +1549,7 @@
                 }
                 delete unlock_find_keys[key];
                 unlock_set_find_buttons();
-            };
-            xhr.send();
+            }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', timeout: 300000 });
         });
     }
 
@@ -1671,7 +1638,7 @@
                 var t = icon.querySelector('title');
                 if (t) t.textContent = '<%:Unlock Check%>';
             }
-            if (refresh_http) { clearInterval(refresh_http); refresh_http = null; }
+            if (refresh_http) { refresh_http.stop(); refresh_http = null; }
             if (httpCheckXHR) { try { httpCheckXHR.abort(); } catch (e) {} httpCheckXHR = null; }
             unlock_fill_slots();
             unlock_render_all();
@@ -1735,7 +1702,7 @@
         var isCurrentlyOpen = !document.getElementById('eye-open').classList.contains('oc-hidden');
 
         if (isCurrentlyOpen) {
-            if (refresh_ip) { clearInterval(refresh_ip); refresh_ip = null; }
+            if (refresh_ip) { refresh_ip.stop(); refresh_ip = null; }
             localStorage.setItem('privacy_my_ip', 'true');
             update_eye_icon(false);
 
@@ -1810,7 +1777,7 @@
     }
 
     function init_router_mode() {
-        if (refresh_ip) { clearInterval(refresh_ip); refresh_ip = null; }
+        if (refresh_ip) { refresh_ip.stop(); refresh_ip = null; }
 
         if (localStorage.getItem('privacy_my_ip') === 'true') {
             $$.getElementById('ip-ipip').innerHTML = '***.***.***.***';
@@ -1852,54 +1819,37 @@
     function get_router_ip_info() {
         if (!ApiCredentialManager.isValid()) return;
         if (ipCheckXHR) { try { ipCheckXHR.abort(); } catch(e) {} ipCheckXHR = null; }
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-        xhr.open('GET', '/cgi-bin/luci/admin/services/openclash/myip_check', true);
-        xhr.timeout = 35000;
-        var lastIndex = 0;
-        var pendingBuf = '';
-
-        xhr.onprogress = function() {
-            if (myipRequestBlocked(xhr)) return;
-            var newText = xhr.responseText.substring(lastIndex);
-            lastIndex = xhr.responseText.length;
-            pendingBuf += newText;
-            var lines = pendingBuf.split('\n');
-            pendingBuf = lines.pop();
-            for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].trim();
-                if (!line) continue;
+        ipCheckXHR = ApiCredentialManager.stream('GET', '/cgi-bin/luci/admin/services/openclash/myip_check', null, {
+            onLine: function(line, xhr) {
+                if (myipRequestBlocked(xhr)) return;
+                var trimmed = line.trim();
+                if (!trimmed) return;
                 try {
-                    var obj = JSON.parse(line);
+                    var obj = JSON.parse(trimmed);
                     if (obj.complete) {
                         addTitleOnOverflow();
                         return;
                     }
                     update_ip_single(obj);
                 } catch(e) {}
-            }
-        };
-
-        xhr.onload = function() {
-            if (myipRequestBlocked(xhr)) return;
-            if (xhr.status !== 200) {
+            },
+            onLoad: function(xhr) {
+                if (myipRequestBlocked(xhr)) return;
+                if (xhr.status !== 200) {
+                    if (!has_ip_cache()) show_querying_state();
+                }
+                addTitleOnOverflow();
+            },
+            onTimeout: function(xhr) {
+                if (myipRequestBlocked(xhr)) return;
                 if (!has_ip_cache()) show_querying_state();
-            }
-            addTitleOnOverflow();
-        };
-
-        xhr.ontimeout = function() {
-            if (myipRequestBlocked(xhr)) return;
-            if (!has_ip_cache()) show_querying_state();
-        };
-
-        xhr.onerror = function() {
-            if (myipRequestBlocked(xhr)) return;
-            if (!has_ip_cache()) show_querying_state();
-        };
-
-        xhr.onloadend = function() { if (ipCheckXHR === xhr) ipCheckXHR = null; };
-        xhr.send();
-        ipCheckXHR = xhr;
+            },
+            onError: function(xhr) {
+                if (myipRequestBlocked(xhr)) return;
+                if (!has_ip_cache()) show_querying_state();
+            },
+            onLoadEnd: function(xhr) { if (ipCheckXHR === xhr) ipCheckXHR = null; }
+        }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream', timeout: 35000 });
     }
 
     function update_ip_single(obj) {

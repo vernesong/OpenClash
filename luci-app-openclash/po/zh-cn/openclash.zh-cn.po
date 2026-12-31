@@ -6145,3 +6145,21 @@ msgstr "配置文件路径无效"
 
 msgid "Long-term"
 msgstr "长期"
+
+msgid "Access"
+msgstr "接入"
+
+msgid "Wired"
+msgstr "有线"
+
+msgid "2.4G"
+msgstr "2.4G"
+
+msgid "5G"
+msgstr "5G"
+
+msgid "6G"
+msgstr "6G"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

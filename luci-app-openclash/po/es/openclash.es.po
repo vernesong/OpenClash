@@ -6137,3 +6137,21 @@ msgstr "Ruta del archivo de configuración no válida"
 
 msgid "Long-term"
 msgstr "Largo plazo"
+
+msgid "Access"
+msgstr "Acceso"
+
+msgid "Wired"
+msgstr "Cable"
+
+msgid "2.4G"
+msgstr "2.4G"
+
+msgid "5G"
+msgstr "5G"
+
+msgid "6G"
+msgstr "6G"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

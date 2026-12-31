@@ -188,7 +188,6 @@ ocGuard: { if (window.ocSubconverterLoaded) break ocGuard; window.ocSubconverter
 
 		var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
 		var timeoutId;
-		var separator = proxyURL.indexOf('?') === -1 ? '?' : '&';
 
 		if (controller && signal) {
 			if (signal.aborted) controller.abort();
@@ -203,13 +202,15 @@ ocGuard: { if (window.ocSubconverterLoaded) break ocGuard; window.ocSubconverter
 			}, timeoutMs);
 		}
 
-		return ApiCredentialManager.fetch(proxyURL + separator + 'url=' + encodeURIComponent(versionURL), {
-			method: 'GET',
+		return ApiCredentialManager.fetch(proxyURL, {
+			method: 'POST',
 			credentials: 'same-origin',
 			cache: 'no-store',
 			headers: {
-				'Accept': 'application/json'
+				'Accept': 'application/json',
+				'Content-Type': 'application/x-www-form-urlencoded'
 			},
+			body: 'url=' + encodeURIComponent(versionURL),
 			signal: controller ? controller.signal : undefined,
 			ocAllowInvalid: true,
 			ocPriority: 3

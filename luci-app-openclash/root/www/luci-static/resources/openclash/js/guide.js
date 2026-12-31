@@ -886,7 +886,7 @@ var Guide = {
 
     get: function (url, params, cb, silent) {
         if (!ApiCredentialManager.isValid()) return;
-        XHR.get(url, params, function (x, data) {
+        ApiCredentialManager.get(url, params, function (x, data) {
             if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (!silent && (!x || x.status != 200)) {
                 console.warn('Guide request failed: ' + url);
@@ -958,7 +958,11 @@ var Guide = {
         this.watchExtra();
         var self = this;
         if (!this.timer) {
-            this.timer = setInterval(function () { self.refresh(false); }, 15000);
+            this.timer = ApiCredentialManager.createPoller(function (next) {
+                self.refresh(false);
+                next(15000);
+            }, { interval: 15000, canRun: function () { return self.running; } });
+            this.timer.start(false);
         }
         // the overview page keeps re-rendering its cards, so keep the spot glued to the target
         if (!this.layoutTimer) {
@@ -1003,7 +1007,7 @@ var Guide = {
         }, 180);
         document.body.classList.remove('oc-guide-open');
         if (this.timer) {
-            clearInterval(this.timer);
+            this.timer.stop();
             this.timer = null;
         }
         if (this.anchorTimer) {

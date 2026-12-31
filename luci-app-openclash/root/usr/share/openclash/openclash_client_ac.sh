@@ -5,7 +5,8 @@
 #        openclash_client_ac.sh wireless
 # exit: 0 ok, 1 invalid args, 3 sets missing (caller falls back to a firewall reload)
 
-# prints associated wireless client MACs (lowercase), one per line
+# prints associated wireless client MACs with interface and band, one per line:
+# <mac> <ifname> <2g|5g|6g|->
 if [ "$1" = "wireless" ]; then
    [ $# -eq 1 ] || exit 1
    command -v ubus >/dev/null 2>&1 || exit 0
@@ -15,6 +16,18 @@ if [ "$1" = "wireless" ]; then
    fi
    for dev in $WDEVS; do
       case "$dev" in *[!0-9A-Za-z_.-]*|"") continue ;; esac
+      BAND="-"
+      FREQ=""
+      if command -v iwinfo >/dev/null 2>&1; then
+         FREQ=$(iwinfo "$dev" info 2>/dev/null | awk 'match($0, /[0-9]+([.][0-9]+)? GHz/) { print substr($0, RSTART, RLENGTH-4); exit }')
+      fi
+      if [ -z "$FREQ" ]; then
+         FREQ=$(ubus call iwinfo info "{\"device\":\"$dev\"}" 2>/dev/null | jsonfilter -e '@.frequency' 2>/dev/null)
+      fi
+      if [ -n "$FREQ" ]; then
+         BAND=$(awk -v v="$FREQ" 'BEGIN { n=v+0; if (n > 100) n=n/1000; if (n >= 5.925) print "6g"; else if (n >= 4.9) print "5g"; else if (n >= 2.0) print "2g" }')
+         [ -z "$BAND" ] && BAND="-"
+      fi
       if command -v iwinfo >/dev/null 2>&1; then
          MACS=$(iwinfo "$dev" assoclist 2>/dev/null | awk '{print $1}')
       else
@@ -23,7 +36,7 @@ if [ "$1" = "wireless" ]; then
       for mac in $MACS; do
          case "$mac" in
             [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f])
-               printf '%s\n' "$mac" | tr 'A-F' 'a-f'
+               printf '%s %s %s\n' "$(printf '%s' "$mac" | tr 'A-F' 'a-f')" "$dev" "$BAND"
                ;;
          esac
       done
@@ -32,7 +45,10 @@ if [ "$1" = "wireless" ]; then
 fi
 
 # trigger kernel neighbour probes; the kernel writes the resulting NUD state
-# asynchronously (REACHABLE/FAILED), which the page reads on its next poll
+# asynchronously (REACHABLE/FAILED), which the page reads on its next poll.
+# Do not reintroduce ping/sleep watchdogs: under uWSGI threads > 1 SIGALRM and
+# SIGTERM can be inherited blocked (issue #5449), making BusyBox ping -W/-w and
+# TERM-based cleanup hang forever.
 if [ "$1" = "probe" ]; then
    shift
    while [ $# -ge 3 ]; do

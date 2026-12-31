@@ -30,7 +30,7 @@
   // open the cover on its own; slow or failed data requests must not trap the card
   var oixCollapseTimer = setTimeout(collapseCard, 2000);
 
-  var oixPollTimer = null;
+  var oixPoller = null;
   var oixInfoRequest = 0;
   var oixUsageDay, oixUsageUpdated, oixExpiryTimer, oixUsageOffset = 0;
   function oixUsageNow() { return Date.now() + oixUsageOffset; }
@@ -107,7 +107,7 @@
     if (!OixAuth.isValid()) { oixHandleAuthFailure(); return; }
     expireOixUsage();
     var request = ++oixInfoRequest;
-    XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_info")%>', null, function(x, status) {
+    ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_info")%>', null, function(x, status) {
       if (request !== oixInfoRequest) return;
       if (ApiCredentialManager.isAuthFailure(x, status)) {
         stopOixPoll();
@@ -140,20 +140,29 @@
 
   oixPollRefresh();
 
-  function startOixPoll() {
-    if (oixPollTimer || !ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
+  function oixPollDelay() {
     var remaining = 86400000 - (oixUsageNow() + 28800000) % 86400000;
     var untilExpiry = (Number(oixUsageUpdated) + 900) * 1000 - oixUsageNow();
-    oixPollTimer = setTimeout(function() {
-      oixPollTimer = null;
-      if (!document.hidden) { oixPollRefresh(); startOixPoll(); }
-    }, Math.min(60000, remaining, untilExpiry > 0 ? untilExpiry : 60000));
+    return Math.min(60000, remaining, untilExpiry > 0 ? untilExpiry : 60000);
+  }
+
+  function startOixPoll() {
+    if (!ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
+    if (oixPoller && oixPoller.isRunning()) return;
+    if (!oixPoller) {
+      oixPoller = ApiCredentialManager.createPoller(function(next) {
+        if (document.hidden) { next(oixPollDelay()); return; }
+        oixPollRefresh();
+        next(oixPollDelay());
+      }, { interval: oixPollDelay });
+    }
+    oixPoller.startAfter(oixPollDelay());
   }
 
   function stopOixPoll() {
-    if (oixPollTimer) {
-      clearTimeout(oixPollTimer);
-      oixPollTimer = null;
+    if (oixPoller) {
+      oixPoller.stop();
+      oixPoller = null;
     }
   }
 
@@ -217,7 +226,7 @@
     if (btn && btn.disabled) return;
     if (!ApiCredentialManager.isValid() || !OixAuth.isValid()) return;
     if (btn) btn.disabled = true;
-    XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_checkin")%>', null, function(x, status) {
+    ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "oix_checkin")%>', null, function(x, status) {
       if (btn) btn.disabled = false;
       if (ApiCredentialManager.isAuthFailure(x, status)) {
         stopOixPoll();

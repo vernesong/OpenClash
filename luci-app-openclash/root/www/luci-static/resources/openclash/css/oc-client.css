@@ -3867,11 +3867,12 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: var(--oc-color-fbb
 .oc .ac-th-cell:disabled { cursor: default; }
 .oc .ac-th-cell:not(:disabled):hover { color: var(--primary-color); }
 .oc .ac-th-cell .ac-sort-ind { font-size: var(--oc-px-8); line-height: normal; }
-.oc .ac-col-dev, .oc .ac-col-ctrl, .oc .ac-col-conns, .oc .ac-col-up, .oc .ac-col-down { display: flex; align-items: center; }
+.oc .ac-col-dev, .oc .ac-col-ctrl, .oc .ac-col-conns, .oc .ac-col-up, .oc .ac-col-down, .oc .ac-col-access { display: flex; align-items: center; }
 .oc .ac-col-dev { flex: 1 1 auto; min-width: 0; justify-content: center; }
 .oc .ac-col-ctrl { width: var(--oc-px-92); flex: 0 0 auto; justify-content: center; }
 .oc .ac-col-conns { width: var(--oc-px-52); flex: 0 0 auto; justify-content: center; }
 .oc .ac-col-up, .oc .ac-col-down { width: var(--oc-px-106); flex: 0 0 auto; justify-content: center; }
+.oc .ac-col-access { width: var(--oc-px-56); flex: 0 0 auto; justify-content: center; }
 
 .oc .ac-list {
     flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
@@ -3893,7 +3894,20 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: var(--oc-color-fbb
 .oc .ac-row:hover { background: var(--hover-bg); }
 .oc .ac-row.ac-offline .ac-dev,
 .oc .ac-row.ac-offline .ac-conns,
-.oc .ac-row.ac-offline .ac-rc { opacity: .55; }
+.oc .ac-row.ac-offline .ac-rc,
+.oc .ac-row.ac-offline .ac-access { opacity: .55; }
+.oc .ac-access { width: var(--oc-px-56); flex: 0 0 auto; display: flex; align-items: center; justify-content: center; min-width: 0; }
+.oc .ac-access-tag {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: var(--oc-px-17); box-sizing: border-box; padding: 0 var(--oc-px-6);
+    font-size: var(--oc-px-10-5); font-weight: 600; line-height: normal; white-space: nowrap;
+    border-radius: var(--radius-xs); color: var(--text-secondary);
+    background: var(--bg-light); border: var(--oc-px-1) solid var(--border-light);
+}
+.oc .ac-access-tag.ac-access-2g { color: var(--primary-color); background: var(--primary-a10); border-color: var(--primary-a20); }
+.oc .ac-access-tag.ac-access-5g { color: var(--info-color); background: var(--oc-color-rgba-59-130-246-0-1); border-color: var(--oc-color-rgba-59-130-246-0-30); }
+.oc .ac-access-tag.ac-access-6g { color: var(--violet); background: var(--violet-a15); border-color: var(--violet-a25); }
+.oc .ac-access-none { color: var(--text-secondary); font-size: var(--oc-px-11); }
 
 .oc .ac-dev { flex: 1 1 auto; display: flex; align-items: center; gap: var(--oc-px-8); min-width: 0; }
 /* reserved width keeps the name column still while the button fades in on hover */
@@ -4051,6 +4065,13 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: var(--oc-color-fbb
 .oc .ac-card.ac-w-sm .ac-rc { width: var(--oc-px-62); }
 .oc .ac-card.ac-w-sm .ac-col-ctrl,
 .oc .ac-card.ac-w-sm .ac-ctrl { width: var(--oc-px-86); }
+.oc .ac-card.ac-w-sm .ac-col-access,
+.oc .ac-card.ac-w-sm .ac-access { width: var(--oc-px-42); }
+.oc .ac-card.ac-w-sm .ac-th,
+.oc .ac-card.ac-w-sm .ac-row { gap: var(--oc-px-4); }
+.oc .ac-card.ac-w-sm .ac-th { padding-left: var(--oc-px-6); padding-right: var(--oc-px-6); }
+.oc .ac-card.ac-w-sm .ac-row { padding-left: var(--oc-px-6); padding-right: var(--oc-px-6); }
+.oc .ac-card.ac-w-sm .ac-access-tag { height: var(--oc-px-16); padding: 0 var(--oc-px-4); font-size: var(--oc-px-9); }
 /* the narrow card cannot spare the pin's full width or the hover pencil, names would
    collapse to a couple of characters; the name itself is the edit target anyway */
 .oc .ac-card.ac-w-sm .ac-pin { width: var(--oc-px-20); height: var(--oc-px-20); margin-right: var(--oc-px-neg-8); }
@@ -4087,6 +4108,8 @@ html[data-darkmode="true"] .oc .ac-warn .ac-warn-btn { color: var(--oc-color-fbb
 .oc .ac-card.ac-w-xs .ac-conns .ac-conns-label { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: var(--oc-px-3); font-size: var(--oc-px-10); font-weight: 500; color: var(--text-secondary); }
 .oc .ac-card.ac-w-xs .ac-conns .ac-conns-off-label { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: var(--oc-px-10); font-weight: 500; color: var(--text-secondary); }
 .oc .ac-card.ac-w-xs .ac-conns-off .ac-conns-dash { display: none; }
+.oc .ac-card.ac-w-xs .ac-access { width: auto; flex: 0 0 auto; }
+.oc .ac-card.ac-w-xs .ac-access-tag { height: var(--oc-px-16); padding: 0 var(--oc-px-4); font-size: var(--oc-px-9); }
 .oc .ac-card.ac-w-xs .ac-rc { width: auto; flex: 0 0 auto; gap: 0; }
 /* rates stay one right-anchored block; 10px covers the longest value inside the line */
 .oc .ac-card.ac-w-xs .ac-rates { display: flex; align-items: center; gap: var(--oc-px-8); margin-left: auto; flex: 0 0 auto; }

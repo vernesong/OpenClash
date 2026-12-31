@@ -17,7 +17,7 @@
 
 		if (legend && output)
 		{
-			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_connection")%>', {addr: addr}, function(x, status) {
+			ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_connection")%>', {addr: addr}, function(x, status) {
 				if (ApiCredentialManager.isAuthFailure(x, status)) {
 					legend.textContent = '<%:Connection Test Result%>';
 					output.innerHTML = '<span class="error"></span>';
@@ -111,7 +111,7 @@
 
 		if (legend && output)
 		{
-			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_dns")%>', {addr: addr}, function(x, status) {
+			ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "diag_dns")%>', {addr: addr}, function(x, status) {
 				if (ApiCredentialManager.isAuthFailure(x, status)) {
 					legend.textContent = '<%:DNS Test Result%>';
 					output.innerHTML = '<span class="error"></span>';

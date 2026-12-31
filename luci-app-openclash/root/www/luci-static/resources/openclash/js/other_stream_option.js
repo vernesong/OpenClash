@@ -25,11 +25,8 @@ function ocStreamTest(btn, kind, type, idName) {
             legend.parentNode.classList.remove('oc-hidden');
             legend.style.display = 'none';
         }
-        var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-        xhr.timeout = 0;
+        var xhr;
         var url = btn.getAttribute('data-url') + '?type=' + encodeURIComponent(type);
-        xhr.open('GET', url, true);
-        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
         var editorName = kind === 'manual' ? 'manual_stream_unlock_test' : 'all_proxies_stream_test';
         var editor = null, editorReady = false, authAborted = false;
         function stopForAuth() {
@@ -54,7 +51,8 @@ function ocStreamTest(btn, kind, type, idName) {
             editor.dispatch({ selection: { anchor: editor.state.doc.length } });
             if (editor.scrollDOM) editor.scrollDOM.scrollTop = editor.scrollDOM.scrollHeight;
         }
-        xhr.onprogress = function() {
+        xhr = ApiCredentialManager.stream('GET', url, null, {
+            onProgress: function() {
             if (authAborted) return;
             if (ApiCredentialManager.isAuthFailure(xhr)) {
                 stopForAuth();
@@ -71,8 +69,8 @@ function ocStreamTest(btn, kind, type, idName) {
                 editorReady = true;
             }
             updateStreamOutput();
-        };
-        xhr.onload = function() {
+            },
+            onLoad: function() {
             if (authAborted) return;
             if (ApiCredentialManager.isAuthFailure(xhr)) {
                 stopForAuth();
@@ -84,19 +82,19 @@ function ocStreamTest(btn, kind, type, idName) {
             if (xhr.status != 200 && xhr.responseText == "") {
                 output.innerHTML = '<span class="error"><%:Something Wrong While Testing...%></span>';
             }
-        };
-        xhr.ontimeout = function() {
+            },
+            onTimeout: function() {
             if (authAborted) return;
             if (xhr.responseText == "") {
                 output.innerHTML = '<span class="error"><%:Request Timeout...%></span>';
             }
-        };
-        xhr.onerror = function() {
+            },
+            onError: function() {
             if (authAborted) return;
             if (xhr.responseText == "") {
                 output.innerHTML = '<span class="error"><%:Something Wrong While Testing...%></span>';
             }
-        };
-        xhr.send();
+            }
+        }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
     });
 }

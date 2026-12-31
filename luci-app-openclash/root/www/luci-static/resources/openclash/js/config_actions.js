@@ -14,7 +14,7 @@ window.configRowAction = function(select, id) {
                 setError('<%:Illegal extension!%>');
                 return;
             }
-            XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "rename_file")%>', {new_file_name: value, file_path: '/etc/openclash/config/', file_name: file}, function(x, data) {
+            ApiCredentialManager.post('<%=luci.dispatcher.build_url("admin", "services", "openclash", "rename_file")%>', {new_file_name: value, file_path: '/etc/openclash/config/', file_name: file}, function(x, data) {
                 if (ApiCredentialManager.isAuthFailure(x, data)) return;
                 if (x && x.status === 200) { close(); location.reload(); }
                 else setError(x && x.status === 409 ? '<%:A file with this name already exists%>' : '<%:Rename Failed%>');

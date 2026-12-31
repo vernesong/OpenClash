@@ -747,6 +747,93 @@ function set_subinfo_url()
 	})
 end
 
+local function close_fd_safely(fd)
+	if fd then pcall(fd.close, fd) end
+end
+
+local function safe_pipe()
+	local ok, fdi, fdo = pcall(nixio.pipe)
+	if not ok or not fdi or not fdo then
+		close_fd_safely(fdi)
+		close_fd_safely(fdo)
+		return nil
+	end
+	return fdi, fdo
+end
+
+local function safe_fork()
+	local ok, pid = pcall(nixio.fork)
+	if not ok then return nil end
+	return pid
+end
+
+-- exec_shell_child runs cmd in the forked child and exits with the shell status.
+-- uWSGI multi-thread workers can leave SIGALRM and SIGTERM blocked in CGI children
+-- (#5449), so timeout/ping timers and shell TERM traps are not reliable cleanup.
+-- The child starts its own session/process group; callers clean it with
+-- terminate_child_group(), whose SIGKILL fallback cannot be blocked.
+local function exec_shell_child(fdi, fdo, cmd)
+	local ok_set, set_result = pcall(nixio.setsid)
+	if not ok_set or not set_result then
+		close_fd_safely(fdi)
+		close_fd_safely(fdo)
+		os.exit(125)
+	end
+	local ok_dup, dup_result = pcall(nixio.dup, fdo, nixio.stdout)
+	if not ok_dup or not dup_result then
+		close_fd_safely(fdi)
+		close_fd_safely(fdo)
+		os.exit(127)
+	end
+	close_fd_safely(fdi)
+	close_fd_safely(fdo)
+	pcall(nixio.exec, "/bin/sh", "-c", cmd)
+	os.exit(127)
+end
+
+-- terminate_child_group signals the whole session started by exec_shell_child.
+-- SIGTERM is only a fast path: it may stay pending when inherited blocked, so
+-- SIGKILL to -pid reaps the leader and every descendant (curl/lua) regardless.
+local function terminate_child_group(pid, wait_ms, interval_ms)
+	wait_ms = wait_ms or 1000
+	interval_ms = interval_ms or 50
+	pcall(nixio.kill, -pid, nixio.const.SIGTERM)
+	local waited = 0
+	local reaped = false
+	while waited < wait_ms do
+		local ok_w, wpid = pcall(nixio.waitpid, pid, "nohang")
+		if ok_w and wpid then
+			reaped = true
+			break
+		end
+		local ok_k, alive = pcall(nixio.kill, -pid, 0)
+		if not (ok_k and alive) then
+			pcall(nixio.waitpid, pid, 0)
+			reaped = true
+			break
+		end
+		pcall(nixio.nanosleep, 0, interval_ms * 1000000)
+		waited = waited + interval_ms
+	end
+	pcall(nixio.kill, -pid, nixio.const.SIGKILL)
+	if not reaped then
+		pcall(nixio.waitpid, pid, 0)
+	end
+	return reaped
+end
+
+local function send_json_error(status_code, status_text, message, extra)
+	local payload = { status = "error", message = message or status_text }
+	if type(extra) == "table" then
+		for key, value in pairs(extra) do
+			payload[key] = value
+		end
+	end
+	HTTP.status(status_code, status_text or message)
+	HTTP.prepare_content("application/json")
+	HTTP.write_json(payload)
+end
+
 local function build_sub_header_args(sub_headers)
 	local header_args = ""
 	if sub_headers and sub_headers ~= "" then
@@ -774,8 +861,10 @@ function fetch_sub_info(sub_url, sub_ua, sub_headers, raw_info)
 			candidates = fs.sub_ua_candidates()
 		end
 		local fallback_info = ""
+		local deadline = os.time() + 10
 		for _, candidate in ipairs(candidates) do
-			local out = SYS.exec(string.format("curl -sLI -X GET -m 5 --retry 2 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. candidate), header_args, UTIL.shellquote(sub_url)))
+			if os.time() >= deadline then break end
+			local out = SYS.exec(string.format("curl -sLI -X GET --connect-timeout 3 -m 5 -w 'http_code=%%{http_code}' -H %s%s %s", UTIL.shellquote("User-Agent: " .. candidate), header_args, UTIL.shellquote(sub_url)))
 			fallback_info = out or ""
 			local code = string.match(fallback_info, "http_code=(%d+)")
 			if code and tonumber(code) == 200 and string.lower(fallback_info):find("subscription-userinfo", 1, true) then
@@ -913,32 +1002,32 @@ local SUB_UA_DEFAULT = "auto"
 
 -- stored URL may carry no #ua marker; the subscription entry knows which UA it downloads with
 local function config_subscribe_ua(filename)
-        local ua
-        uci:foreach("openclash", "config_subscribe",
-                function(s)
-                        if s.name == filename then
-                                ua = s.sub_ua
-                                return false
-                        end
-                end
-        )
-        if ua == nil or ua == "" then ua = SUB_UA_DEFAULT end
-        return ua
+	local ua
+	uci:foreach("openclash", "config_subscribe",
+		function(s)
+			if s.name == filename then
+				ua = s.sub_ua
+				return false
+			end
+		end
+	)
+	if ua == nil or ua == "" then ua = SUB_UA_DEFAULT end
+	return ua
 end
 
 -- one line per source; a source without #ua= takes the entry's UA, or the download default
 local function with_config_ua(result, filename)
-        if not result then return result end
-        local fallback = config_subscribe_ua(filename)
-        if not fallback then return result end
-        if result.type == "single" then
-                if result.ua == nil or result.ua == "" then result.ua = fallback end
-        elseif result.providers then
-                for _, provider in ipairs(result.providers) do
-                        if provider.ua == nil or provider.ua == "" then provider.ua = fallback end
-                end
-        end
-        return result
+	if not result then return result end
+	local fallback = config_subscribe_ua(filename)
+	if not fallback then return result end
+	if result.type == "single" then
+		if result.ua == nil or result.ua == "" then result.ua = fallback end
+	elseif result.providers then
+		for _, provider in ipairs(result.providers) do
+			if provider.ua == nil or provider.ua == "" then provider.ua = fallback end
+		end
+	end
+	return result
 end
 
 function get_sub_url(filename, config_file)
@@ -989,7 +1078,9 @@ function get_sub_url(filename, config_file)
 	local config_path = "/etc/openclash/config/" .. fs.basename(config_file or filename .. ".yaml")
 
 	if fs.access(config_path) then
-		local ruby_result = SYS.exec(string.format([[
+		local config_text = fs.readfile(config_path)
+		local ruby_result = config_text and config_text:find("proxy-providers", 1, true)
+			and SYS.exec(string.format([[
 			ruby -ryaml -rYAML -I "/usr/share/openclash" -E UTF-8 -e '
 			begin
 				config = YAML.load_file(ARGV[0])
@@ -1029,7 +1120,7 @@ function get_sub_url(filename, config_file)
 				puts "[]"
 			end
 			' %s 2>/dev/null || echo '[]'
-		]], UTIL.shellquote(config_path))):gsub("\n", "")
+		]], UTIL.shellquote(config_path))):gsub("\n", "") or ""
 
 		if ruby_result and ruby_result ~= "" and ruby_result ~= "[]" then
 			local success, parsed_providers = pcall(function()
@@ -1078,13 +1169,12 @@ end
 -- multiple providers are fetched by one forked curl each; when every fork or pipe creation
 -- fails the serial loop still fills providers_data
 function sub_info_get()
-	local sub_ua, sub_headers, filename, sub_info, url_result
+	local sub_ua, sub_headers, filename, url_result
 	local managed = false
 	local providers_data = {}
 
 	filename = HTTP.formvalue("filename")
 	local config_file = HTTP.formvalue("config_file")
-	sub_info = ""
 	sub_ua = SUB_UA_DEFAULT
 	sub_headers = ""
 	uci:foreach("openclash", "config_subscribe",
@@ -1105,27 +1195,41 @@ function sub_info_get()
 
 	local token = fs.uci_get_config("config", "oix_token")
 	if managed and (not token or token == "") then
-		HTTP.status(401, "Unauthorized")
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({status = "error", message = luci.i18n.translate("Sign-in token is invalid or expired, please sign in again")})
+		send_json_error(401, "Unauthorized", luci.i18n.translate("Sign-in token is invalid or expired, please sign in again"))
 		return
 	end
 
-	if managed and token and not is_start() then
+	if is_start() then
+		send_json_error(503, "Service Unavailable", "OpenClash is starting", {
+			providers = providers_data,
+			get_time = os.time(),
+			starting = true
+		})
+		return
+	end
+
+	if managed and token then
 		local reply = fs.oix_current_config({token = token})
 		if reply and reply.code == "auth" then
-			HTTP.status(401, "Unauthorized")
-			HTTP.prepare_content("application/json")
-			HTTP.write_json({status = "error", message = luci.i18n.translate(reply.error or "Sign-in token is invalid or expired, please sign in again")})
+			send_json_error(401, "Unauthorized", luci.i18n.translate(reply.error or "Sign-in token is invalid or expired, please sign in again"))
+			return
+		end
+		if not reply or not reply.subscription_info then
+			local message = (reply and reply.error) or "Subscription information unavailable"
+			local retryable = reply ~= nil and reply.code ~= "session_changed" and reply.code ~= "team_unavailable"
+			send_json_error(502, "Bad Gateway", message, {
+				providers = providers_data,
+				get_time = os.time(),
+				retryable = retryable
+			})
 			return
 		end
 		url_result = {type = "single"}
-		local info = reply and reply.subscription_info
-			and fetch_sub_info(nil, nil, nil, "subscription-userinfo: " .. reply.subscription_info .. "\nhttp_code=200")
+		local info = fetch_sub_info(nil, nil, nil, "subscription-userinfo: " .. reply.subscription_info .. "\nhttp_code=200")
 		if info then
 			providers_data[#providers_data + 1] = info
 		end
-	elseif filename and not is_start() then
+	elseif filename then
 		url_result = get_sub_url(filename, config_file)
 
 		if url_result then
@@ -1134,120 +1238,166 @@ function sub_info_get()
 				if info then
 					providers_data[#providers_data + 1] = info
 				end
-			elseif #url_result.providers <= 1 then
-				for i, provider in ipairs(url_result.providers) do
-					local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers)
-					if info then
-						info.provider_name = provider.name
-						providers_data[#providers_data + 1] = info
-					end
-				end
 			else
-				local header_args = build_sub_header_args(sub_headers)
+				local providers = type(url_result.providers) == "table" and url_result.providers or {}
 
-				local function fork_provider_curl(url, ua)
-					local fdi, fdo = nixio.pipe()
-					if not fdi or not fdo then
-						if fdi then pcall(fdi.close, fdi) end
-						if fdo then pcall(fdo.close, fdo) end
+				-- fetch_provider_serial is the fallback for providers whose fork could not start.
+				local function fetch_provider_serial(provider)
+					if type(provider) ~= "table" or type(provider.url) ~= "string" or provider.url == "" then
 						return nil
 					end
-					local quoted_url = UTIL.shellquote(url)
-					local candidates = { ua }
-					if ua == nil or ua == "" or ua == "auto" then
-						candidates = fs.sub_ua_candidates()
+					local ok, info = pcall(fetch_sub_info, provider.url, provider.ua or sub_ua, sub_headers)
+					if ok and info then
+						info.provider_name = provider.name
+						return info
 					end
-					local ua_list = ""
-					for _, candidate in ipairs(candidates) do
-						ua_list = ua_list .. " " .. UTIL.shellquote(candidate)
+					return nil
+				end
+
+				if #providers <= 1 then
+					for _, provider in ipairs(providers) do
+						local info = fetch_provider_serial(provider)
+						if info then
+							providers_data[#providers_data + 1] = info
+						end
 					end
-					local cmd = string.format([[
+				else
+					local header_args = build_sub_header_args(sub_headers)
+
+					local function fork_provider_curl(url, ua)
+						if type(url) ~= "string" or url == "" then
+							return nil
+						end
+						local fdi, fdo = safe_pipe()
+						if not fdi or not fdo then
+							return nil
+						end
+						local quoted_url = UTIL.shellquote(url)
+						local candidates = { ua }
+						if ua == nil or ua == "" or ua == "auto" then
+							candidates = fs.sub_ua_candidates()
+						end
+						local ua_list = ""
+						for _, candidate in ipairs(candidates) do
+							ua_list = ua_list .. " " .. UTIL.shellquote(candidate)
+						end
+						-- The TERM trap is best-effort: on uWSGI threads>1 SIGTERM/SIGALRM can be
+						-- inherited blocked, so the parent terminate_child_group() SIGKILL of the
+						-- whole process group is the final cleanup guarantee (#5449).
+						local cmd = string.format([[
 OUT=""
+CURL_PID=""
+TMP="/tmp/oc_subinfo_$$.out"
+trap 'if [ -n "$CURL_PID" ]; then kill "$CURL_PID" 2>/dev/null; fi; rm -f "$TMP"; exit 143' TERM INT
+START=$(date +%%s)
 for UA in%s; do
-OUT=$(curl -sLI -X GET -m 5 --retry 2 -w "http_code=%%{http_code}" -H "User-Agent: $UA"%s %s 2>/dev/null)
+NOW=$(date +%%s)
+[ $((NOW - START)) -ge 8 ] && break
+curl -sLI -X GET --connect-timeout 3 -m 5 -w "http_code=%%{http_code}" -H "User-Agent: $UA"%s %s > "$TMP" 2>/dev/null &
+CURL_PID=$!
+wait "$CURL_PID"
+OUT=$(cat "$TMP" 2>/dev/null)
+CURL_PID=""
 CODE=$(echo "$OUT" | grep -o "http_code=[0-9]*" | head -1 | cut -d= -f2)
-if [ -n "$OUT" ] && [ "$CODE" = "200" ] && echo "$OUT" | grep -qi "subscription-userinfo"; then echo "$OUT"; exit 0; fi
+if [ -n "$OUT" ] && [ "$CODE" = "200" ] && echo "$OUT" | grep -qi "subscription-userinfo"; then echo "$OUT"; rm -f "$TMP"; exit 0; fi
 done
 echo "$OUT"
+rm -f "$TMP"
 ]], ua_list, header_args, quoted_url)
-					local child = nixio.fork()
-					if child > 0 then
-						fdo:close()
-						return {pid = child, fdi = fdi, buf = ""}
-					elseif child == 0 then
-						nixio.dup(fdo, nixio.stdout)
-						fdi:close()
-						fdo:close()
-						nixio.exec("/bin/sh", "-c", cmd)
-						os.exit(127)
-					else
-						if fdi then fdi:close() end
-						if fdo then fdo:close() end
-						return nil
+						local child = safe_fork()
+						if child and child > 0 then
+							close_fd_safely(fdo)
+							return {pid = child, fdi = fdi, buf = "", done = false}
+						elseif child == 0 then
+							exec_shell_child(fdi, fdo, cmd)
+						else
+							close_fd_safely(fdi)
+							close_fd_safely(fdo)
+							return nil
+						end
 					end
-				end
 
-				local providers = url_result.providers
-				local jobs = {}
-
-				for i, provider in ipairs(providers) do
-					local job = fork_provider_curl(provider.url, provider.ua or sub_ua)
-					if job then
-						job.idx = i
-						job.name = provider.name
-						jobs[#jobs + 1] = job
+					local jobs = {}
+					local started = {}
+					local attempted = {}
+					local pending = {}
+					local MAX_PROVIDER_JOBS = 6
+					local active = 0
+					for i, provider in ipairs(providers) do
+						if type(provider) == "table" then
+							pending[#pending + 1] = { idx = i, provider = provider }
+						end
 					end
-				end
+					local pending_pos = 1
+					local function launch_next()
+						while active < MAX_PROVIDER_JOBS and pending_pos <= #pending do
+							local item = pending[pending_pos]
+							pending_pos = pending_pos + 1
+							attempted[item.idx] = true
+							local ok_job, job = pcall(fork_provider_curl, item.provider.url, item.provider.ua or sub_ua)
+							if ok_job and job then
+								job.idx = item.idx
+								job.name = item.provider.name
+								jobs[#jobs + 1] = job
+								started[item.idx] = true
+								active = active + 1
+							end
+						end
+					end
+					launch_next()
 
-				if #jobs > 0 then
-					local done_count = 0
-					local delay = 50000000
-					local max_wait = 40
-					for _ = 1, max_wait do
+					if #jobs > 0 then
+						local delay = 50000000
+						local max_wait = 70
+						for _ = 1, max_wait do
+							if active == 0 and pending_pos > #pending then break end
+							for _, job in ipairs(jobs) do
+								if not job.done then
+									local ok_r, buf = pcall(try_read, job.fdi, 4096)
+									if ok_r and buf then job.buf = job.buf .. buf end
+									local ok_w, wpid = pcall(nixio.waitpid, job.pid, "nohang")
+									if ok_w and wpid then
+										local guard = 0
+										while guard < 64 do
+											guard = guard + 1
+											local ok_b, b = pcall(try_read, job.fdi, 4096)
+											if not ok_b or not b then break end
+											job.buf = job.buf .. b
+										end
+										close_fd_safely(job.fdi)
+										job.done = true
+										active = active - 1
+									end
+								end
+							end
+							if active < MAX_PROVIDER_JOBS then launch_next() end
+							if active == 0 and pending_pos > #pending then break end
+							pcall(nixio.nanosleep, 0, delay)
+							delay = math.min(delay * 2, 200000000)
+						end
 						for _, job in ipairs(jobs) do
 							if not job.done then
-								local buf = try_read(job.fdi, 4096)
-								if buf then job.buf = job.buf .. buf end
-								if nixio.waitpid(job.pid, "nohang") then
-									while true do
-										local b = try_read(job.fdi, 4096)
-										if not b then break end
-										job.buf = job.buf .. b
-									end
-									pcall(job.fdi.close, job.fdi)
-									job.done = true
-									done_count = done_count + 1
+								close_fd_safely(job.fdi)
+								terminate_child_group(job.pid, 300, 20)
+							end
+						end
+						for _, job in ipairs(jobs) do
+							local provider = providers[job.idx]
+							if job.buf ~= "" and provider then
+								local ok_info, info = pcall(fetch_sub_info, provider.url, provider.ua or sub_ua, sub_headers, job.buf)
+								if ok_info and info then
+									info.provider_name = job.name
+									providers_data[#providers_data + 1] = info
 								end
 							end
 						end
-						if done_count >= #jobs then break end
-						nixio.nanosleep(0, delay)
-						delay = math.min(delay * 2, 200000000)
 					end
-					for _, job in ipairs(jobs) do
-						if not job.done then
-							pcall(job.fdi.close, job.fdi)
-							pcall(nixio.kill, job.pid, 9)
-							pcall(nixio.waitpid, job.pid)
-						end
-					end
-					for _, job in ipairs(jobs) do
-						if job.done and job.buf ~= "" then
-							local provider = providers[job.idx]
-							local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers, job.buf)
+					for i, provider in ipairs(providers) do
+						if attempted[i] and not started[i] then
+							local info = fetch_provider_serial(provider)
 							if info then
-								info.provider_name = job.name
 								providers_data[#providers_data + 1] = info
 							end
-						end
-					end
-				end
-				if #jobs == 0 then
-					for i, provider in ipairs(providers) do
-						local info = fetch_sub_info(provider.url, provider.ua or sub_ua, sub_headers)
-						if info then
-							info.provider_name = provider.name
-							providers_data[#providers_data + 1] = info
 						end
 					end
 				end
@@ -1257,7 +1407,10 @@ echo "$OUT"
 
 	if #providers_data == 0 then
 		if not url_result then
-			HTTP.status(500, "Subscription information not found")
+			send_json_error(500, "Subscription information not found", "Subscription information not found", {
+				providers = providers_data,
+				get_time = os.time()
+			})
 			return
 		end
 	end
@@ -2663,71 +2816,70 @@ function action_backup_only_proxy()
 	send_backup_archive("Backup-OpenClash-Proxy-Provider", fs.backup_command("./proxy_provider"))
 end
 
+-- ltn12_popen returns a callable table because Lua 5.1 functions cannot carry kill().
+-- The command runs in its own session; kill() uses terminate_child_group() because
+-- SIGALRM/SIGTERM may be blocked in LuCI uWSGI workers (#5449).
 function ltn12_popen(command)
-	local fdi, fdo = nixio.pipe()
+	local fdi, fdo = safe_pipe()
 	if not fdi or not fdo then
-		if fdi then pcall(fdi.close, fdi) end
-		if fdo then pcall(fdo.close, fdo) end
 		return nil
 	end
 
-	local pid = nixio.fork()
+	local pid = safe_fork()
+	if not pid then
+		close_fd_safely(fdi)
+		close_fd_safely(fdo)
+		return nil
+	end
 
 	if pid > 0 then
-		fdo:close()
+		close_fd_safely(fdo)
 		local reaped = false
 
 		local function pipe_read()
-			local ok_r, buffer = pcall(try_read, fdi, 16384)
-			if ok_r and buffer then
-				return buffer
-			end
-
-			if not reaped then
-				local ok_w, wpid = pcall(nixio.waitpid, pid, "nohang")
-				if ok_w and wpid then
-					reaped = true
+			while true do
+				local ok_r, buffer = pcall(try_read, fdi, 16384)
+				if ok_r and buffer and buffer ~= "" then
+					return buffer
 				end
-			end
 
-			if reaped then
-				local ok_l, last = pcall(try_read, fdi, 16384)
-				if ok_l and last then
-					return last
+				if not reaped then
+					local ok_w, wpid = pcall(nixio.waitpid, pid, "nohang")
+					if ok_w and wpid then
+						reaped = true
+					end
 				end
-				pcall(fdi.close, fdi)
-				return nil
-			else
-				nixio.nanosleep(0, 50000000)
-				return ""
+
+				if reaped then
+					local ok_l, last = pcall(try_read, fdi, 16384)
+					if ok_l and last and last ~= "" then
+						return last
+					end
+					pcall(fdi.close, fdi)
+					return nil
+				end
+				pcall(nixio.nanosleep, 0, 50000000)
 			end
 		end
 
 		local function pipe_kill()
 			if not reaped then
-				pcall(nixio.kill, pid, nixio.const.SIGTERM)
-				nixio.nanosleep(0, 100000000)
-				pcall(nixio.kill, pid, nixio.const.SIGKILL)
-				nixio.waitpid(pid)
+				terminate_child_group(pid, 200, 20)
 				reaped = true
+			else
+				pcall(nixio.kill, -pid, nixio.const.SIGKILL)
 			end
 			pcall(fdi.close, fdi)
 		end
 
-		-- Lua 5.1 does not allow setting fields on functions.
-		-- Use a callable table: reader() invokes __call, reader.kill() is a table field.
 		local wrapper = { kill = pipe_kill }
 		setmetatable(wrapper, { __call = function(_, ...) return pipe_read(...) end })
 		return wrapper
 	elseif pid == 0 then
-		nixio.dup(fdo, nixio.stdout)
-		fdi:close()
-		fdo:close()
-		nixio.exec("/bin/sh", "-c", command)
-		os.exit(127)
+		exec_shell_child(fdi, fdo, command)
 	else
-		fdi:close()
-		fdo:close()
+		close_fd_safely(fdi)
+		close_fd_safely(fdo)
 		return nil
 	end
 end
@@ -2741,13 +2893,19 @@ local plugin_file_dirs = {
 }
 
 -- Creates the file only when the name is still free; an existing config must not be truncated.
+-- Returns ok plus the HTTP status/message so callers can send them outside with_config_lock
+-- (HTTP.status yields and cannot run inside its pcall on Lua 5.1).
 local function create_new_file(file_path)
 	if file_path:match("^/etc/openclash/config/") then
 		local alias = fs.age_config_name(file_path)
 		local _, err = fs.get_age_keys(alias, uci, file_path)
 		if err then
-			HTTP.status(409, "A file with this name already exists")
-			return false
+			if err == "Invalid filename" then
+				return false, 400, err
+			elseif err == "Ambiguous key" then
+				return false, 409, err
+			end
+			return false, 500, err
 		end
 	end
 	local file, err = nixio.open(file_path, nixio.open_flags("wronly", "creat", "excl"))
@@ -2756,11 +2914,9 @@ local function create_new_file(file_path)
 		return true
 	end
 	if err == nixio.const.EEXIST then
-		HTTP.status(409, "A file with this name already exists")
-	else
-		HTTP.status(500, "Create File Failed")
+		return false, 409, "A file with this name already exists"
 	end
-	return false
+	return false, 500, "Create File Failed"
 end
 
 function create_file()
@@ -2770,18 +2926,26 @@ function create_file()
 		HTTP.status(400, "Invalid file path")
 		return
 	end
-	local created
+	local target = file_dir .. file_name
+	local created, err_code, err_message
 	if file_dir == "/etc/openclash/config/" then
+		local lock_code, lock_message
 		created = fs.with_config_lock(function()
-			return create_new_file(file_dir .. file_name)
+			local ok, code, message = create_new_file(target)
+			lock_code, lock_message = code, message
+			return ok
 		end)
+		err_code, err_message = lock_code, lock_message
 	else
-		created = create_new_file(file_dir .. file_name)
+		created, err_code, err_message = create_new_file(target)
 	end
-	if not created then return end
+	if not created then
+		HTTP.status(err_code or 500, err_message or "Create File Failed")
+		return
+	end
 	local sub_overwrite_url = HTTP.formvalue("sub_overwrite_url") or ""
 	if file_dir == "/etc/openclash/config/" and sub_overwrite_url ~= "" then
-		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), file_dir .. file_name, "auto")
+		fs.apply_sub_overwrite_links(sub_overwrite_url, (file_name:gsub("%.ya?ml$", "")), target, "auto")
 	end
 end
 
@@ -2796,10 +2960,11 @@ function rename_file()
 	local old_file_path = file_path .. old_file_name
 	local new_file_path = file_path .. new_file_name
 	local config = file_path == "/etc/openclash/config/"
+	local err_code, err_message
 	local function move()
 		if not fs.isfile(old_file_path) then
-			HTTP.status(404, "File not found")
-			return true
+			err_code, err_message = 404, "File not found"
+			return false
 		end
 		if old_file_path == new_file_path then return true end
 		if config then
@@ -2808,7 +2973,10 @@ function rename_file()
 			local conflict = false
 			if target ~= fs.age_config_name(old_file_name) then
 				local keys, err = fs.get_age_keys(target, uci, new_file_name)
-				if err then return false end
+				if err then
+					err_code, err_message = 500, "Rename File Failed"
+					return false
+				end
 				conflict = keys.section ~= nil
 			end
 			local _, err = uci:foreach("openclash", "config_subscribe", function(s)
@@ -2817,15 +2985,23 @@ function rename_file()
 					conflict = true
 				end
 			end)
-			if err then return false end
+			if err then
+				err_code, err_message = 500, "Rename File Failed"
+				return false
+			end
 			if conflict then
-				HTTP.status(409, "A file with this name already exists")
-				return true
+				err_code, err_message = 409, "A file with this name already exists"
+				return false
 			end
 		end
-		if not create_new_file(new_file_path) then return true end
+		local created, create_code, create_message = create_new_file(new_file_path)
+		if not created then
+			err_code, err_message = create_code, create_message
+			return false
+		end
 		if not os.rename(old_file_path, new_file_path) then
 			fs.unlink(new_file_path)
+			err_code, err_message = 500, "Rename File Failed"
 			return false
 		end
 		if config then
@@ -2833,6 +3009,7 @@ function rename_file()
 				return fs.migrate_config(uci, old_file_path, new_file_path, false)
 			end) then
 				os.rename(new_file_path, old_file_path)
+				err_code, err_message = 500, "Rename File Failed"
 				return false
 			end
 			fs.rename_config_history(old_file_path, new_file_path)
@@ -2842,10 +3019,13 @@ function rename_file()
 			end
 			SYS.call("/etc/init.d/openclash reload cron >/dev/null 2>&1")
 		end
-		HTTP.status(200, "Rename File Successful")
 		return true
 	end
-	if not fs.with_config_lock(move) then HTTP.status(500, "Rename File Failed") end
+	if fs.with_config_lock(move) then
+		HTTP.status(200, "Rename File Successful")
+	else
+		HTTP.status(err_code or 500, err_message or "Rename File Failed")
+	end
 end
 
 -- The probe prints while curl children still hold stdout, so the stream must end on the
@@ -3002,22 +3182,25 @@ function action_myip_check()
 	}
 
 	local function create_concurrent_query(service)
-		local fdi, fdo = nixio.pipe()
+		local fdi, fdo = safe_pipe()
 		if not fdi or not fdo then
-			if fdi then pcall(fdi.close, fdi) end
-			if fdo then pcall(fdo.close, fdo) end
 			return nil
 		end
 
 		local cmd = string.format(
-			'curl -SsL -m 10 -A %s %s 2>/dev/null',
+			'exec curl -SsL --connect-timeout 2 -m 5 -A %s %s 2>/dev/null',
 			UTIL.shellquote(fs.user_agent), UTIL.shellquote(service.url)
 		)
 
-		local pid = nixio.fork()
+		local pid = safe_fork()
+		if not pid then
+			close_fd_safely(fdi)
+			close_fd_safely(fdo)
+			return nil
+		end
 
 		if pid > 0 then
-			fdo:close()
+			close_fd_safely(fdo)
 			local closed = false
 			return {
 				pid = pid,
@@ -3033,14 +3216,10 @@ function action_myip_check()
 				end
 			}
 		elseif pid == 0 then
-			nixio.dup(fdo, nixio.stdout)
-			fdi:close()
-			fdo:close()
-			nixio.exec("/bin/sh", "-c", cmd)
-			os.exit(127)
+			exec_shell_child(fdi, fdo, cmd)
 		else
-			pcall(fdi.close, fdi)
-			pcall(fdo.close, fdo)
+			close_fd_safely(fdi)
+			close_fd_safely(fdo)
 			return nil
 		end
 	end
@@ -3049,7 +3228,7 @@ function action_myip_check()
 	local pending_services = {}
 	local pending_errors = {}
 	local completed = {}
-	local MAX_CONCURRENT = 3
+	local MAX_CONCURRENT = 4
 
 	local function report_failed(name)
 		pending_errors[#pending_errors + 1] = name
@@ -3117,10 +3296,7 @@ function action_myip_check()
 	end
 
 	if next(queries) == nil then
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({
-			error = "Failed to create any queries"
-		})
+		stream_line(json.stringify({ complete = true, error = "Failed to create any queries" }))
 		return
 	end
 	flush_failed()
@@ -3128,8 +3304,9 @@ function action_myip_check()
 	local max_iterations = 150
 	local iteration = 0
 	local delay = 50000000
+	local deadline = os.time() + 8
 
-	while iteration < max_iterations do
+	while iteration < max_iterations and os.time() < deadline do
 		iteration = iteration + 1
 		local new_queries = {}
 
@@ -3180,23 +3357,7 @@ function action_myip_check()
 		if not completed[name] then
 			result[name] = { ip = "", geo = "", error = "timeout" }
 			stream_line(json.stringify({ service = name, error = "timeout" }))
-			pcall(nixio.kill, info.query.pid, nixio.const.SIGTERM)
-			local reaped = false
-			for _ = 1, 20 do
-				local ok_w, wpid = pcall(nixio.waitpid, info.query.pid, "nohang")
-				if ok_w and wpid then reaped = true break end
-				local ok_k, alive = pcall(nixio.kill, info.query.pid, 0)
-				if not (ok_k and alive) then
-					pcall(nixio.waitpid, info.query.pid, 0)
-					reaped = true
-					break
-				end
-				nixio.nanosleep(0, 50000000)
-			end
-			if not reaped then
-				pcall(nixio.kill, info.query.pid, nixio.const.SIGKILL)
-				pcall(nixio.waitpid, info.query.pid, 0)
-			end
+			terminate_child_group(info.query.pid, 500, 50)
 			pcall(info.query.close)
 		end
 	end
@@ -3208,11 +3369,18 @@ function action_myip_check()
 	end
 
 	if result.ipify and result.ipify.ip and result.ipify.ip ~= "" then
-		local geo_cmd = string.format(
-			'wget -q -T 10 -O - -U %s %s 2>/dev/null',
-			UTIL.shellquote(fs.user_agent), UTIL.shellquote("https://api.ip.sb/geoip/" .. result.ipify.ip)
-		)
-		local geo_data = SYS.exec(geo_cmd)
+		local geo_data = nil
+		if result.ipsb and result.ipsb.ip == result.ipify.ip and result.ipsb.geo and result.ipsb.geo ~= "" then
+			geo_data = nil
+			result.ipify.geo = result.ipsb.geo
+			stream_line(json.stringify({ service = "ipify", geo = result.ipify.geo }))
+		else
+			local geo_cmd = string.format(
+				'curl -SsL --connect-timeout 2 -m 4 -A %s %s 2>/dev/null',
+				UTIL.shellquote(fs.user_agent), UTIL.shellquote("https://api.ip.sb/geoip/" .. result.ipify.ip)
+			)
+			geo_data = SYS.exec(geo_cmd)
+		end
 
 		if geo_data and geo_data ~= "" then
 			local ok_geo, geo_json = pcall(json.parse, geo_data)
@@ -3295,34 +3463,30 @@ function action_unlock_check()
 	local queries = {}
 	local failed_services = {}
 	for _, name in ipairs(services) do
-		local fdi, fdo = nixio.pipe()
+		local fdi, fdo = safe_pipe()
 		if not fdi or not fdo then
-			if fdi then pcall(fdi.close, fdi) end
-			if fdo then pcall(fdo.close, fdo) end
 			failed_services[#failed_services + 1] = name
 		else
-			local cmd = string.format('lua "/usr/share/openclash/openclash_streaming_unlock.lua" %s "check"', UTIL.shellquote(unlock_service_labels[name] or name))
-			local pid = nixio.fork()
-			if pid > 0 then
-				fdo:close()
+			local cmd = string.format('exec lua "/usr/share/openclash/openclash_streaming_unlock.lua" %s "check"', UTIL.shellquote(unlock_service_labels[name] or name))
+			local pid = safe_fork()
+			if pid and pid > 0 then
+				close_fd_safely(fdo)
 				queries[#queries + 1] = { pid = pid, name = name, fdi = fdi, data = "", done = false }
 			elseif pid == 0 then
-				nixio.dup(fdo, nixio.stdout)
-				fdi:close()
-				fdo:close()
-				nixio.exec("/bin/sh", "-c", cmd)
-				os.exit(127)
+				exec_shell_child(fdi, fdo, cmd)
 			else
-				pcall(fdi.close, fdi)
-				pcall(fdo.close, fdo)
+				close_fd_safely(fdi)
+				close_fd_safely(fdo)
 				failed_services[#failed_services + 1] = name
 			end
 		end
 	end
 
 	if #queries == 0 then
-		HTTP.prepare_content("application/json")
-		HTTP.write_json({ error = "Failed to create any queries" })
+		for _, name in ipairs(failed_services) do
+			stream_line(json.stringify({ service = name, st = 0, region = "", node = "" }))
+		end
+		stream_line(json.stringify({ complete = true }))
 		return
 	end
 	for _, name in ipairs(failed_services) do
@@ -3390,23 +3554,7 @@ function action_unlock_check()
 	for _, q in ipairs(queries) do
 		if not q.done then
 			stream_line(json.stringify({ service = q.name, st = 0, region = "", node = "" }))
-			pcall(nixio.kill, q.pid, nixio.const.SIGTERM)
-			local reaped = false
-			for _ = 1, 20 do
-				local ok_w, wpid = pcall(nixio.waitpid, q.pid, "nohang")
-				if ok_w and wpid then reaped = true break end
-				local ok_k, alive = pcall(nixio.kill, q.pid, 0)
-				if not (ok_k and alive) then
-					pcall(nixio.waitpid, q.pid, 0)
-					reaped = true
-					break
-				end
-				nixio.nanosleep(0, 50000000)
-			end
-			if not reaped then
-				pcall(nixio.kill, q.pid, nixio.const.SIGKILL)
-				pcall(nixio.waitpid, q.pid, 0)
-			end
+			terminate_child_group(q.pid)
 			pcall(q.fdi.close, q.fdi)
 		end
 	end
@@ -3527,29 +3675,23 @@ function action_website_check()
 
 	local function start_query(d, path)
 		local test_url = "https://" .. d .. path
-		local fdi, fdo = nixio.pipe()
-		if not (fdi and fdo) then
-			if fdi then fdi:close() end
-			if fdo then fdo:close() end
+		local fdi, fdo = safe_pipe()
+		if not fdi or not fdo then
 			return nil
 		end
 		local cmd = string.format(
 			'exec curl -sI -m 10 --connect-timeout 3 -w "%%{http_code},%%{time_total},%%{time_connect},%%{time_appconnect}" %s -o /dev/null 2>/dev/null',
 			UTIL.shellquote(test_url)
 		)
-		local pid = nixio.fork()
+		local pid = safe_fork()
 		if pid and pid > 0 then
-			fdo:close()
+			close_fd_safely(fdo)
 			return { pid = pid, fdi = fdi, data = "", done = false }
 		elseif pid == 0 then
-			nixio.dup(fdo, nixio.stdout)
-			fdi:close()
-			fdo:close()
-			nixio.exec("/bin/sh", "-c", cmd)
-			os.exit(127)
+			exec_shell_child(fdi, fdo, cmd)
 		end
-		if fdi then fdi:close() end
-		if fdo then fdo:close() end
+		close_fd_safely(fdi)
+		close_fd_safely(fdo)
 		return nil
 	end
 
@@ -3586,23 +3728,7 @@ function action_website_check()
 		if not sq or sq.done then
 			return
 		end
-		pcall(nixio.kill, sq.pid, nixio.const.SIGTERM)
-		local reaped = false
-		for _ = 1, 20 do
-			local ok_w, wpid = pcall(nixio.waitpid, sq.pid, "nohang")
-			if ok_w and wpid then reaped = true break end
-			local ok_k, alive = pcall(nixio.kill, sq.pid, 0)
-			if not (ok_k and alive) then
-				pcall(nixio.waitpid, sq.pid, 0)
-				reaped = true
-				break
-			end
-			nixio.nanosleep(0, 50000000)
-		end
-		if not reaped then
-			pcall(nixio.kill, sq.pid, nixio.const.SIGKILL)
-			pcall(nixio.waitpid, sq.pid, 0)
-		end
+		terminate_child_group(sq.pid)
 		pcall(sq.fdi.close, sq.fdi)
 		sq.done = true
 	end
@@ -3790,21 +3916,28 @@ function action_cdn_info()
 		end
 	end
 
-	if not force and not merge and parsed_cache then
-		if type(parsed_cache.result) == "table" then
+	if not force and not merge and parsed_cache and type(parsed_cache.result) == "table" then
+		local all_cached = true
+		for _, cdn in ipairs(cdns) do
+			if type(parsed_cache.result[cdn]) ~= "table" then
+				all_cached = false
+				break
+			end
+		end
+		if all_cached then
 			for cdn, info in pairs(parsed_cache.result) do
 				if seen[cdn] and type(info) == "table" then
 					info.addr = cdn
 					stream_line(json.stringify(info))
 				end
 			end
+			local complete_line = {complete = true}
+			if cache_error then
+				complete_line.error = cache_error
+			end
+			stream_line(json.stringify(complete_line))
+			return
 		end
-		local complete_line = {complete = true}
-		if cache_error then
-			complete_line.error = cache_error
-		end
-		stream_line(json.stringify(complete_line))
-		return
 	end
 
 	local function classify_cdn(url)
@@ -3870,7 +4003,7 @@ function action_cdn_info()
 
 	local oix_mode, oix_core_ver, oix_core_error = ov.prepare_oix_cdn_data(force)
 
-	if merge and parsed_cache and type(parsed_cache.result) == "table" then
+	if parsed_cache and not force and type(parsed_cache.result) == "table" then
 		for cdn, info in pairs(parsed_cache.result) do
 			if seen[cdn] and type(info) == "table" and not result[cdn] then
 				result[cdn] = info
@@ -3884,6 +4017,15 @@ function action_cdn_info()
 		if not result[cdn] then
 			table.insert(pending_cdns, cdn)
 		end
+	end
+
+	local function record_cdn_result(cdn, data)
+		if result[cdn] then return end
+		local parsed = data and parse_cdn_data(data) or nil
+		if parsed then result[cdn] = parsed else result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 } end
+		result[cdn].addr = cdn
+		local ok_j, jdata = pcall(json.stringify, result[cdn])
+		if ok_j and jdata then stream_line(jdata) end
 	end
 
 	local function launch_cdn(cdn)
@@ -3966,27 +4108,23 @@ fi
 printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latency":%%s,"core_error":"%%s"}\n' \
 	"$PLUGIN_VER" "$CORE_META_VER" "$CORE_SMART_VER" "${LATENCY:-null}" "$CORE_ERR"
 ]], UTIL.shellquote(oix_core_ver), UTIL.shellquote(oix_core_error), oix_mode and "1" or "0", UTIL.shellquote(raw_core_url), UTIL.shellquote(plugin_url), UTIL.shellquote(core_url))
-		local fdi, fdo = nixio.pipe()
+		local fdi, fdo = safe_pipe()
 		if not fdi or not fdo then
-			if fdi then pcall(fdi.close, fdi) end
-			if fdo then pcall(fdo.close, fdo) end
-			return
+			return false
 		end
-		local pid = nixio.fork()
-		if pid > 0 then
-			fdo:close()
+		local pid = safe_fork()
+		if pid and pid > 0 then
+			close_fd_safely(fdo)
 			queries[cdn] = { pid = pid, fdi = fdi, data = "" }
 			active = active + 1
+			return true
 		elseif pid == 0 then
-			nixio.dup(fdo, nixio.stdout)
-			fdi:close()
-			fdo:close()
-			nixio.exec("/bin/sh", "-c", cmd)
-			os.exit(127)
+			exec_shell_child(fdi, fdo, cmd)
 		else
-			fdi:close()
-			fdo:close()
+			close_fd_safely(fdi)
+			close_fd_safely(fdo)
 		end
+		return false
 	end
 
 	while active < MAX_CONCURRENT do
@@ -3999,7 +4137,10 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 			end
 		end
 		if not next_cdn then break end
-		launch_cdn(next_cdn)
+		if not launch_cdn(next_cdn) then
+			completed[next_cdn] = true
+			record_cdn_result(next_cdn, nil)
+		end
 	end
 
 	if next(queries) == nil then
@@ -4028,14 +4169,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 					pcall(q.fdi.close, q.fdi)
 					completed[cdn] = true
 					active = active - 1
-					local parsed = parse_cdn_data(q.data)
-					if parsed then result[cdn] = parsed end
-					if not result[cdn] then
-						result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 }
-					end
-					result[cdn].addr = cdn
-					local ok_j, jdata = pcall(json.stringify, result[cdn])
-					if ok_j and jdata then stream_line(jdata) end
+					record_cdn_result(cdn, q.data)
 					queries[cdn] = nil
 				else
 					local ok_k, alive = pcall(nixio.kill, q.pid, 0)
@@ -4048,14 +4182,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 						pcall(q.fdi.close, q.fdi)
 						completed[cdn] = true
 						active = active - 1
-						local parsed = parse_cdn_data(q.data)
-						if parsed then result[cdn] = parsed end
-						if not result[cdn] then
-							result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 }
-						end
-						result[cdn].addr = cdn
-						local ok_j, jdata = pcall(json.stringify, result[cdn])
-						if ok_j and jdata then stream_line(jdata) end
+						record_cdn_result(cdn, q.data)
 						queries[cdn] = nil
 					end
 				end
@@ -4072,7 +4199,10 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 				end
 			end
 			if not next_cdn then break end
-			launch_cdn(next_cdn)
+			if not launch_cdn(next_cdn) then
+				completed[next_cdn] = true
+				record_cdn_result(next_cdn, nil)
+			end
 		end
 
 		local remaining = 0
@@ -4086,47 +4216,19 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 
 	for cdn, q in pairs(queries) do
 		if not completed[cdn] then
-			pcall(nixio.kill, q.pid, nixio.const.SIGTERM)
-			local reaped = false
-			for _ = 1, 20 do
-				local ok_w, wpid = pcall(nixio.waitpid, q.pid, "nohang")
-				if ok_w and wpid then reaped = true break end
-				local ok_k, alive = pcall(nixio.kill, q.pid, 0)
-				if not (ok_k and alive) then
-					pcall(nixio.waitpid, q.pid, 0)
-					reaped = true
-					break
-				end
-				nixio.nanosleep(0, 50000000)
-			end
-			if not reaped then
-				pcall(nixio.kill, q.pid, nixio.const.SIGKILL)
-				pcall(nixio.waitpid, q.pid, 0)
-			end
+			terminate_child_group(q.pid)
 			while true do
 				local ok_b, b = pcall(try_read, q.fdi, 4096)
 				if not ok_b or not b then break end
 				q.data = q.data .. b
 			end
 			pcall(q.fdi.close, q.fdi)
-			local parsed = parse_cdn_data(q.data)
-			if parsed then result[cdn] = parsed end
-			if not result[cdn] then
-				result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 }
-			end
-			result[cdn].addr = cdn
-			local ok_j, jdata = pcall(json.stringify, result[cdn])
-			if ok_j and jdata then stream_line(jdata) end
+			record_cdn_result(cdn, q.data)
 		end
 	end
 
 	for _, cdn in ipairs(pending_cdns) do
-		if not result[cdn] then
-			result[cdn] = { plugin_ver = "", core_meta_ver = "", latency = -1 }
-			result[cdn].addr = cdn
-			local ok_j, jdata = pcall(json.stringify, result[cdn])
-			if ok_j and jdata then stream_line(jdata) end
-		end
+		record_cdn_result(cdn, nil)
 	end
 
 	-- Determine cache TTL
@@ -4180,7 +4282,7 @@ printf '{"plugin_ver":"%%s","core_meta_ver":"%%s","core_smart_ver":"%%s","latenc
 		cached_at = now,
 		oix = cur_oix
 	}
-	fs.writefile(cache_file, json.stringify(cdn_cache))
+	write_text_atomic(cache_file, json.stringify(cdn_cache))
 end
 
 function action_proxy_info(internal)
@@ -6260,7 +6362,13 @@ function action_overwrite_subscribe_info()
 		return
 	elseif method == "POST" then
 		if not section_name then
-			HTTP.status(500, "Missing filename")
+			if HTTP.formvalue("stream") == "1" then
+				HTTP.status(400, "Bad Request")
+				HTTP.prepare_content("text/plain; charset=utf-8")
+				stream_line(json.stringify({ status = "error", message = "Missing filename" }))
+			else
+				send_json_error(400, "Missing filename", "Missing filename")
+			end
 			return
 		end
 		local url = HTTP.formvalue("url") or ""
@@ -6554,7 +6662,7 @@ function action_overwrite_subscribe_info()
 		respond_json({status="success"})
 		return
 	else
-		HTTP.status(500, "Method Not Allowed")
+		send_json_error(405, "Method Not Allowed", "Method Not Allowed")
 	end
 end
 
@@ -6784,10 +6892,12 @@ function duplicate_overwrite_module()
 	HTTP.write_json({status="success", filename=new_name, file_path=dst_path})
 end
 
+-- action_get_subscribe_data returns the edit dialog payload with UCI list fields
+-- normalized to newline-separated strings.
 function action_get_subscribe_data()
 	local filename = HTTP.formvalue("filename")
-	if not filename then
-		HTTP.status(500, "Bad Request")
+	if not filename or filename == "" then
+		send_json_error(400, "Bad Request", "Bad Request")
 		return
 	end
 
@@ -6796,7 +6906,6 @@ function action_get_subscribe_data()
 	uci:foreach("openclash", "config_subscribe", function(s)
 		if s.name == filename and (not config_file or fs.age_config_name(config_file) == filename) then
 			data = s
-			-- UCI list fields: convert to newline-separated strings for frontend
 			local sid = s['.name']
 			for _, field in ipairs({"sub_headers", "keyword", "ex_keyword", "custom_params"}) do
 				local raw = uci:get_list("openclash", sid, field)
@@ -6822,7 +6931,7 @@ function action_get_subscribe_data()
 
 	local keys, err = fs.get_age_keys(filename, uci, config_file)
 	if err then
-		HTTP.status(500, "Failed to read config")
+		send_json_error(500, "Failed to read config", luci.i18n.translate("Failed to read config"))
 		return
 	end
 	data.config_file = config_file
@@ -6837,12 +6946,12 @@ end
 
 function action_get_subscribe_info_data()
 	local filename = HTTP.formvalue("filename")
-	if not filename then
-		HTTP.status(500, "Bad Request")
+	if not filename or filename == "" then
+		send_json_error(400, "Bad Request", "Bad Request")
 		return
 	end
 	HTTP.prepare_content("application/json")
-	HTTP.write_json(get_sub_url(filename, HTTP.formvalue("config_file")))
+	HTTP.write_json(get_sub_url(filename, HTTP.formvalue("config_file")) or {})
 end
 
 function action_subconverter_version()
@@ -7364,42 +7473,61 @@ local function oix_same_plan(token, seat)
 		and (uci:get("openclash", "config", "oix_team_member_id") or "") == seat
 end
 
--- Some firmwares lack timeout and LuCI workers may mask SIGTERM. Wait for
--- the core directly so an early signal cannot be mistaken for our deadline.
+-- Some firmwares lack timeout and LuCI workers may mask SIGALRM/SIGTERM (#5449).
+-- Wait for the core directly with a bounded waitpid loop; the timeout path
+-- SIGKILLs the child's own session so a masked signal cannot be mistaken for
+-- our deadline or leave the core child running.
 local function oix_test_config(path, token, seat, age_secret)
-	local pid = nixio.fork()
+	local pid = safe_fork()
 	if not pid or pid < 0 then return false end
 	if pid == 0 then
-		local null = nixio.open("/dev/null", "w")
-		if not null or not nixio.dup(null, nixio.stdout) or not nixio.dup(null, nixio.stderr) then
-			os.exit(1)
-		end
-		null:close()
-		if nixio.setenv("OIX_TOKEN", token) and nixio.setenv("OIX_TEAM_MEMBER_ID", seat)
-			and nixio.setenv("OIX_CLIENT", "openclash") then
-			nixio.exec(meta_core_path, "-t", "-d", "/etc/openclash", "-f", path, "-age-secret-key", age_secret)
+		local ok_set, set_result = pcall(nixio.setsid)
+		if not ok_set or not set_result then os.exit(1) end
+		local ok_open, null = pcall(nixio.open, "/dev/null", "w")
+		if not ok_open or not null then os.exit(1) end
+		local ok_out, dup_out = pcall(nixio.dup, null, nixio.stdout)
+		local ok_err, dup_err = pcall(nixio.dup, null, nixio.stderr)
+		if not ok_out or not dup_out or not ok_err or not dup_err then os.exit(1) end
+		pcall(null.close, null)
+		local ok_t, set_t = pcall(nixio.setenv, "OIX_TOKEN", token)
+		local ok_m, set_m = pcall(nixio.setenv, "OIX_TEAM_MEMBER_ID", seat)
+		local ok_c, set_c = pcall(nixio.setenv, "OIX_CLIENT", "openclash")
+		if ok_t and set_t and ok_m and set_m and ok_c and set_c then
+			pcall(nixio.exec, meta_core_path, "-t", "-d", "/etc/openclash", "-f", path, "-age-secret-key", age_secret)
 		end
 		os.exit(1)
 	end
 
 	-- waitpid returns false while running, nil on error. Check again before
 	-- sending SIGKILL, and reap even if the core exited at the deadline.
-	local child, reason, status = nixio.waitpid(pid, "nohang")
+	local ok_w, child, reason, status = pcall(nixio.waitpid, pid, "nohang")
+	if not ok_w then
+		pcall(nixio.kill, -pid, 9)
+		pcall(nixio.waitpid, pid)
+		return false
+	end
 	local remaining_ms, interval_ms = 30000, 100
 	while child == false and remaining_ms > 0 do
-		local slept, sec, nsec = nixio.nanosleep(0, interval_ms * 1000000)
+		local ok_sleep, slept, sec, nsec = pcall(nixio.nanosleep, 0, interval_ms * 1000000)
+		if not ok_sleep then break end
 		while slept == false do
-			slept, sec, nsec = nixio.nanosleep(sec, nsec)
+			ok_sleep, slept, sec, nsec = pcall(nixio.nanosleep, sec, nsec)
+			if not ok_sleep then break end
 		end
 		if not slept then break end
 		remaining_ms = remaining_ms - interval_ms
-		child, reason, status = nixio.waitpid(pid, "nohang")
+		ok_w, child, reason, status = pcall(nixio.waitpid, pid, "nohang")
+		if not ok_w or child == nil then
+			child = false
+			break
+		end
 	end
 	local timed_out = false
 	if child == false then
-		local killed = nixio.kill(pid, 9)
-		child, reason, status = nixio.waitpid(pid)
-		timed_out = remaining_ms == 0 and killed and child == pid and reason == "signaled" and status == 9
+		local ok_kill, killed = pcall(nixio.kill, -pid, 9)
+		ok_w, child, reason, status = pcall(nixio.waitpid, pid)
+		if not ok_w then return false end
+		timed_out = remaining_ms == 0 and ok_kill and killed and child == pid and reason == "signaled" and status == 9
 	end
 	return child == pid and reason == "exited" and status == 0, timed_out
 end
@@ -7443,9 +7571,10 @@ local function prepare_oix_sub(token, select_profile, seat, previous)
 	if fs.access("/etc/openclash/Country.mmdb") then
 		local age_secret = SYS.exec("(. /usr/share/openclash/uci.sh; uci_get_age_secret_keys oixCloud; uci_get_age_secret_keys 'oixCloud - smart') 2>/dev/null") or ""
 		local passed, timed_out = oix_test_config(temporary, token, seat, age_secret)
-		if timed_out then
-			fs.append_log(string.format("%s [Warning] oixCloud config test timed out, activating the downloaded configuration", os.date("%Y-%m-%d %H:%M:%S")))
-		elseif not passed then
+		if not passed then
+			if timed_out then
+				fs.append_log(string.format("%s [Warning] oixCloud config test timed out; keeping the existing configuration", os.date("%Y-%m-%d %H:%M:%S")))
+			end
 			return fail("Subscription failed core validation; existing configuration was kept")
 		end
 	end
@@ -8100,14 +8229,65 @@ local function clients_neighbors(own_macs)
 	return map, v4_state, v4_mac, v4_dev
 end
 
--- clients_wireless_online returns associated wireless client MACs as an online lookup.
+-- maps wireless ifnames to their radio band; old netifd reports hwmode/channel instead of band
+local function clients_wifi_bands()
+	local bands = {}
+	local raw = SYS.exec("ubus call network.wireless status 2>/dev/null")
+	if not raw or raw == "" then return bands end
+	local ok, data = pcall(json.parse, raw)
+	if not ok or type(data) ~= "table" then return bands end
+	local function classify_band(text)
+		text = tostring(text or ""):lower()
+		if text:find("2g", 1, true) or text:find("2.4", 1, true) or text:find("11b", 1, true) or text:find("11g", 1, true) then return "2g" end
+		if text:find("5g", 1, true) or text:find("11a", 1, true) then return "5g" end
+		if text:find("6g", 1, true) or text:find("6e", 1, true) then return "6g" end
+		return nil
+	end
+	local function classify_channel(channel)
+		local ch = tonumber(channel)
+		if not ch then return nil end
+		if ch >= 1 and ch <= 14 then return "2g" end
+		if ch >= 32 and ch <= 177 then return "5g" end
+		if ch > 177 then return "6g" end
+		return nil
+	end
+	for _, radio in pairs(data) do
+		if type(radio) == "table" then
+			local cfg = type(radio.config) == "table" and radio.config or {}
+			-- channel/frequency are more precise than hwmode: 6 GHz radios also report 11a
+			local band = classify_band(cfg.band) or classify_channel(cfg.channel)
+			if not band and cfg.frequency then
+				local freq = tonumber(cfg.frequency)
+				if freq then
+					if freq >= 5925 then band = "6g" elseif freq >= 4900 then band = "5g" else band = "2g" end
+				end
+			end
+			if not band then band = classify_band(cfg.hwmode) end
+			for _, iface in ipairs(type(radio.interfaces) == "table" and radio.interfaces or {}) do
+				if type(iface) == "table" then
+					local name = iface.ifname or (type(iface.config) == "table" and iface.config.ifname) or nil
+					if band and type(name) == "string" and name ~= "" then bands[name] = band end
+				end
+			end
+		end
+	end
+	return bands
+end
+
+-- returns associated wireless MACs mapped to 2g/5g/6g/wifi for online lookup and access tags
 local function clients_wireless_online()
 	local online = {}
+	local bands = clients_wifi_bands()
 	local out = SYS.exec("sh /usr/share/openclash/openclash_client_ac.sh wireless 2>/dev/null")
-	for mac in (out or ""):gmatch("[^\n]+") do
-		mac = mac:lower()
-		if mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then
-			online[mac] = true
+	for line in (out or ""):gmatch("[^\n]+") do
+		local mac = line:match("^(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
+		if mac then
+			mac = mac:lower()
+			local dev, band = line:match("^%S+%s+(%S+)%s+(%S+)")
+			if not dev then dev = line:match("^%S+%s+(%S+)") end
+			if band == "-" or band == "" then band = nil end
+			if not band and dev and bands[dev] then band = bands[dev] end
+			online[mac] = band or "wifi"
 		end
 	end
 	return online
@@ -8283,6 +8463,19 @@ function action_clients_ac()
 	local wireless = clients_wireless_online()
 	local ac_mode = clients_ac_mode()
 	local meta = clients_meta_read()
+	local access_cache = type(cache.access) == "table" and cache.access or {}
+	cache.access = access_cache
+	local access_now = os.time()
+	for mac, entry in pairs(access_cache) do
+		if type(entry) ~= "table" or access_now - (tonumber(entry.t) or 0) > 7 * 86400 then
+			access_cache[mac] = nil
+		end
+	end
+	local function remember_access(mac, kind)
+		if mac and kind and kind ~= "" then
+			access_cache[mac] = { type = kind, t = os.time() }
+		end
+	end
 	local lease_by_mac, lease_by_ip, lease_ip_by_mac = clients_device_names()
 
 	local black_ips = clients_list_values("lan_ac_black_ips")
@@ -8333,6 +8526,8 @@ function action_clients_ac()
 			local d = ensure(mac, ip)
 			if wireless[mac] then
 				d.online = true
+				d.access = wireless[mac]
+				remember_access(mac, wireless[mac])
 				probe[mac] = { t = now, ok = 1 }
 			-- DELAY/PROBE are transitional states, resolved by kernel neighbour probes below
 			elseif state == "STALE" or state == "DELAY" or state == "PROBE" then
@@ -8344,6 +8539,10 @@ function action_clients_ac()
 				else
 					d.online = true
 				end
+				if d.online then
+					d.access = "wired"
+					remember_access(mac, "wired")
+				end
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
 			elseif state == "FAILED" or state == "INCOMPLETE" then
 				if state == "INCOMPLETE" then probe_pending = true end
@@ -8352,6 +8551,8 @@ function action_clients_ac()
 				candidates[#candidates + 1] = { mac = mac, ip = ip, dev = v4_dev[ip] }
 			else
 				d.online = true
+				d.access = "wired"
+				remember_access(mac, "wired")
 				probe[mac] = { t = now, ok = 1 }
 			end
 		end
@@ -8363,6 +8564,8 @@ function action_clients_ac()
 			if ip and not clients_is_lan_ip(ip, nets, own) then ip = nil end
 			local d = ensure(mac, ip)
 			d.online = true
+			d.access = wireless[mac]
+			remember_access(mac, wireless[mac])
 			probe[mac] = { t = now, ok = 1 }
 		end
 	end
@@ -8405,6 +8608,12 @@ function action_clients_ac()
 		local mac = d.mac
 		local m = mac and meta[mac] or nil
 		local ip6 = mac and ip6_by_mac[mac] or nil
+		local access = d.access
+		if not access and mac then
+			local cached = access_cache[mac]
+			if type(cached) == "table" then access = cached.type end
+		end
+		if not access and d.online then access = "wired" end
 		-- set_firewall only loads the list of the active mode, so the direction of
 		-- a device is decided by the current mode's list alone
 		local in_black = (mac and black_macs[mac]) or match_black(d.ip) or match_black(ip6) or false
@@ -8424,6 +8633,7 @@ function action_clients_ac()
 			icon = m and m.icon or nil,
 			pin = m and m.pin or nil,
 			online = d.online or false,
+			access = access,
 			dir = dir,
 			listed = in_black or in_white
 		}

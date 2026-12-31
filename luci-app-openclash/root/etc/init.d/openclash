@@ -1435,7 +1435,7 @@ add_router_dns_hijack_iptables()
 
 firewall_lan_ac_traffic()
 {
-   local src_port sport_rule dscp_rule sport_ipt dscp_ipt src_ip src_ip_v6 proto target target_ enabled family dscp rule output_rule comment user_owner_probe
+   local src_port sport_rule dscp_rule dscp_rule_v6 sport_ipt dscp_ipt src_ip src_ip_v6 proto target target_ enabled family dscp rule output_rule comment user_owner_probe
    config_get "src_port" "$section" "src_port" "0-65535"
    config_get "src_ip" "$section" "src_ip" ""
    config_get "proto" "$section" "proto" "both"
@@ -1482,6 +1482,7 @@ firewall_lan_ac_traffic()
 
       if [ -n "${dscp}" ]; then
          dscp_rule="ip dscp ${dscp}"
+         dscp_rule_v6="ip6 dscp ${dscp}"
       fi
 
       if [ "${target}" = "drop" ]; then
@@ -1495,10 +1496,10 @@ firewall_lan_ac_traffic()
       rule_target_v4="${sport_rule} ${interface_rule} ${dscp_rule} meta nfproto {ipv4} ip daddr != { ${fakeip_range} } ${src_ip} counter ${target} comment ${comment}"
       output_rule_target_v4="${sport_rule} ${user_rule} ${interface_rule} ${dscp_rule} ip daddr != { ${fakeip_range} } ${src_ip} counter ${target} comment ${comment}"
 
-      rule_target_v6_="${sport_rule} ${interface_rule} ${dscp_rule} meta nfproto {ipv6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target_} comment ${comment}"
-      output_rule_target_v6_="${sport_rule} ${user_rule} ${interface_rule} ${dscp_rule} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target_} comment ${comment}"
-      rule_target_v6="${sport_rule} ${interface_rule} ${dscp_rule} meta nfproto {ipv6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target} comment ${comment}"
-      output_rule_target_v6="${sport_rule} ${user_rule} ${interface_rule} ${dscp_rule} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target} comment ${comment}"
+      rule_target_v6_="${sport_rule} ${interface_rule} ${dscp_rule_v6} meta nfproto {ipv6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target_} comment ${comment}"
+      output_rule_target_v6_="${sport_rule} ${user_rule} ${interface_rule} ${dscp_rule_v6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target_} comment ${comment}"
+      rule_target_v6="${sport_rule} ${interface_rule} ${dscp_rule_v6} meta nfproto {ipv6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target} comment ${comment}"
+      output_rule_target_v6="${sport_rule} ${user_rule} ${interface_rule} ${dscp_rule_v6} ip6 daddr != { ${fakeip_range6} } ${src_ip_v6} counter ${target} comment ${comment}"
 
       if [ "${family}" = "both" ] || [ "${family}" = "ipv4" ]; then
          if [ -z "${en_mode_tun}" ] || [ "${en_mode_tun}" -eq 2 ]; then

@@ -196,7 +196,7 @@ function createSingleMergeEditor(content, readOnly) {
 
     ocShowLoading(state.target, '<%:Loading...%>');
 
-    var isDark = isDarkBackground(document.body);
+    var isDark = ocIsDarkBackground(document.body);
     var exts = ocYamlEditorExtensions(isDark);
     var readOnlyComp = new CM6.Compartment();
     exts.push(readOnlyComp.of(readOnly ? CM6.EditorState.readOnly.of(true) : []));
@@ -245,7 +245,7 @@ function renderMergeView() {
 
     ocShowLoading(state.target, '<%:Loading...%>');
 
-    var isDark = isDarkBackground(document.body);
+    var isDark = ocIsDarkBackground(document.body);
     var topSearch = (CM6 && CM6.topSearchExtension) ? CM6.topSearchExtension() : null;
       var extA = [CM6.baseExtensions([], { holdRows: 150 }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Edit original config...%>'), CM6.yaml(), CM6.yamlLinter(), CM6.lintGutter(), CM6.autocompletion({ override: [CM6.mihomoCompletion] }), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.parseAheadExtension()];
       var extB = [CM6.baseExtensions([], { holdRows: 150 }), CM6.themeExtension(isDark), CM6.placeholderExtension('<%:Runtime config (read only)%>'), CM6.yaml(), CM6.indentUnit.of("  "), CM6.indentMarkerExtension(), CM6.EditorState.readOnly.of(true), CM6.parseAheadExtension()];

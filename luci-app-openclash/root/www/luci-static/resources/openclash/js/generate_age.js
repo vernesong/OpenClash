@@ -42,7 +42,7 @@
     btn.disabled = true;
     var old = btn.value;
     btn.value = '<%:Generating...%>';
-    XHR.get("<%=luci.dispatcher.build_url('admin','services','openclash','generate_age_key')%>", { algo: algo }, function(xhr, data) {
+    ApiCredentialManager.post("<%=luci.dispatcher.build_url('admin','services','openclash','generate_age_key')%>", { algo: algo }, function(xhr, data) {
       btn.disabled = false;
       btn.value = old;
       if (ApiCredentialManager.isAuthFailure(xhr, data)) return;
@@ -68,7 +68,7 @@
     var old = pbtn.value;
     pbtn.disabled = true;
     pbtn.value = '<%:Generating...%>';
-    XHR.get("<%=luci.dispatcher.build_url('admin','services','openclash','cal_age_public_key')%>", { secret: secret }, function(xhr, data) {
+    ApiCredentialManager.post("<%=luci.dispatcher.build_url('admin','services','openclash','cal_age_public_key')%>", { secret: secret }, function(xhr, data) {
       pbtn.disabled = false;
       pbtn.value = old;
       if (ApiCredentialManager.isAuthFailure(xhr, data)) return;

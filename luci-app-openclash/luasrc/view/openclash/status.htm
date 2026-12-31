@@ -65,7 +65,7 @@
                                     <button type="button" class="icon-btn action-btn" id="go_star" title="<%:Star%>" onclick="return homepage()"><svg width="14" height="14"><use href="#oc-icon-star"/></svg></button>
                                     <button type="button" class="icon-btn action-btn" id="go_telegram" title="<%:Telegram%>" onclick="return telegrampage()"><svg width="14" height="14"><use href="#oc-icon-telegram"/></svg></button>
                                     <button type="button" class="icon-btn action-btn" id="go_sponsor" title="<%:Sponsor%>" onclick="return sponsorpage()"><svg width="14" height="14"><use href="#oc-icon-heart"/></svg></button>
-                                    <button type="button" class="icon-btn action-btn" id="logo_btn" title="Mihomo" onclick="return winOpen('https://www.github.com/metacubex/mihomo');">
+                                    <button type="button" class="icon-btn action-btn" id="logo_btn" title="Mihomo" onclick="return ocWindowOpen('https://www.github.com/metacubex/mihomo');">
                                         <img id="_logo" src="/luci-static/resources/openclash/img/logo.png?v=@OPENCLASH_VERSION@" loading="lazy" width="14px" height="14px" alt="Mihomo"/>
                                         <span class="logo-text">Powered by <span class="mihomo-link">Mihomo</span></span>
                                     </button>
@@ -392,6 +392,7 @@
                                                     <button type="button" data-key="conns"><%:Connections%> <span class="ac-sort-ind"></span></button>
                                                     <button type="button" data-key="up"><%:Upload Rate%> <span class="ac-sort-ind"></span></button>
                                                     <button type="button" data-key="down"><%:Download Rate%> <span class="ac-sort-ind"></span></button>
+                                                    <button type="button" data-key="access"><%:Access%> <span class="ac-sort-ind"></span></button>
                                                     <button type="button" data-key="reset"><%:Default Order%> <span class="ac-sort-ind"></span></button>
                                                 </div>
                                             </div>
@@ -422,6 +423,7 @@
                                             <span class="ac-col-conns"><button type="button" class="ac-th-cell" data-key="conns"><%:Connect%> <span class="ac-sort-ind"></span></button></span>
                                             <span class="ac-col-up"><button type="button" class="ac-th-cell" data-key="up"><%:Upload%> <span class="ac-sort-ind"></span></button></span>
                                             <span class="ac-col-down"><button type="button" class="ac-th-cell" data-key="down"><%:Download%> <span class="ac-sort-ind"></span></button></span>
+                                            <span class="ac-col-access"><button type="button" class="ac-th-cell" data-key="access"><%:Access%> <span class="ac-sort-ind"></span></button></span>
                                         </div>
 
                                         <div class="ac-list" id="ac-list"></div>

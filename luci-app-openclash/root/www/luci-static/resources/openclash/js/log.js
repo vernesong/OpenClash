@@ -1,7 +1,7 @@
 // Extracted from luasrc/view/openclash/log.htm - edit this file, not the template.
 // <%:Message%> markers and <%=...%> islands are compiled server-side by the "openclash/translate_js" controller action.
 
-var r;
+var logPoller = null;
 var s;
 var log_pos = 0;
 var logTotalLines = 0;
@@ -41,6 +41,7 @@ var debugRenderToken = 0;
 var debugRenderedSrc = '';
 var tabPanes = document.getElementsByClassName('dom');
 var activeTabPane = -1;
+
 activateTabPane(0);
 // the first poll already has OC lines to translate, so start the catalog fetch now
 ocI18nReady();
@@ -110,7 +111,7 @@ function setLogTab(log_level) {
 };
 
 function get_log_level() {
-    XHR.get('<%=url("admin", "services", "openclash", "log_level")%>', null, function(x, status) {
+    ApiCredentialManager.get('<%=url("admin", "services", "openclash", "log_level")%>', null, function(x, status) {
         if (x && x.status == 200 && status.log_level != "") {
             currentLogLevel = status.log_level;
             setLogTab(currentLogLevel);
@@ -123,7 +124,7 @@ function switch_log_level(value)
 {
     if (!ApiCredentialManager.isValid()) return false;
     if (!coreWebSocket || coreWebSocket.readyState !== WebSocket.OPEN) {
-        XHR.get('<%=url("admin", "services", "openclash", "switch_log")%>', {log_level: value}, function(x, status) {
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "switch_log")%>', {log_level: value}, function(x, status) {
             if (ApiCredentialManager.isAuthFailure(x, status)) return;
             if (!x || x.status != 200) {
                 ocToast('<%:Switch failed%>', 'error');
@@ -139,16 +140,16 @@ function switch_log_level(value)
 };
 
 function stop_refresh() {
-    clearTimeout(r);
+    ocGetLogPoller().stop();
     coreLogWebSocketStop();
     return
 };
 
 function start_refresh() {
     if (!ApiCredentialManager.isValid()) return;
-    clearTimeout(r);
+    ocGetLogPoller().stop();
     coreLogWebSocket();
-    r=setTimeout("poll_log()",1000);
+    ocGetLogPoller().restart(false);
     return
 };
 
@@ -263,14 +264,14 @@ function del_log() {
     }
 
     if (activeTabId === 2) {
-        XHR.get('<%=url("admin", "services", "openclash", "del_log")%>', {type: "debug"}, function(x, data){
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "del_log")%>', {type: "debug"}, function(x, data){
             if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (!(x && x.status == 200)) return;
             restoreDebugEditor();
             ensureDebugEditor();
         });
     } else {
-        XHR.get('<%=url("admin", "services", "openclash", "del_log")%>', null, function(x, data){
+        ApiCredentialManager.get('<%=url("admin", "services", "openclash", "del_log")%>', null, function(x, data){
             if (ApiCredentialManager.isAuthFailure(x, data)) return;
             if (!(x && x.status == 200)) return;
             resetLogDisplay();
@@ -285,7 +286,7 @@ function del_log() {
 };
 
 function getWebSocketConnectionInfo(callback) {
-    XHR.get('<%=url("admin", "services", "openclash", "conn_status")%>', null, function(x, status) {
+    ApiCredentialManager.get('<%=url("admin", "services", "openclash", "conn_status")%>', null, function(x, status) {
         if (x && x.status == 200 && status) {
             callback(status);
         } else {
@@ -415,72 +416,63 @@ function gen_debug_logs()
 
     ensureDebugEditor();
 
-    var xhr = ApiCredentialManager.xhr({ ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
-    xhr.timeout = 0;
-    xhr.open('GET', '<%=url("admin", "services", "openclash", "gen_debug_logs")%>', true);
-    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-
     var lastLen = 0;
-    xhr.onprogress = function() {
-        if (xhr.ocAuthBlocked) return;
-        var text = xhr.responseText;
-        if (text.length <= lastLen) return;
-        lastLen = text.length;
-        var lines = text.split('\n');
-        lines.pop();
-        if (lines.length > 0 && lines[0].length === 8192 && /^ +$/.test(lines[0])) {
-            lines.shift();
-        }
-        var preview = lines.join('\n');
-        if (editor_debug && editor_debug.setValue) {
-            editor_debug.setValue(preview);
-            if (editor_debug.scrollDOM) editor_debug.scrollDOM.scrollTop = editor_debug.scrollDOM.scrollHeight;
-        } else {
-            dl.value = preview;
-        }
-    };
-
-    xhr.onload = function() {
-        restoreGenerateBtn();
-        if (xhr.ocAuthBlocked) return;
-        var finalText = xhr.responseText || '';
-
-        if (xhr.status != 200 && finalText == "") {
-            if (editor_debug && editor_debug.setValue) {
-                editor_debug.setValue('<%:Some error occurred!%>');
-            } else {
-                dl.value = '<%:Some error occurred!%>';
+    ApiCredentialManager.stream('GET', '<%=url("admin", "services", "openclash", "gen_debug_logs")%>', null, {
+        onProgress: function(xhr, text) {
+            if (xhr.ocAuthBlocked || (xhr.status && xhr.status !== 200)) return;
+            if (text.length <= lastLen) return;
+            lastLen = text.length;
+            var lines = text.split('\n');
+            lines.pop();
+            if (lines.length > 0 && lines[0].length === 8192 && /^ +$/.test(lines[0])) {
+                lines.shift();
             }
-            return;
-        }
-
-        // reload after sed, because log changed
-        load_debug_log();
-    };
-
-    xhr.ontimeout = function() {
-        restoreGenerateBtn();
-        if (xhr.responseText == "") {
+            var preview = lines.join('\n');
             if (editor_debug && editor_debug.setValue) {
-                editor_debug.setValue('<%:Request Timeout...%>');
+                editor_debug.setValue(preview);
+                if (editor_debug.scrollDOM) editor_debug.scrollDOM.scrollTop = editor_debug.scrollDOM.scrollHeight;
             } else {
-                dl.value = '<%:Request Timeout...%>';
+                dl.value = preview;
             }
-        }
-    };
+        },
+        onLoad: function(xhr) {
+            restoreGenerateBtn();
+            if (xhr.ocAuthBlocked || ApiCredentialManager.isAuthFailure(xhr)) return;
+            var finalText = xhr.responseText || '';
 
-    xhr.onerror = function() {
-        restoreGenerateBtn();
-        if (xhr.responseText == "") {
-            if (editor_debug && editor_debug.setValue) {
-                editor_debug.setValue('<%:Some error occurred!%>');
-            } else {
-                dl.value = '<%:Some error occurred!%>';
+            if (xhr.status != 200 && finalText == "") {
+                if (editor_debug && editor_debug.setValue) {
+                    editor_debug.setValue('<%:Some error occurred!%>');
+                } else {
+                    dl.value = '<%:Some error occurred!%>';
+                }
+                return;
+            }
+
+            // reload after sed, because log changed
+            load_debug_log();
+        },
+        onTimeout: function(xhr) {
+            restoreGenerateBtn();
+            if (xhr.responseText == "") {
+                if (editor_debug && editor_debug.setValue) {
+                    editor_debug.setValue('<%:Request Timeout...%>');
+                } else {
+                    dl.value = '<%:Request Timeout...%>';
+                }
+            }
+        },
+        onError: function(xhr) {
+            restoreGenerateBtn();
+            if (xhr.responseText == "") {
+                if (editor_debug && editor_debug.setValue) {
+                    editor_debug.setValue('<%:Some error occurred!%>');
+                } else {
+                    dl.value = '<%:Some error occurred!%>';
+                }
             }
         }
-    };
-
-    xhr.send();
+    }, { ocAllowInvalid: true, ocPriority: 1, ocLane: 'stream' });
     return;
 };
 
@@ -493,7 +485,7 @@ function ensureDebugEditor() {
 function load_debug_log()
 {
     if (!ApiCredentialManager.isValid()) return;
-    XHR.get('<%=url("admin", "services", "openclash", "get_debug_logs")%>', null, function(x, status) {
+    ApiCredentialManager.get('<%=url("admin", "services", "openclash", "get_debug_logs")%>', null, function(x, status) {
         if (ApiCredentialManager.isAuthFailure(x, status)) return;
         if (x && x.status == 200 && x.responseText != "")
         {
@@ -980,15 +972,26 @@ function ocSplitLogBatch(text, skipCoreFromFile) {
     return out;
 }
 
-function poll_log(){
+function ocGetLogPoller() {
+    if (!logPoller) {
+        logPoller = ApiCredentialManager.createPoller(function(next) {
+            poll_log(next);
+        }, { interval: function() { return pollInterval; } });
+    }
+    return logPoller;
+}
+
+function poll_log(next){
     var activeTabId = 0;
     var titles = document.getElementsByName('tab-header');
     var core_logs = [];
     var currentContent = "";
     var bufferToProcess = [];
 
-    clearTimeout(r);
-    if (!ApiCredentialManager.isValid()) return;
+    if (!ApiCredentialManager.isValid()) {
+        if (next) next(pollInterval);
+        return;
+    }
 
     for(var i=0; i<titles.length; i++){
         if(titles[i].className === 'oc-tab') {
@@ -1014,24 +1017,25 @@ function poll_log(){
     }
 
     if (isPolling) {
-        r = setTimeout("poll_log()", pollInterval);
+        if (next) next(pollInterval);
         return;
     }
 
     if (activeTabId === 2) {
+        if (next) next(pollInterval);
         return;
     }
 
     // the first request carries the whole existing file, so it waits for the phrase
     // catalog instead of painting that batch in the source language
     if (log_pos === 0 && window.ocI18nState !== 2) {
-        ocI18nReady(function() { poll_log(); });
+        ocI18nReady(function() { poll_log(next); });
         return;
     }
 
     isPolling = true;
 
-    XHR.get('<%=url("admin", "services", "openclash", "refresh_log")%>',
+    ApiCredentialManager.get('<%=url("admin", "services", "openclash", "refresh_log")%>',
         {
             pos: log_pos,
             size: logFileSize,
@@ -1105,9 +1109,13 @@ function poll_log(){
                 logInitialized = true;
                 applyLogPlaceholders();
             }
-            if (ApiCredentialManager.isAuthFailure(x, status)) return;
+            if (ApiCredentialManager.isAuthFailure(x, status)) {
+                ApiCredentialManager.fail();
+                if (next) next(pollInterval);
+                return;
+            }
             adjustPollInterval(fresh);
-            r = setTimeout("poll_log()", pollInterval);
+            if (next) next(pollInterval);
         }
     );
 };
@@ -1193,8 +1201,7 @@ window.onload = function(){
                 // as soon as the new tab has output to show.
                 pollFastLeft = 0;
                 pollInterval = pollIdleInterval;
-                clearTimeout(r);
-                poll_log();
+                ocGetLogPoller().restart(true);
             };
         }
 
@@ -1202,7 +1209,7 @@ window.onload = function(){
         li.ontouchstart = handleTabSwitch(li);
     }
     get_log_level();
-    poll_log();
+    ocGetLogPoller().start(true);
     // Preload the debug log in the background (upstream behavior) so opening
     // the debug tab never starts the fetch and render at click time.
     ocRequireCM6(function() {

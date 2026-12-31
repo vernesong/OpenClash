@@ -21,7 +21,7 @@
         var origLabel = btn.value;
         btn.disabled = true;
         btn.value = '<%:Downloading File...%>';
-        XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "switch_dashboard")%>', { name: n, type: type }, function(x, status) {
+        ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "switch_dashboard")%>', { name: n, type: type }, function(x, status) {
             btn.disabled = false;
             if (ApiCredentialManager.isAuthFailure(x, status)) {
                 btn.value = origLabel;
@@ -69,7 +69,7 @@
             if (choice !== 'ok') return;
             ocDashboardStatus(n, '', true);
             btn.disabled = true;
-            XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "delete_dashboard")%>', { name: n }, function(x, status) {
+            ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "delete_dashboard")%>', { name: n }, function(x, status) {
                 if (ApiCredentialManager.isAuthFailure(x, status)) {
                     btn.disabled = false;
                     return;
@@ -93,7 +93,7 @@
     window.default_dashboard = function(btn, n) {
         if (!ApiCredentialManager.isValid()) return false;
         btn.disabled = true;
-        XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "default_dashboard")%>', { name: n }, function(x, status) {
+        ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "default_dashboard")%>', { name: n }, function(x, status) {
             if (ApiCredentialManager.isAuthFailure(x, status)) {
                 btn.disabled = false;
                 return;
@@ -122,7 +122,7 @@
         var deleteEl = document.getElementById('delete_dashboard_' + name);
         if (!switchEl || !defaultEl || !deleteEl) return;
 
-        XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "dashboard_type")%>', null, function(x, status) {
+        ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "dashboard_type")%>', null, function(x, status) {
             if (!x || x.status != 200) return;
 
             var switchLabel;

@@ -38,7 +38,7 @@ function ocMountCM6(id, wid, height, buildExtensions, afterMount, onReady) {
     container.classList.add('oc');
     ocShowLoading(container, '<%:Loading...%>', height);
     ocQueueEditor(container, function() {
-        var isDark = isDarkBackground(document.body);
+        var isDark = ocIsDarkBackground(document.body);
         var view = new CM6.EditorView({
             state: CM6.EditorState.create({ doc: id.value, extensions: buildExtensions(isDark) })
         });

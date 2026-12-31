@@ -58,7 +58,8 @@ run_with_timeout() {
    "$@" &
    local _pid=$!
    # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
-   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
+   # stop it with SIGKILL because SIGALRM and SIGTERM can be masked in LuCI/uWSGI
+   # child shells (#5449)
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null
@@ -346,7 +347,8 @@ run_with_timeout() {
    "$@" &
    local _pid=$!
    # Watchdog must not inherit stdout/stderr, otherwise $(...) blocks until its sleep ends;
-   # stop it with SIGKILL because SIGTERM can be masked in LuCI child shells
+   # stop it with SIGKILL because SIGALRM and SIGTERM can be masked in LuCI/uWSGI
+   # child shells (#5449)
    (
       sleep "$timeout_sec"
       kill $_pid 2>/dev/null

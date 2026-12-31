@@ -3,7 +3,7 @@
 
 //<![CDATA[
 	var switch_mode  = document.getElementById('switch_mode');
-	XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "op_mode")%>', null, function(x, status) {
+	ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "op_mode")%>', null, function(x, status) {
 		if ( x && x.status == 200 ) {
 			if ( status.op_mode == "redir-host" ) {
 				switch_mode.innerHTML = '<input type="button" class="btn cbi-button cbi-button-reset oc oc-switch-mode-btn" value="<%:Switch page to Fake-IP mode%>" onclick="return switch_modes(this)"/>';
@@ -26,7 +26,7 @@
 		}).then(function(choice) {
 			if (choice !== 'ok') return;
 			btn.disabled = true;
-			XHR.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "switch_mode")%>', null, function(x, status) {
+			ApiCredentialManager.get('<%=luci.dispatcher.build_url("admin", "services", "openclash", "switch_mode")%>', null, function(x, status) {
 				if (ApiCredentialManager.isAuthFailure(x, status)) {
 					btn.disabled = false;
 					return;
