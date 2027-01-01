@@ -42,8 +42,14 @@ jobs:
     strategy:
       matrix:
         target:
-          - { name: ipk, sdk_url: "https://mirrors.pku.edu.cn/openwrt/releases/22.03.0/targets/x86/64/openwrt-sdk-22.03.0-x86-64_gcc-11.2.0_musl.Linux-x86_64.tar.xz", sdk_tar: "SDK.tar.xz", sdk_backup_tar: "SDK.tar.bz2", sdk_dir: "SDK", artifact_pattern: "luci-app-openclash_*.ipk" }
-          - { name: apk, sdk_url: "snapshot", sdk_tar: "SNAPSDK.tar.zst", sdk_backup_tar: "SNAPSDK.tar.zst", sdk_dir: "SNAPSDK", artifact_pattern: "luci-app-openclash-*.apk" }
+          - name: ipk
+            sdk_urls: "https://mirrors.aliyun.com/openwrt/releases/22.03.5/targets/x86/64/ https://mirrors.aliyun.com/openwrt/releases/24.10.5/targets/x86/64/ https://downloads.openwrt.org/releases/18.06.5/targets/x86/64/ https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases/24.10.5/targets/x86/64/ https://mirrors.pku.edu.cn/openwrt/releases/24.10.5/targets/x86/64/openwrt-sdk-24.10.5-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_dir: "SDK"
+            artifact_pattern: "luci-app-openclash_*.ipk"
+          - name: apk
+            sdk_urls: "https://mirrors.aliyun.com/openwrt/releases/25.12.0-rc1/targets/x86/64/ https://downloads.openwrt.org/snapshots/targets/x86/64/ https://downloads.openwrt.org/releases/25.12.7/targets/x86/64/ https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases/25.12.7/targets/x86/64/ https://mirrors.pku.edu.cn/openwrt/releases/25.12.7/targets/x86/64/openwrt-sdk-25.12.7-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_dir: "SNAPSDK"
+            artifact_pattern: "luci-app-openclash-*.apk"
     steps:
       - name: Checkout OpenClash Source
         uses: actions/checkout@v6
@@ -60,28 +66,53 @@ jobs:
       - name: Download SDK
         run: |
           mkdir -p tmp
-          if [ "${{ matrix.target.name }}" = "ipk" ]; then
-            if ! curl -SLfk --connect-timeout 30 --retry 2 "${{ matrix.target.sdk_url }}" -o "./tmp/${{ matrix.target.sdk_tar }}"; then
-              curl -SLfk --connect-timeout 30 --retry 2 "https://archive.openwrt.org/chaos_calmer/15.05.1/x86/64/OpenWrt-SDK-15.05.1-x86-64_gcc-4.8-linaro_uClibc-0.9.33.2.Linux-x86_64.tar.bz2" -o "./tmp/${{ matrix.target.sdk_backup_tar }}"
-              cd tmp
-              tar xjf ${{ matrix.target.sdk_backup_tar }}
-              mv OpenWrt-SDK-* ${{ matrix.target.sdk_dir }}
+          SDK_DIR="tmp/${{ matrix.target.sdk_dir }}"
+          SDK_TAR=""
+          for SDK_URL in ${{ matrix.target.sdk_urls }}; do
+            case "${SDK_URL##*/}" in
+              *.tar.xz|*.tar.zst)
+                SDK_NAME="${SDK_URL##*/}"
+                TAR_URL="${SDK_URL}"
+                ;;
+              *)
+                BASE_URL="${SDK_URL%/}/"
+                echo "Trying SDK mirror: ${BASE_URL}"
+                PAGE="$(curl -sfL --connect-timeout 30 --retry 2 "${BASE_URL}" || true)"
+                SDK_NAME="$(printf '%s' "${PAGE}" | grep -oE 'openwrt-sdk-[^"/]+\.tar\.(xz|zst)' | head -n 1 || true)"
+                TAR_URL="${BASE_URL}${SDK_NAME}"
+                ;;
+            esac
+            if [ -z "${SDK_NAME}" ]; then
+              echo "  no SDK tarball found"
+              continue
+            fi
+            echo "Trying SDK: ${TAR_URL}"
+            TAR_FILE="tmp/sdk.tar.${SDK_NAME##*.}"
+            if ! curl -fSLk --connect-timeout 30 --retry 2 "${TAR_URL}" -o "${TAR_FILE}"; then
+              echo "  download failed: ${SDK_NAME}"
+              rm -f "${TAR_FILE}"
+              continue
+            fi
+            rm -rf "${SDK_DIR}" tmp/openwrt-sdk-*
+            echo "  extracting ${SDK_NAME}"
+            if [ "${SDK_NAME##*.}" = "zst" ]; then
+              tar --zstd -xf "${TAR_FILE}" -C tmp || continue
             else
-              cd tmp
-              tar xf ${{ matrix.target.sdk_tar }}
-              mv openwrt-sdk-* ${{ matrix.target.sdk_dir }}
+              tar -xf "${TAR_FILE}" -C tmp || continue
             fi
-          else
-            BASE_URL="https://downloads.openwrt.org/snapshots/targets/x86/64/"
-            SDK_NAME=$(curl -sf $BASE_URL | grep -oE 'openwrt-sdk-x86-64[^"]+\.tar\.zst' | head -n 1)
-            if ! curl -SLfk --connect-timeout 30 --retry 2 "$BASE_URL/$SDK_NAME" -o "./tmp/${{ matrix.target.sdk_tar }}"; then
-              BASE_URL2="https://mirrors.pku.edu.cn/files/openwrt/snapshots/targets/x86/64/"
-              SDK_NAME=$(curl -sf $BASE_URL2 | grep -oE 'openwrt-sdk-x86-64[^"]+\.tar\.zst' | head -n 1)
-              curl -SLfk --connect-timeout 30 --retry 2 "$BASE_URL2/$SDK_NAME" -o "./tmp/${{ matrix.target.sdk_tar }}"
+            EXTRACTED_DIR="$(find tmp -maxdepth 1 -type d -name 'openwrt-sdk-*' -print -quit)"
+            if [ -z "${EXTRACTED_DIR}" ]; then
+              echo "  no openwrt-sdk directory after extraction"
+              continue
             fi
-            cd tmp
-            mkdir "${{ matrix.target.sdk_dir }}"
-            tar --zstd -xf "${{ matrix.target.sdk_tar }}" --strip-components=1 -C "${{ matrix.target.sdk_dir }}"
+            mv "${EXTRACTED_DIR}" "${SDK_DIR}"
+            SDK_TAR="${TAR_FILE}"
+            echo "  using ${SDK_NAME}"
+            break
+          done
+          if [ -z "${SDK_TAR}" ]; then
+            echo "::error::Failed to download SDK from all mirrors"
+            exit 1
           fi
 
       - name: Copy OpenClash Source Codes
@@ -195,13 +226,11 @@ jobs:
       - name: Compile OpenClash
         run: |
           cd tmp/${{ matrix.target.sdk_dir }}
-          if [ -f ../${{ matrix.target.sdk_tar }} ]; then
-            make defconfig
-          fi
+          make defconfig
           make package/luci-app-openclash/compile V=99
           if [ ! -f bin/packages/x86_64/base/${{ matrix.target.artifact_pattern }} ]; then
             mkdir -p bin/packages/x86_64/base
-            find bin -name "luci-app-openclash_*.ipk" -exec cp {} bin/packages/x86_64/base/ \; 2>/dev/null || true
+            find bin \( -name "luci-app-openclash_*.ipk" -o -name "luci-app-openclash-*.apk" \) -exec cp {} bin/packages/x86_64/base/ \; 2>/dev/null || true
           fi
 
       - name: Upload Artifact
@@ -209,6 +238,7 @@ jobs:
         with:
           name: openclash-${{ matrix.target.name }}
           path: tmp/${{ matrix.target.sdk_dir }}/bin/packages/x86_64/base/${{ matrix.target.artifact_pattern }}
+          if-no-files-found: error
 
   Post-Process:
     runs-on: ubuntu-latest
