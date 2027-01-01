@@ -22,7 +22,7 @@ jobs:
           sudo apt-get -y install git
 
       - name: Clone OpenClash Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: core
 
@@ -113,7 +113,7 @@ jobs:
 
       - name: Setup Go
         if: ${{ steps.check_skip.outputs.skip != 'true' && !(matrix.jobs.goarch == 'loong64' && matrix.jobs.abi == '1') }}
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.core.goversion }}
           check-latest: true
@@ -122,7 +122,7 @@ jobs:
       - name: Cache Go loongarch abi1 tarball
         id: cache_go_abi1
         if: ${{ steps.check_skip.outputs.skip != 'true' && matrix.jobs.goarch == 'loong64' && matrix.jobs.abi == '1' }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/go-archives/go1.26.0.linux-amd64-abi1.tar.gz
           key: go-loongarch-abi1-1.26.0
@@ -146,7 +146,7 @@ jobs:
 
       - name: Clone source (${{ matrix.core.type }})
         if: ${{ steps.check_skip.outputs.skip != 'true' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: ${{ matrix.core.repo }}
           ref: Alpha
@@ -195,7 +195,7 @@ jobs:
 
       - name: Upload Core Artifact (${{ matrix.core.type }}-${{ matrix.jobs.output }})
         if: ${{ steps.check_skip.outputs.skip != 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.core.artifact }}-${{ matrix.jobs.output }}
           path: build_output/clash-linux-${{ matrix.jobs.output }}.tar.gz
@@ -206,12 +206,12 @@ jobs:
     if: always() && (needs.Get-Commit-id.outputs.current_id != needs.Get-Commit-id.outputs.upstream_id || needs.Get-Commit-id.outputs.current_smart_id != needs.Get-Commit-id.outputs.upstream_smart_id)
     steps:
       - name: Checkout OpenClash Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: core
 
       - name: Download All Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: ./downloaded-artifacts
 

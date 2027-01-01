@@ -23,12 +23,12 @@ jobs:
         sudo apt-get update
         sudo apt-get -y install jq
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
 
     # https://github.com/marketplace/actions/git-changesets
     - id: changed_files
       name: git-changesets
-      uses: collin-miller/git-changesets@v1
+      uses: collin-miller/git-changesets@v3
       with:
           # Default format is 'csv'. Other valid options are 'space-delimited' and 'json'.
           format: json
