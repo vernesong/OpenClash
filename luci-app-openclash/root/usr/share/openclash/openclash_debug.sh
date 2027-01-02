@@ -330,7 +330,7 @@ cat >> "$DEBUG_LOG" <<-EOF
 | 禁用quic-go GSO | $(ts_cf "$disable_quic_go_gso") |
 | 禁用TUN GSO | $(ts_cf "$disable_tun_gso") |
 | 小闪存模式 | $(ts_cf "$small_flash_memory") |
-| 域名嗅探 | $(ts_cf "$enable_meta_sniffer") |
+| 域名嗅探 | $(if [ "$enable_meta_sniffer" = "2" ]; then echo "跟随配置文件"; else ts_cf "$enable_meta_sniffer"; fi) |
 | DNS代理 | $(ts_cf "$enable_respect_rules") |
 | 绕过服务器地址 | $(ts_cf "$skip_proxy_address") |
 | 禁用QUIC | $(ts_cf "$disable_udp_quic") |
