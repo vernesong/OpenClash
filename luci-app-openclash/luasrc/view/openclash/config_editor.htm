@@ -11,6 +11,19 @@ local sid = path_info:match("(cfg[0-9a-f]+)") or ""
 <script type="text/javascript">//<![CDATA[
 
 (function() {
+// Keep standalone CBI tables with the settings that control them. Moving the
+// existing nodes preserves their form fields, event handlers and save behavior.
+var tabSections = [
+	['cbi-openclash-lan_ac_traffic', 'container.openclash.config.lan_ac'],
+	['cbi-openclash-dns_servers', 'container.openclash.config.dns'],
+	['cbi-openclash-authentication', 'container.openclash.config.settings']
+];
+tabSections.forEach(function(pair) {
+	var section = document.getElementById(pair[0]);
+	var tab = document.getElementById(pair[1]);
+	if (section && tab) tab.appendChild(section);
+});
+
 var oc_log = document.getElementById("cbid.openclash.config.clog");
 if (oc_log) { log_editor(oc_log, 'oc', true, '100%', '540px'); }
 
